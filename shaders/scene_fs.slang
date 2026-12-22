@@ -141,7 +141,7 @@ float4 fragment_main(Varying v) : SV_Target
         float2 tilt = (bump.xy - 0.5) * 0.5;
         n = normalize(n + float3(tilt.x, 0.0, tilt.y) * abs(n.y));
     }
-    else if (item.kind == 0 && team > 0.5)
+    else if (item.kind != 1 && team > 0.5)
     {
         albedo = item.tint;
         soft = 1.0;
@@ -221,6 +221,9 @@ float4 fragment_main(Varying v) : SV_Target
     float2 ab = split_sum(rough, nv);
     float hidden = saturate(pow(nv + ao, exp2(-16.0 * rough * rough - 1.0)) - 1.0 + ao);
     ambient += environment(r, rough) * (f0 * ab.x + ab.y) * hidden;
+
+    if (item.kind == 2)
+        ambient += float3(0.42, 0.85, 0.16) * (0.025 + 0.6 * pow(1.0 - nv, 2.5));
 
     return float4(clamp(direct * light + ambient, 0.0, 200.0), 1.0);
 }

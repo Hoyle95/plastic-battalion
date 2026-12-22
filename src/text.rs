@@ -53,6 +53,27 @@ impl Text {
         self.row += 1.0;
     }
 
+    pub fn foot(&mut self, size: (u32, u32), message: std::fmt::Arguments) {
+        self.put([8.0 * self.scale, size.1 as f32 - 25.0 * self.scale], message);
+    }
+
+    fn block(&mut self, at: [f32; 2], size: [f32; 2], strength: u32) {
+        if self.glyphs.len() < MAX_GLYPHS && size[0] >= 1.0 && size[1] >= 1.0 {
+            self.glyphs.push(Glyph { position: at, bits: [size[0] as u32 | (size[1] as u32) << 16, 1 << 31 | strength] });
+        }
+    }
+
+    pub fn frame(&mut self, low: [f32; 2], high: [f32; 2]) {
+        let line = self.scale;
+        let (low, high) = (low.map(f32::round), high.map(f32::round));
+        let size = [high[0] - low[0], high[1] - low[1]];
+        self.block(low, size, 28);
+        self.block(low, [size[0], line], 230);
+        self.block([low[0], high[1] - line], [size[0], line], 230);
+        self.block(low, [line, size[1]], 230);
+        self.block([high[0] - line, low[1]], [line, size[1]], 230);
+    }
+
     pub fn corner(&mut self, size: (u32, u32), message: &str) {
         let width = message.len() as f32 * 6.0;
         self.put([size.0 as f32 - (width + 8.0) * self.scale, size.1 as f32 - 15.0 * self.scale], format_args!("{message}"));

@@ -61,7 +61,9 @@ struct Globals {
     side_slope: f32,
     up_slope: f32,
     shadow_reach: f32,
-    spare: [f32; 2],
+    marker: [f32; 2],
+    marker_age: f32,
+    spare: [f32; 3],
 }
 
 #[repr(C)]
@@ -111,6 +113,7 @@ struct Pipelines {
     depth: vk::Pipeline,
     scene: vk::Pipeline,
     sky: vk::Pipeline,
+    ring: vk::Pipeline,
     last: vk::Pipeline,
     text: vk::Pipeline,
     wood: vk::Pipeline,
@@ -167,6 +170,7 @@ pub struct Renderer {
     targets: Option<Targets>,
     swapchain: Option<Swapchain>,
     vsync: bool,
+    pub blur: bool,
     stale: bool,
     instances: Buffer,
     draws: Buffer,
@@ -308,6 +312,14 @@ impl Pipelines {
             ..depth
         };
         let sky = Raster { vertex: spirv!("screen_vs"), fragment: Some(spirv!("sky_fs")), cull: vk::CullModeFlags::NONE, ..scene };
+        let ring = Raster {
+            vertex: spirv!("ring_vs"),
+            fragment: Some(spirv!("ring_fs")),
+            compare: vk::CompareOp::GREATER,
+            blend: true,
+            cull: vk::CullModeFlags::NONE,
+            ..scene
+        };
         let last = Raster { fragment: Some(spirv!("final_fs")), color: Some(screen), depth: None, samples: vk::SampleCountFlags::TYPE_1, ..sky };
         let text = Raster { vertex: spirv!("text_vs"), fragment: Some(spirv!("text_fs")), blend: true, ..last };
         Ok(Pipelines {
@@ -317,6 +329,7 @@ impl Pipelines {
             depth: raster(gpu, layout, &depth)?,
             scene: raster(gpu, layout, &scene)?,
             sky: raster(gpu, layout, &sky)?,
+            ring: raster(gpu, layout, &ring)?,
             last: raster(gpu, layout, &last)?,
             text: raster(gpu, layout, &text)?,
             wood: compute(gpu, layout, spirv!("wood"))?,
@@ -329,9 +342,9 @@ impl Pipelines {
         })
     }
 
-    fn all(&self) -> [vk::Pipeline; 14] {
+    fn all(&self) -> [vk::Pipeline; 15] {
         [
-            self.cull, self.shadow, self.depth, self.scene, self.sky, self.last, self.text, self.wood, self.ao, self.ao_blur,
+            self.cull, self.shadow, self.depth, self.scene, self.sky, self.ring, self.last, self.text, self.wood, self.ao, self.ao_blur,
             self.lens_prepare, self.lens_blur, self.bloom_down, self.bloom_up,
         ]
     }
@@ -545,6 +558,7 @@ impl Renderer {
                 targets: None,
                 swapchain: None,
                 vsync,
+                blur: false,
                 stale: true,
                 instances,
                 draws,
@@ -658,7 +672,7 @@ impl Renderer {
         }
     }
 
-    pub fn draw(&mut self, size: (u32, u32), scene: &Scene, battle: &Battle, camera: &Camera, text: &Text, time: f32, capture: Option<&str>) -> Result<bool> {
+    pub fn draw(&mut self, size: (u32, u32), scene: &Scene, battle: &Battle, camera: &Camera, marker: ([f32; 2], f32), text: &Text, time: f32, capture: Option<&str>) -> Result<bool> {
         if self.stale || self.targets.as_ref().is_none_or(|t| (t.width, t.height) != size) {
             self.resize(size.0, size.1)?;
         }
@@ -713,7 +727,7 @@ impl Renderer {
                 up: up * tan,
                 focus: (camera.now.focus - eye).dot(forward).max(1.0),
                 forward,
-                aperture: 1.5 - 0.95 * kit::math::smoothstep(15.0, 70.0, camera.now.distance),
+                aperture: if self.blur { 1.5 - 0.95 * kit::math::smoothstep(15.0, 70.0, camera.now.distance) } else { 0.0 },
                 sun_direction: sun,
                 sun_texel: texel,
                 sun_color: vec3(9.6, 7.3, 4.9),
@@ -727,7 +741,9 @@ impl Renderer {
                 side_slope: tan * aspect,
                 up_slope: tan,
                 shadow_reach: reach,
-                spare: [0.0; 2],
+                marker: marker.0,
+                marker_age: marker.1,
+                spare: [0.0; 3],
             };
             (frame.globals.mapped as *mut Globals).write(globals);
             if frame.version != battle.version {
@@ -854,13 +870,17 @@ impl Renderer {
             bind(self.pipelines.sky);
             send(&base);
             d.cmd_draw(cmd, 3, 1, 0, 0);
+            bind(self.pipelines.ring);
+            d.cmd_draw(cmd, 6, globals.unit_count + 1, 0, 0);
             d.cmd_end_rendering(cmd);
             gpu.barrier(cmd, &[(t.color, color_out, ready), (t.lens_sharp, none, general), (t.bloom, none, general)]);
             stamp(5);
 
             dispatch(self.pipelines.lens_prepare, 0, slot::LENS_SHARP, hw, hh);
             gpu.barrier(cmd, &[(t.lens_sharp, general, ready), (t.lens, none, general)]);
-            dispatch(self.pipelines.lens_blur, 0, slot::LENS, hw, hh);
+            if self.blur {
+                dispatch(self.pipelines.lens_blur, 0, slot::LENS, hw, hh);
+            }
             let level = |l: u32| ((half(hw).max(16) >> l).max(1), (half(hh).max(16) >> l).max(1));
             for l in 0..slot::BLOOM_LEVELS {
                 let (w, h) = level(l);

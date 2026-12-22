@@ -54,6 +54,8 @@ fn shaders() {
         ("bloom_down", "compute", "main"),
         ("bloom_up", "compute", "main"),
         ("final_fs", "fragment", "fragment_main"),
+        ("ring_vs", "vertex", "vertex_main"),
+        ("ring_fs", "fragment", "fragment_main"),
         ("text_vs", "vertex", "vertex_main"),
         ("text_fs", "fragment", "fragment_main"),
     ];

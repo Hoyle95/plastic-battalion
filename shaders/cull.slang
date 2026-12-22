@@ -35,7 +35,7 @@ void main(uint id : SV_DispatchThreadID)
     float2 facing = normalize(lerp(snorm2(u.facing_from), snorm2(u.facing_to), t) + 1e-5);
     float stride = lerp(float(u.stride & 0xffff), float(u.stride >> 16), t) / 2048.0;
     float gait = lerp(float(u.info & 255), float(u.info >> 8 & 255), t) / 255.0;
-    uint army = u.info >> 16 & 255;
+    uint army = u.info >> 16 & 127;
     uint figure = min(u.info >> 24, FIGURES - 1);
 
     float swing = sin(stride * 2.0 * PI);
@@ -50,7 +50,7 @@ void main(uint id : SV_DispatchThreadID)
     item.rotation = multiply(turn, rock);
     float shade = 0.92 + 0.16 * hash(float2(id, 3.0));
     item.tint = (army == 0 ? float3(0.075, 0.17, 0.04) : float3(0.56, 0.36, 0.165)) * shade;
-    item.kind = 0;
+    item.kind = (u.info >> 23 & 1) * 2;
     uint slot = g.prop_count + id;
     push.instances[slot] = item;
 
