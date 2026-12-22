@@ -1,0 +1,53 @@
+# Plastic Battalion
+
+A real-time strategy game about plastic toy soldiers, fought across bedrooms, kitchens and back gardens.
+
+Built from scratch for Windows and Linux, with its own engine.
+
+> [!NOTE]
+> This is a pre-alpha. For now you can watch two toy armies march around a table and send the green one where you like. There is no fighting yet.
+
+## Trying it
+
+Download the latest version from [Releases](https://github.com/Hoyle95/plastic-battalion/releases), unzip it and run `plastic-battalion.exe`. Windows only for now.
+
+Windows may say it protected your PC, because the game isn't signed. Choose **More info**, then **Run anyway**.
+
+You need a graphics card with Vulkan 1.3 and an up to date driver.
+
+## Feedback wanted
+
+The game is being tested on as many different computers as possible, so your results really help, good or bad.
+
+1. **Run the benchmark:** press **F3** and wait about 25 seconds. It tries four army sizes and saves the results in `plastic-battalion-benchmark.txt`, next to the game.
+2. **Show the stats:** press **F1** to show or hide your frame rate, graphics card and timings.
+3. **Take a screenshot:** press **F12**. The picture is saved next to the game. Leave the stats showing if something looks wrong or runs slowly.
+
+Then [open an issue](https://github.com/Hoyle95/plastic-battalion/issues) with the results, any screenshots, and what you saw. If the game doesn't start, say which graphics card you have and what the message said.
+
+## Building it
+
+You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windows you also need CMake and the Visual Studio C++ build tools. On Linux you need SDL3 installed.
+
+    cargo run --release
+
+## Controls
+
+- Move: WASD or arrow keys
+- Zoom: mouse wheel
+- Turn and tilt: hold the right mouse button and drag, or Q and E
+- Send the green army somewhere: left click
+- Army size: 1 to 4 (500, 1,000, 2,500 or 5,000 soldiers)
+- F1 stats, F2 vsync, F3 benchmark, F11 full screen, F12 screenshot, Home resets the view, Esc quits
+
+## Licence
+
+Copyright (C) 2026 Hoyle95
+
+**Code: [GNU GPL, version 3](LICENSE).** You can use it, change it, share it and sell it. If you release a changed version, you must share its code under the same licence. This covers everything in this repository except the art and sound below, and includes the shaders in `assets/shaders`. It comes with no warranty.
+
+**Models, art and sound: [CC0](assets/LICENSE).** This covers everything in `assets` except `assets/shaders`. Use them for anything, such as renders, videos, 3D printing or your own game, and sell what you make if you like. The same goes for screenshots and videos of the game. No credit needed.
+
+**The Plastic Battalion name, logo and branding are not included in either licence.** If you release your own version, it needs a different name and logo. See the [name and branding policy](BRANDING.md).
+
+The licences of other software in the game are in [THIRD-PARTY.txt](THIRD-PARTY.txt).

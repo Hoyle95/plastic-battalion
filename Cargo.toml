@@ -1,0 +1,36 @@
+[workspace]
+members = ["crates/kit", "crates/sim", "crates/forge"]
+
+[package]
+name = "plastic-battalion"
+version = "0.1.0-pre-alpha"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+ash = { version = "0.38.0", default-features = false, features = ["std"] }
+kit = { path = "crates/kit" }
+sim = { path = "crates/sim" }
+
+[target.'cfg(windows)'.dependencies]
+sdl3-sys = { version = "0.7.4", default-features = false, features = ["build-from-source-static", "use-ash-v0-38", "no-sdl-gpu", "no-sdl-render", "no-sdl-camera"] }
+
+[target.'cfg(not(windows))'.dependencies]
+sdl3-sys = { version = "0.7.4", default-features = false, features = ["use-pkg-config", "use-ash-v0-38"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = false
