@@ -1,6 +1,6 @@
 mod field;
 
-use field::Field;
+use field::{Field, Ground};
 
 pub const ONE: i32 = 1024;
 pub const TICKS_PER_SECOND: u32 = 20;
@@ -9,12 +9,15 @@ pub const HALF_Z: i32 = 90;
 pub const MAX_UNITS: usize = 16384;
 pub const SPACING: i32 = 2662;
 
+const SQUEEZE: i32 = 1000;
+const SETTLE: u8 = 60;
 const EDGE: i32 = 2 * ONE;
 const SPEED: i32 = 400;
 const SQUAD: usize = 48;
 const FILE: usize = 8;
 const SLOT: i32 = 2870;
-const NEAR: i64 = (33 * ONE) as i64;
+const NEAR: i64 = (12 * ONE) as i64;
+const ALONE: u16 = u16::MAX;
 const WAYPOINTS: usize = 24;
 const ROOM: i32 = 9 * ONE;
 const APART: i64 = (25 * ONE) as i64;
@@ -48,10 +51,16 @@ impl Obstacle {
 }
 
 #[derive(Clone, Copy)]
+pub enum Act {
+    March { x: i32, z: i32 },
+    Halt,
+}
+
+#[derive(Clone)]
 pub struct Order {
     pub army: u8,
-    pub x: i32,
-    pub z: i32,
+    pub units: Vec<u16>,
+    pub act: Act,
 }
 
 #[repr(C)]
@@ -68,12 +77,12 @@ pub struct UnitView {
 }
 
 struct Squad {
-    army: u8,
     field: usize,
     goal: [i32; 2],
     facing: [i32; 2],
     first: usize,
     count: usize,
+    members: usize,
     wait: u32,
     held: bool,
 }
@@ -82,7 +91,9 @@ pub struct World {
     tick: u64,
     random: u64,
     obstacles: Vec<Obstacle>,
+    ground: Ground,
     fields: Vec<Field>,
+    users: Vec<u32>,
     squads: Vec<Squad>,
     position: Vec<[i32; 2]>,
     previous: Vec<[i32; 2]>,
@@ -92,6 +103,15 @@ pub struct World {
     stride: Vec<[i32; 2]>,
     gait: Vec<[i32; 2]>,
     squad_of: Vec<u16>,
+    army_of: Vec<u8>,
+    aim: Vec<[i32; 2]>,
+    front: Vec<[i32; 2]>,
+    route: Vec<u16>,
+    blind: Vec<u8>,
+    settle: Vec<u8>,
+    rest: Vec<bool>,
+    rest_next: Vec<bool>,
+    rest_packed: Vec<bool>,
     bins: Vec<u32>,
     sorted: Vec<u32>,
     packed: Vec<[i32; 2]>,
@@ -111,13 +131,15 @@ fn bin(p: [i32; 2]) -> (i32, i32) {
 }
 
 impl World {
-    pub fn new(count: usize, obstacles: &[Obstacle], seed: u64) -> World {
+    pub fn new(count: usize, obstacles: &[Obstacle], seed: u64, roam: [bool; 2]) -> World {
         let count = count.min(MAX_UNITS);
         let mut world = World {
             tick: 0,
             random: seed | 1,
             obstacles: obstacles.to_vec(),
+            ground: Ground::new(obstacles),
             fields: Vec::new(),
+            users: vec![0; WAYPOINTS],
             squads: Vec::new(),
             position: Vec::with_capacity(count),
             previous: Vec::new(),
@@ -127,6 +149,15 @@ impl World {
             stride: Vec::with_capacity(count),
             gait: vec![[0; 2]; count],
             squad_of: Vec::with_capacity(count),
+            army_of: Vec::with_capacity(count),
+            aim: vec![[0; 2]; count],
+            front: vec![[0; 2]; count],
+            route: vec![0; count],
+            blind: vec![0; count],
+            settle: vec![0; count],
+            rest: vec![true; count],
+            rest_next: vec![true; count],
+            rest_packed: vec![true; count],
             bins: vec![0; (BINS_X * BINS_Z + 1) as usize],
             sorted: vec![0; count],
             packed: vec![[0; 2]; count],
@@ -134,7 +165,7 @@ impl World {
         for i in 0..WAYPOINTS {
             let (column, row) = (i as i32 % 8, i as i32 / 8);
             let goal = world.open_spot([(column * 2 - 7) * 17 * ONE, (row - 1) * 56 * ONE], ROOM);
-            world.fields.push(Field::new(&world.obstacles, goal));
+            world.fields.push(Field::new(&world.ground, goal));
         }
         let squads = count.div_ceil(SQUAD);
         let ranks = (SQUAD / FILE) as i32;
@@ -151,14 +182,14 @@ impl World {
             let centre = [side * (front + column * deep), (row * 2 - rows + 1) * wide / 2];
             let here = (count - placed).min(SQUAD);
             let squad = Squad {
-                army,
                 field: world.nearest(centre),
                 goal: centre,
                 facing: [-side * ONE, 0],
                 first: placed,
                 count: here,
+                members: here,
                 wait: 10 + (s as u32 * 7) % 60,
-                held: false,
+                held: !roam[army as usize],
             };
             for i in 0..here {
                 let slot = Self::slot(&squad, i);
@@ -167,9 +198,14 @@ impl World {
                 world.facing.push(squad.facing);
                 world.stride.push([(i * 397 % 2048) as i32; 2]);
                 world.squad_of.push(s as u16);
+                world.army_of.push(army);
             }
             placed += here;
             world.squads.push(squad);
+            world.muster(s);
+            if !roam[army as usize] {
+                world.settle[placed - here..placed].fill(SETTLE);
+            }
         }
         world.previous = world.position.clone();
         world.facing_before = world.facing.clone();
@@ -186,6 +222,10 @@ impl World {
 
     pub fn positions(&self) -> &[[i32; 2]] {
         &self.position
+    }
+
+    pub fn gap(&self, i: usize) -> i64 {
+        length((self.aim[i][0] - self.position[i][0]) as i64, (self.aim[i][1] - self.position[i][1]) as i64)
     }
 
     fn slot(squad: &Squad, i: usize) -> [i32; 2] {
@@ -230,58 +270,141 @@ impl World {
 
     fn nearest(&self, p: [i32; 2]) -> usize {
         let gap = |f: &Field| length((f.goal[0] - p[0]) as i64, (f.goal[1] - p[1]) as i64);
-        (0..self.fields.len()).min_by_key(|&i| gap(&self.fields[i])).unwrap_or(0)
+        (0..WAYPOINTS).min_by_key(|&i| gap(&self.fields[i])).unwrap_or(0)
+    }
+
+    fn muster(&mut self, s: usize) {
+        let squad = &self.squads[s];
+        for i in squad.first..squad.first + squad.count {
+            if self.squad_of[i] == s as u16 {
+                let slot = Self::slot(squad, i - squad.first);
+                self.aim[i] = [squad.goal[0] + slot[0], squad.goal[1] + slot[1]];
+                self.front[i] = squad.facing;
+                self.route[i] = squad.field as u16;
+                self.blind[i] = 0;
+            }
+        }
+    }
+
+    fn release(&mut self, i: usize) {
+        let squad = self.squad_of[i];
+        if squad == ALONE {
+            self.users[self.route[i] as usize] -= 1;
+        } else {
+            self.squads[squad as usize].members -= 1;
+            self.squad_of[i] = ALONE;
+        }
     }
 
     fn command(&mut self, order: &Order) {
-        let mine: Vec<usize> = (0..self.squads.len()).filter(|&s| self.squads[s].army == order.army).collect();
-        let (mut sum, mut total) = ([0i64; 2], 0i64);
-        for &s in &mine {
-            for p in &self.position[self.squads[s].first..self.squads[s].first + self.squads[s].count] {
-                sum = [sum[0] + p[0] as i64, sum[1] + p[1] as i64];
-                total += 1;
-            }
+        let mut units = order.units.clone();
+        units.sort_unstable();
+        units.dedup();
+        units.retain(|&u| self.army_of.get(u as usize) == Some(&order.army));
+        if units.is_empty() {
+            return;
         }
-        let total = total.max(1);
-        let mut facing = unit(order.x as i64 - sum[0] / total, order.z as i64 - sum[1] / total);
-        if facing == [0, 0] {
-            facing = [ONE, 0];
-        }
-        let step = 13 * ONE;
-        let mut spots = Vec::new();
-        for z in -2 * HALF_Z / 13..=2 * HALF_Z / 13 {
-            for x in -2 * HALF_X / 13..=2 * HALF_X / 13 {
-                let p = [order.x + x * step, order.z + z * step];
-                if self.free(p, ROOM) {
-                    spots.push((length((p[0] - order.x) as i64, (p[1] - order.z) as i64), p));
+        match order.act {
+            Act::March { x, z } => self.march(units, [x, z]),
+            Act::Halt => {
+                for u in units {
+                    let i = u as usize;
+                    self.release(i);
+                    self.route[i] = 0;
+                    self.users[0] += 1;
+                    self.settle[i] = SETTLE;
+                    self.front[i] = self.facing[i];
+                    self.blind[i] = 0;
                 }
             }
         }
-        spots.sort_unstable();
-        let mut taken: Vec<[i32; 2]> = Vec::new();
-        for (_, p) in spots {
-            if taken.len() == mine.len() {
-                break;
+    }
+
+    fn places(&self, goal: [i32; 2], facing: [i32; 2], count: usize) -> Vec<(i32, i32, [i32; 2])> {
+        let spot = |row: i32, file: i32| {
+            let (ahead, across) = (row as i64 * SLOT as i64, file as i64 * SLOT as i64 / 2);
+            let (fx, fz, one) = (facing[0] as i64, facing[1] as i64, ONE as i64);
+            [goal[0] + ((fx * ahead - fz * across) / one) as i32, goal[1] + ((fz * ahead + fx * across) / one) as i32]
+        };
+        let mut wide = (count as u64 * 2).isqrt().max(1) as i32;
+        let reach = 2 * HALF_X * ONE / SLOT;
+        let mut found = Vec::with_capacity(count);
+        for strict in [true, true, true, false] {
+            found.clear();
+            let front = count as i32 / wide / 2;
+            for row in (-reach..=front).rev().chain(front + 1..=reach) {
+                for k in 0..wide {
+                    let place = wide / 2 + if k % 2 == 0 { k / 2 } else { -(k + 1) / 2 };
+                    let file = place * 2 - wide + 1;
+                    let p = spot(row, file);
+                    if self.free(p, ONE) && (!strict || self.ground.sees(goal, p)) {
+                        found.push((row, file, p));
+                        if found.len() == count {
+                            return found;
+                        }
+                    }
+                }
             }
-            if taken.iter().all(|t| length((t[0] - p[0]) as i64, (t[1] - p[1]) as i64) >= APART) {
-                taken.push(p);
-            }
+            wide *= 2;
         }
-        let depth = |p: &[i32; 2]| p[0] as i64 * facing[0] as i64 + p[1] as i64 * facing[1] as i64;
-        taken.sort_by_key(|p| -depth(p));
-        let mut order_of = mine;
-        order_of.sort_by_key(|&s| -depth(&self.position[self.squads[s].first]));
-        for (&s, &goal) in order_of.iter().zip(&taken) {
-            let field = self.nearest(goal);
-            let squad = &mut self.squads[s];
-            *squad = Squad { goal, facing, field, held: true, wait: 0, ..*squad };
+        found.resize(count, (-reach, 0, goal));
+        found
+    }
+
+    fn march(&mut self, mut units: Vec<u16>, to: [i32; 2]) {
+        let goal = self.open_spot(to, 0);
+        let mut sum = [0i64; 2];
+        for &u in &units {
+            let p = self.position[u as usize];
+            sum = [sum[0] + p[0] as i64, sum[1] + p[1] as i64];
+        }
+        let n = units.len() as i64;
+        let (dx, dz) = (goal[0] as i64 - sum[0] / n, goal[1] as i64 - sum[1] / n);
+        let mut facing = unit(dx, dz);
+        if length(dx, dz) < 4 * ONE as i64 {
+            facing = self.front[units[0] as usize];
+        }
+        let mut places = self.places(goal, facing, units.len());
+        places.sort_unstable_by_key(|p| (-p.0, p.1));
+        let spare = (WAYPOINTS..self.fields.len()).find(|&f| self.users[f] == 0);
+        let field = Field::new(&self.ground, goal);
+        let route = match spare {
+            Some(f) => {
+                self.fields[f] = field;
+                f
+            }
+            None => {
+                self.fields.push(field);
+                self.users.push(0);
+                self.fields.len() - 1
+            }
+        };
+        let (fx, fz) = (facing[0] as i64, facing[1] as i64);
+        let position = &self.position;
+        let ahead = |u: u16| position[u as usize][0] as i64 * fx + position[u as usize][1] as i64 * fz;
+        let across = |u: u16| position[u as usize][1] as i64 * fx - position[u as usize][0] as i64 * fz;
+        units.sort_unstable_by_key(|&u| (-ahead(u), u));
+        let mut from = 0;
+        for row in places.chunk_by(|a, b| a.0 == b.0) {
+            units[from..from + row.len()].sort_unstable_by_key(|&u| (across(u), u));
+            from += row.len();
+        }
+        for (&u, place) in units.iter().zip(&places) {
+            let i = u as usize;
+            self.release(i);
+            self.users[route] += 1;
+            self.route[i] = route as u16;
+            self.aim[i] = place.2;
+            self.settle[i] = 0;
+            self.front[i] = facing;
+            self.blind[i] = 0;
         }
     }
 
     fn wander(&mut self) {
         for s in 0..self.squads.len() {
             let squad = &self.squads[s];
-            if squad.held {
+            if squad.held || squad.members == 0 {
                 continue;
             }
             if squad.wait > 0 {
@@ -317,6 +440,7 @@ impl World {
                     let (field, goal) = (self.squads[s].field, self.squads[s].goal);
                     self.squads[other].field = field;
                     self.squads[other].goal = goal;
+                    self.muster(other);
                     theirs
                 }
             };
@@ -329,6 +453,7 @@ impl World {
                 squad.facing = facing;
             }
             squad.wait = pause;
+            self.muster(s);
         }
     }
 
@@ -349,6 +474,7 @@ impl World {
             *b -= 1;
             self.sorted[*b as usize] = i as u32;
             self.packed[*b as usize] = self.position[i];
+            self.rest_packed[*b as usize] = self.rest[i];
         }
     }
 
@@ -360,24 +486,33 @@ impl World {
         self.wander();
         self.sort();
         std::mem::swap(&mut self.previous, &mut self.position);
+        let mut resting = std::mem::take(&mut self.rest_next);
         let one = ONE as i64;
         for i in 0..self.previous.len() {
             let here = self.previous[i];
-            let squad = &self.squads[self.squad_of[i] as usize];
-            let slot = Self::slot(squad, i - squad.first);
-            let aim = [squad.goal[0] + slot[0], squad.goal[1] + slot[1]];
+            if self.settle[i] > 0 {
+                self.settle[i] -= 1;
+                self.aim[i] = here;
+            }
+            let aim = self.aim[i];
             let (ax, az) = ((aim[0] - here[0]) as i64, (aim[1] - here[1]) as i64);
             let far = length(ax, az);
-            let field = &self.fields[squad.field];
+            let field = &self.fields[self.route[i] as usize];
+            if self.blind[i] > 0 {
+                self.blind[i] -= 1;
+            } else if (self.tick + i as u64).is_multiple_of(4) && !self.ground.sees(here, aim) {
+                self.blind[i] = 8;
+            }
+            let clear = self.blind[i] == 0;
             let mut wish = [0; 2];
             let way = length((field.goal[0] - here[0]) as i64, (field.goal[1] - here[1]) as i64);
-            if way > 12 * one && (far > NEAR || (far > 6 * one && field.crowded(here))) {
+            if !clear && way > 12 * one {
                 wish = field.direction(here);
             }
             if wish == [0, 0] && far > one / 3 {
                 wish = unit(ax, az);
             }
-            let pace = if far > NEAR { SPEED as i64 } else { (far / 5).min(SPEED as i64) };
+            let pace = if far > NEAR { SPEED as i64 } else { (far / 4).min(SPEED as i64) };
             let pace = pace * (960 + (i as i64 * 37) % 128) / one;
 
             let (bx, bz) = bin(here);
@@ -392,8 +527,9 @@ impl World {
                     if dx.abs() >= SPACING || dz.abs() >= SPACING {
                         continue;
                     }
+                    let spacing = if self.rest_packed[k] == self.rest[i] { SPACING } else { SQUEEZE };
                     let square = dx * dx + dz * dz;
-                    if square >= SPACING * SPACING || self.sorted[k] as usize == i {
+                    if square >= spacing * spacing || self.sorted[k] as usize == i {
                         continue;
                     }
                     if square == 0 {
@@ -401,8 +537,8 @@ impl World {
                         continue;
                     }
                     let d = (square as u32).isqrt() as i64;
-                    let gap = SPACING as i64 - d;
-                    let depth = gap + gap * gap * 3 / SPACING as i64;
+                    let gap = spacing as i64 - d;
+                    let depth = gap + gap * gap * 3 / spacing as i64;
                     if gap > TOUCH && wall_count < walls.len() {
                         walls[wall_count] = [(dx as i64 * one / d) as i32, (dz as i64 * one / d) as i32];
                         wall_count += 1;
@@ -433,13 +569,14 @@ impl World {
                 v = [v[0] * most / speed, v[1] * most / speed];
             }
             let mut there = [here[0] + v[0] as i32, here[1] + v[1] as i32];
-            if !field.open(here) {
+            if !self.ground.open(here) {
                 let out = field.direction(here);
                 there = [here[0] + out[0] * SPEED / (2 * ONE), here[1] + out[1] * SPEED / (2 * ONE)];
-            } else if !field.open(there) {
-                if field.open([there[0], here[1]]) {
+            } else if !self.ground.open(there) {
+                self.blind[i] = 40;
+                if self.ground.open([there[0], here[1]]) {
                     there[1] = here[1];
-                } else if field.open([here[0], there[1]]) {
+                } else if self.ground.open([here[0], there[1]]) {
                     there[0] = here[0];
                 } else {
                     there = here;
@@ -447,10 +584,11 @@ impl World {
             }
             let moved = [there[0] - here[0], there[1] - here[1]];
             self.position[i] = there;
+            resting[i] = far < 3 * one / 2;
             self.velocity[i] = keep.map(|k| k as i32);
 
             let travelled = length(moved[0] as i64, moved[1] as i64) as i32;
-            let look = if travelled > 90 && far > one { unit(moved[0] as i64, moved[1] as i64) } else { squad.facing };
+            let look = if travelled > 90 && far > one { unit(moved[0] as i64, moved[1] as i64) } else { self.front[i] };
             let was = self.facing[i];
             self.facing_before[i] = was;
             let agree = (was[0] * look[0] + was[1] * look[1]) / ONE;
@@ -465,6 +603,7 @@ impl World {
             self.gait[i] = [g, g + (lively - g) / 4 + (lively - g).signum()];
             self.gait[i][1] = self.gait[i][1].clamp(0, 255);
         }
+        self.rest_next = std::mem::replace(&mut self.rest, resting);
     }
 
     pub fn view(&self, out: &mut Vec<UnitView>) {
@@ -477,7 +616,7 @@ impl World {
             facing_to: self.facing[i].map(|v| (v * 31) as i16),
             stride: self.stride[i].map(|v| v as u16),
             gait: self.gait[i].map(|v| v as u8),
-            army: self.squads[self.squad_of[i] as usize].army,
+            army: self.army_of[i],
             figure: (i * 7 % 5 < 2) as u8,
         }));
     }
@@ -485,7 +624,7 @@ impl World {
     pub fn checksum(&self) -> u64 {
         let mut h = 0xcbf2_9ce4_8422_2325u64 ^ self.tick ^ self.random;
         let mut add = |v: i32| h = (h ^ v as u32 as u64).wrapping_mul(0x0100_0000_01b3);
-        for list in [&self.position, &self.velocity, &self.facing] {
+        for list in [&self.position, &self.velocity, &self.facing, &self.aim] {
             for p in list {
                 add(p[0]);
                 add(p[1]);

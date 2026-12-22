@@ -1,0 +1,12 @@
+#include "common.slang"
+#include "ring_io.slang"
+
+[shader("fragment")]
+float4 fragment_main(RingVarying v) : SV_Target
+{
+    float r = length(v.at);
+    float soft = max(fwidth(r), 0.02);
+    float width = max(v.shape.x, soft);
+    float line = smoothstep(1.0 + soft, 1.0, r) * smoothstep(1.0 - width - soft, 1.0 - width, r);
+    return float4(float3(1.5, 2.6, 0.75), max(line, 0.16 * step(r, 1.0)) * v.shape.y);
+}

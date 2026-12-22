@@ -8,10 +8,13 @@ const DEPTH: i32 = HALF_Z;
 const CLEARANCE: i32 = ONE + ONE / 2;
 const WALL: u32 = u32::MAX;
 
+pub struct Ground {
+    state: Vec<u8>,
+}
+
 pub struct Field {
     pub goal: [i32; 2],
     steer: Vec<[i16; 2]>,
-    state: Vec<u8>,
 }
 
 fn cell(p: [i32; 2]) -> usize {
@@ -24,10 +27,9 @@ fn middle(x: i32, z: i32) -> [i32; 2] {
     [x * CELL + CELL / 2 - HALF_X * ONE, z * CELL + CELL / 2 - HALF_Z * ONE]
 }
 
-impl Field {
-    pub fn new(obstacles: &[Obstacle], goal: [i32; 2]) -> Field {
-        let size = (WIDTH * DEPTH) as usize;
-        let mut state = vec![0u8; size];
+impl Ground {
+    pub fn new(obstacles: &[Obstacle]) -> Ground {
+        let mut state = vec![0u8; (WIDTH * DEPTH) as usize];
         for z in 0..DEPTH {
             for x in 0..WIDTH {
                 let p = middle(x, z);
@@ -37,6 +39,25 @@ impl Field {
                 state[(x + z * WIDTH) as usize] = if blocked { 2 } else { close as u8 };
             }
         }
+        Ground { state }
+    }
+
+    pub fn open(&self, p: [i32; 2]) -> bool {
+        p[0].abs() <= HALF_X * ONE - EDGE && p[1].abs() <= HALF_Z * ONE - EDGE && self.state[cell(p)] != 2
+    }
+
+    pub fn sees(&self, a: [i32; 2], b: [i32; 2]) -> bool {
+        let (dx, dz) = ((b[0] - a[0]) as i64, (b[1] - a[1]) as i64);
+        let steps = (dx.abs().max(dz.abs()) * 2 / CELL as i64 + 1) as i32;
+        let step = [(dx * 256 / steps as i64) as i32, (dz * 256 / steps as i64) as i32];
+        (1..=steps).all(|i| self.state[cell([a[0] + step[0] * i / 256, a[1] + step[1] * i / 256])] != 2)
+    }
+}
+
+impl Field {
+    pub fn new(ground: &Ground, goal: [i32; 2]) -> Field {
+        let state = &ground.state;
+        let size = state.len();
         let mut cost = vec![WALL; size];
         let mut heap = BinaryHeap::new();
         cost[cell(goal)] = 0;
@@ -95,18 +116,10 @@ impl Field {
                 steer[at] = blend.map(|v| v as i16);
             }
         }
-        Field { goal, steer, state }
+        Field { goal, steer }
     }
 
     pub fn direction(&self, p: [i32; 2]) -> [i32; 2] {
         self.steer[cell(p)].map(|v| v as i32)
-    }
-
-    pub fn open(&self, p: [i32; 2]) -> bool {
-        p[0].abs() <= HALF_X * ONE - EDGE && p[1].abs() <= HALF_Z * ONE - EDGE && self.state[cell(p)] != 2
-    }
-
-    pub fn crowded(&self, p: [i32; 2]) -> bool {
-        self.state[cell(p)] != 0
     }
 }

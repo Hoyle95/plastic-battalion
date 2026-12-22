@@ -3,6 +3,7 @@
 mod battle;
 mod benchmark;
 mod camera;
+mod command;
 mod gpu;
 mod pace;
 mod png;
@@ -14,11 +15,15 @@ mod window;
 use battle::Battle;
 use benchmark::{ARMIES, Benchmark, Step};
 use camera::{Camera, Pose, START};
+use command::Command;
 use kit::math::vec3;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const HINT: &str = concat!("F1 stats  F3 benchmark  F12 screenshot   ", env!("CARGO_PKG_VERSION"));
+const HINT: &str = concat!("F1 stats  F3 benchmark  F4 blur  F12 screenshot  F5-F8 army size   ", env!("CARGO_PKG_VERSION"));
+
+const GAME: [bool; 2] = [false, true];
+const SHOW: [bool; 2] = [true, true];
 
 struct Options {
     size: (i32, i32),
@@ -32,6 +37,7 @@ struct Options {
     validate: bool,
     frames: u32,
     benchmark: bool,
+    play: Vec<(u32, String, f32, f32)>,
 }
 
 fn options() -> Options {
@@ -47,6 +53,7 @@ fn options() -> Options {
         validate: std::env::var_os("PB_VALIDATE").is_some(),
         frames: 40,
         benchmark: false,
+        play: Vec::new(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -64,6 +71,15 @@ fn options() -> Options {
             "--stats" => o.stats = true,
             "--capture" => o.capture = Some(next()),
             "--benchmark" => o.benchmark = true,
+            "--play" => {
+                for step in next().split(';') {
+                    let mut part = step.split_whitespace();
+                    let frame = part.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                    let act = part.next().unwrap_or_default().to_string();
+                    let mut number = || part.next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+                    o.play.push((frame, act, number(), number()));
+                }
+            }
             "--frames" => o.frames = next().parse().unwrap_or(40),
             "--bench" => {
                 o.bench = Some(next());
@@ -90,10 +106,11 @@ fn run() -> Result<(), String> {
     let mut renderer = renderer::Renderer::new(gpu, o.vsync)?;
     let loaded = started.elapsed().as_secs_f32() * 1000.0;
     let scene = scene::Scene::tabletop();
-    let mut battle = Battle::new(o.crowd, &scene.obstacles, 0);
+    let mut battle = Battle::new(o.crowd, &scene.obstacles, 0, GAME);
     let mut armies = o.crowd;
     let mut benchmark: Option<(Benchmark, Pose, bool, usize)> = None;
     let mut notice = (String::new(), 0.0f32);
+    let mut command = Command::default();
     let mut camera = Camera::new(o.pose);
     let mut text = text::Text::new();
     let mut stats = o.stats;
@@ -105,6 +122,9 @@ fn run() -> Result<(), String> {
     let mut times: Vec<f32> = Vec::new();
     loop {
         if benchmark.is_some() { free.wait() } else { pace.wait() }
+        for (_, act, x, y) in o.play.iter().filter(|p| p.0 == frames) {
+            window.pretend(act, *x, *y);
+        }
         let input = window.input();
         if input.quit {
             break;
@@ -113,6 +133,7 @@ fn run() -> Result<(), String> {
         if input.vsync {
             renderer.set_vsync(!renderer.vsync());
         }
+        renderer.blur ^= input.blur;
         if input.fullscreen {
             window.toggle_fullscreen();
         }
@@ -132,25 +153,24 @@ fn run() -> Result<(), String> {
             benchmark = Some((Benchmark::new(title), camera.goal(), renderer.vsync(), armies));
             renderer.set_vsync(false);
             camera.jump(benchmark::VIEW);
-            battle = Battle::new(ARMIES[0], &scene.obstacles, battle.version + 1);
+            command.forget();
+            battle = Battle::new(ARMIES[0], &scene.obstacles, battle.version + 1, SHOW);
         }
         let mut finished = false;
         if let Some((run, ..)) = &mut benchmark {
             match run.frame(dt, renderer.stats.units, renderer.stats.gpu) {
                 Step::Run => {}
-                Step::Next(n) => battle = Battle::new(n, &scene.obstacles, battle.version + 1),
+                Step::Next(n) => battle = Battle::new(n, &scene.obstacles, battle.version + 1, SHOW),
                 Step::Finished => finished = true,
             }
         } else {
             if let Some(n) = input.army {
                 armies = ARMIES[n];
-                battle = Battle::new(armies, &scene.obstacles, battle.version + 1);
+                command.forget();
+                battle = Battle::new(armies, &scene.obstacles, battle.version + 1, GAME);
             }
             camera.update(&input, dt.min(0.1));
-            if let Some([x, z]) = input.click.and_then(|c| camera.ground(c, size.0 as f32 / size.1 as f32)) {
-                let fixed = |v: f32| (v * sim::ONE as f32) as i32;
-                battle.order(sim::Order { army: 0, x: fixed(x), z: fixed(z) });
-            }
+            command.update(&input, &camera, size.0 as f32 / size.1 as f32, &mut battle, dt);
         }
         if finished && let Some((run, pose, vsync, count)) = benchmark.take() {
             notice = match std::fs::write(benchmark::FILE, &run.report) {
@@ -163,7 +183,7 @@ fn run() -> Result<(), String> {
                 break;
             }
             armies = count;
-            battle = Battle::new(armies, &scene.obstacles, battle.version + 1);
+            battle = Battle::new(armies, &scene.obstacles, battle.version + 1, GAME);
         }
         battle.update(dt);
         notice.1 -= dt;
@@ -190,6 +210,17 @@ fn run() -> Result<(), String> {
             }
         }
         text.corner(size, HINT);
+        if benchmark.is_none() {
+            match battle.count() {
+                0 => text.foot(size, format_args!("Click or drag to choose soldiers")),
+                1 => text.foot(size, format_args!("1 soldier  Right click to send")),
+                n => text.foot(size, format_args!("{n} soldiers  Right click to send")),
+            }
+            let (w, h) = (size.0 as f32, size.1 as f32);
+            if let Some((low, high)) = command.area(w / h) {
+                text.frame([low[0] * w, low[1] * h], [high[0] * w, high[1] * h]);
+            }
+        }
         frames += 1;
         let mut capture = None;
         if o.capture.is_some() && frames == o.frames {
@@ -200,7 +231,7 @@ fn run() -> Result<(), String> {
             notice = (format!("Screenshot saved as {name}"), 4.0);
             capture = Some(name);
         }
-        renderer.draw(size, &scene, &battle, &camera, &text, started.elapsed().as_secs_f32(), capture.as_deref())?;
+        renderer.draw(size, &scene, &battle, &camera, command.marker(), &text, started.elapsed().as_secs_f32(), capture.as_deref())?;
         if o.capture.is_some() && frames >= o.frames {
             break;
         }

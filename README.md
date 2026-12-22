@@ -5,7 +5,7 @@ A real-time strategy game about plastic toy soldiers, fought across bedrooms, ki
 Built from scratch for Windows and Linux, with its own engine.
 
 > [!NOTE]
-> This is a pre-alpha. For now you can watch two toy armies march around a table and send the green one where you like. There is no fighting yet.
+> This is a pre-alpha. For now you can command the green army around a table while the tan army marches about. There is no fighting yet.
 
 ## Trying it
 
@@ -35,10 +35,15 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 
 - Move: WASD or arrow keys
 - Zoom: mouse wheel
-- Turn and tilt: hold the right mouse button and drag, or Q and E
-- Send the green army somewhere: left click
-- Army size: 1 to 4 (500, 1,000, 2,500 or 5,000 soldiers)
-- F1 stats, F2 vsync, F3 benchmark, F11 full screen, F12 screenshot, Home resets the view, Esc quits
+- Turn and tilt: hold the middle mouse button and drag, or use Q and E to turn, R and F to tilt
+- Choose soldiers: left click one, or drag a box around them. Hold Shift to add more, or Shift and click one to leave them out
+- Choose every soldier of the same kind in view: double click one
+- Choose the whole army: Ctrl and A
+- Send them: right click
+- Stop: H
+- Save a group: Ctrl and 1 to 9. Choose it again: 1 to 9
+- Army size: F5 to F8 (500, 1,000, 2,500 or 5,000 soldiers)
+- F1 stats, F2 vsync, F3 benchmark, F4 background blur, F11 full screen, F12 screenshot, Home resets the view, Esc quits
 
 ## Licence
 

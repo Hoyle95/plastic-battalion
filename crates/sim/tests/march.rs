@@ -1,4 +1,4 @@
-use sim::{HALF_X, HALF_Z, ONE, Obstacle, Order, SPACING, World};
+use sim::{Act, HALF_X, HALF_Z, ONE, Obstacle, Order, SPACING, World};
 
 fn clutter() -> Vec<Obstacle> {
     vec![
@@ -8,10 +8,18 @@ fn clutter() -> Vec<Obstacle> {
     ]
 }
 
+fn army(world: &World, army: usize) -> Vec<u16> {
+    (0..world.len()).filter(|i| i / 48 % 2 == army).map(|i| i as u16).collect()
+}
+
+fn send(units: Vec<u16>, x: i32, z: i32) -> Order {
+    Order { army: 0, units, act: Act::March { x: x * ONE, z: z * ONE } }
+}
+
 fn march(units: usize, ticks: u32) -> World {
-    let mut world = World::new(units, &clutter(), 7);
+    let mut world = World::new(units, &clutter(), 7, [true; 2]);
     for t in 0..ticks {
-        let orders = if t == 100 { vec![Order { army: 0, x: 60 * ONE, z: 20 * ONE }] } else { Vec::new() };
+        let orders = if t == 100 { vec![send(army(&world, 0), 60, 20)] } else { Vec::new() };
         world.step(&orders);
     }
     world
@@ -22,12 +30,12 @@ fn same_result_every_time() {
     let sums = [march(1000, 400).checksum(), march(1000, 400).checksum()];
     assert_eq!(sums[0], sums[1]);
     println!("checksum {:#x}", sums[0]);
-    assert_eq!(sums[0], 0xda10f80bc1929dd8);
+    assert_eq!(sums[0], 0x119d4f03aa2a6e0e);
 }
 
 #[test]
 fn nobody_enters_an_obstacle_or_leaves_the_table() {
-    let mut world = World::new(2000, &clutter(), 3);
+    let mut world = World::new(2000, &clutter(), 3, [true; 2]);
     for _ in 0..600 {
         world.step(&[]);
         for p in world.positions() {
@@ -66,14 +74,74 @@ fn an_ordered_army_arrives() {
 }
 
 #[test]
+fn only_the_chosen_go() {
+    let mut world = World::new(400, &clutter(), 7, [false; 2]);
+    let before = world.positions().to_vec();
+    let chosen: Vec<u16> = (3..40).step_by(3).collect();
+    let mut asked = chosen.clone();
+    asked.extend([50, 51, 9999]);
+    world.step(&[send(asked, 10, 60)]);
+    for _ in 0..900 {
+        world.step(&[]);
+    }
+    for (i, (a, b)) in before.iter().zip(world.positions()).enumerate() {
+        let moved = (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
+        if chosen.contains(&(i as u16)) {
+            assert!((b[0] - 10 * ONE).abs() < 14 * ONE && (b[1] - 60 * ONE).abs() < 14 * ONE, "{i} at {b:?}");
+        } else {
+            assert!(moved < 6 * ONE, "{i} moved {moved}");
+        }
+    }
+}
+
+#[test]
+fn halted_soldiers_stay() {
+    let mut world = World::new(400, &clutter(), 7, [false; 2]);
+    let all = army(&world, 0);
+    world.step(&[send(all.clone(), 100, 0)]);
+    for _ in 0..80 {
+        world.step(&[]);
+    }
+    world.step(&[Order { army: 0, units: all.clone(), act: Act::Halt }]);
+    let before = world.positions().to_vec();
+    for _ in 0..200 {
+        world.step(&[]);
+    }
+    let furthest = all.iter().map(|&u| {
+        let (a, b) = (before[u as usize], world.positions()[u as usize]);
+        (a[0] - b[0]).abs().max((a[1] - b[1]).abs())
+    });
+    assert!(furthest.max().unwrap() < 5 * ONE);
+}
+
+#[test]
+fn everyone_arrives_everywhere() {
+    for (x, z) in [(10, -5), (148, 88), (-148, 0), (0, -88), (22, -5), (-20, 10)] {
+        let mut world = World::new(1500, &clutter(), 7, [false; 2]);
+        let all = army(&world, 0);
+        let count = all.len();
+        world.step(&[send(all.clone(), x, z)]);
+        for _ in 0..1500 {
+            world.step(&[]);
+        }
+        let home = all.iter().filter(|&&u| world.gap(u as usize) < 3 * ONE as i64).count();
+        println!("{x},{z}: {home} of {count} in place");
+        assert!(home * 100 >= count * 95);
+    }
+}
+
+#[test]
 #[ignore]
 fn speed() {
     for n in [1000, 5000, 10000] {
-        let mut world = World::new(n, &clutter(), 3);
+        let mut world = World::new(n, &clutter(), 3, [true; 2]);
         let start = std::time::Instant::now();
         for _ in 0..400 {
             world.step(&[]);
         }
         println!("{n} units: {:.3} ms a step", start.elapsed().as_secs_f64() * 1000.0 / 400.0);
+        let start = std::time::Instant::now();
+        world.step(&[send(army(&world, 0), 60, 20)]);
+        println!("  order: {:.3} ms", start.elapsed().as_secs_f64() * 1000.0);
     }
 }

@@ -41,7 +41,20 @@ impl Camera {
             return None;
         }
         let hit = eye + ray * (eye.y / -ray.y);
-        (hit.x.abs() < 150.0 && hit.z.abs() < 90.0).then_some([hit.x, hit.z])
+        (hit.x.abs() < 170.0 && hit.z.abs() < 110.0).then_some([hit.x.clamp(-148.0, 148.0), hit.z.clamp(-88.0, 88.0)])
+    }
+
+    pub fn project(&self, p: Vec3, aspect: f32) -> Option<[f32; 3]> {
+        let (eye, forward) = (self.eye(), self.forward());
+        let right = forward.cross(Vec3::UP).normalize();
+        let up = right.cross(forward);
+        let to = p - eye;
+        let depth = to.dot(forward);
+        if depth < 0.5 {
+            return None;
+        }
+        let half = depth * (FOV * 0.5).tan();
+        Some([to.dot(right) / (half * aspect) * 0.5 + 0.5, 0.5 - to.dot(up) / half * 0.5, half * 2.0])
     }
 
     pub fn update(&mut self, input: &Input, dt: f32) {
@@ -57,7 +70,7 @@ impl Camera {
             g.pitch += far;
         }
         g.yaw -= input.drag[0] * 0.005 + input.turn * dt * 1.6;
-        g.pitch = (g.pitch + input.drag[1] * 0.004).clamp(0.06, 1.45);
+        g.pitch = (g.pitch + input.drag[1] * 0.004 + input.tilt * dt).clamp(0.06, 1.45);
         let speed = g.distance * dt * if input.fast { 1.8 } else { 0.8 };
         let (s, c) = g.yaw.sin_cos();
         g.focus += vec3(c, 0.0, -s) * (input.pan[0] * speed) + vec3(-s, 0.0, -c) * (input.pan[1] * speed);

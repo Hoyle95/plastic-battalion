@@ -12,12 +12,21 @@ pub struct Input {
     pub fast: bool,
     pub stats: bool,
     pub vsync: bool,
+    pub blur: bool,
     pub screenshot: bool,
     pub fullscreen: bool,
     pub reset: bool,
     pub benchmark: bool,
     pub army: Option<usize>,
-    pub click: Option<[f32; 2]>,
+    pub tilt: f32,
+    pub mouse: Option<[f32; 2]>,
+    pub press: Option<([f32; 2], u8)>,
+    pub release: Option<[f32; 2]>,
+    pub send: Option<[f32; 2]>,
+    pub shift: bool,
+    pub everyone: bool,
+    pub halt: bool,
+    pub group: Option<(usize, bool)>,
 }
 
 pub struct Window {
@@ -86,32 +95,90 @@ impl Window {
         unsafe { SDL_Delay(30) };
     }
 
+    pub fn pretend(&self, act: &str, x: f32, y: f32) {
+        unsafe {
+            let (mut w, mut h) = (1, 1);
+            SDL_GetWindowSize(self.raw, &mut w, &mut h);
+            let (x, y) = (x * w as f32, y * h as f32);
+            let mut event = SDL_Event::default();
+            let mut button = |kind: SDL_EventType, which: i32, clicks: u8| {
+                event.button.r#type = kind;
+                event.button.button = which as u8;
+                event.button.clicks = clicks;
+                event.button.x = x;
+                event.button.y = y;
+            };
+            match act {
+                "press" => button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT as i32, 1),
+                "double" => button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT as i32, 2),
+                "release" => button(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT as i32, 1),
+                "send" => button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT as i32, 1),
+                "move" => {
+                    event.motion.r#type = SDL_EVENT_MOUSE_MOTION;
+                    event.motion.x = x;
+                    event.motion.y = y;
+                }
+                "shift" => return SDL_SetModState(SDL_KMOD_LSHIFT),
+                "plain" => return SDL_SetModState(SDL_KMOD_NONE),
+                _ => {
+                    let (code, held) = match act.split_once('+') {
+                        Some((_, key)) => (key, SDL_KMOD_LCTRL),
+                        None => (act, SDL_KMOD_NONE),
+                    };
+                    let name = std::ffi::CString::new(code).unwrap_or_default();
+                    event.key.r#type = SDL_EVENT_KEY_DOWN;
+                    event.key.scancode = SDL_GetScancodeFromName(name.as_ptr());
+                    event.key.r#mod = held;
+                }
+            }
+            SDL_PushEvent(&mut event);
+        }
+    }
+
     pub fn input(&mut self) -> Input {
         let mut input = Input::default();
         unsafe {
+            let (mut w, mut h) = (1, 1);
+            SDL_GetWindowSize(self.raw, &mut w, &mut h);
+            let at = |x: f32, y: f32| [x / w.max(1) as f32, y / h.max(1) as f32];
             let mut event = SDL_Event::default();
             while SDL_PollEvent(&mut event) {
                 match SDL_EventType(event.r#type) {
                     SDL_EVENT_QUIT => input.quit = true,
                     SDL_EVENT_MOUSE_WHEEL => input.wheel += event.wheel.y,
-                    SDL_EVENT_MOUSE_MOTION if (event.motion.state & (SDL_BUTTON_MMASK | SDL_BUTTON_RMASK)).0 != 0 => {
-                        input.drag[0] += event.motion.xrel;
-                        input.drag[1] += event.motion.yrel;
+                    SDL_EVENT_MOUSE_MOTION => {
+                        input.mouse = Some(at(event.motion.x, event.motion.y));
+                        if (event.motion.state & SDL_BUTTON_MMASK).0 != 0 {
+                            input.drag[0] += event.motion.xrel;
+                            input.drag[1] += event.motion.yrel;
+                        }
                     }
-                    SDL_EVENT_MOUSE_BUTTON_DOWN if event.button.button as i32 == SDL_BUTTON_LEFT as i32 => {
-                        let (mut w, mut h) = (1, 1);
-                        SDL_GetWindowSize(self.raw, &mut w, &mut h);
-                        input.click = Some([event.button.x / w.max(1) as f32, event.button.y / h.max(1) as f32]);
+                    SDL_EVENT_MOUSE_BUTTON_DOWN => {
+                        let place = at(event.button.x, event.button.y);
+                        match event.button.button as i32 {
+                            b if b == SDL_BUTTON_LEFT as i32 => input.press = Some((place, event.button.clicks)),
+                            b if b == SDL_BUTTON_RIGHT as i32 => input.send = Some(place),
+                            _ => {}
+                        }
+                    }
+                    SDL_EVENT_MOUSE_BUTTON_UP if event.button.button as i32 == SDL_BUTTON_LEFT as i32 => {
+                        input.release = Some(at(event.button.x, event.button.y));
                     }
                     SDL_EVENT_KEY_DOWN if !event.key.repeat => match event.key.scancode {
                         SDL_SCANCODE_ESCAPE => input.quit = true,
                         SDL_SCANCODE_F1 => input.stats = true,
                         SDL_SCANCODE_F2 => input.vsync = true,
                         SDL_SCANCODE_F3 => input.benchmark = true,
-                        SDL_SCANCODE_1 => input.army = Some(0),
-                        SDL_SCANCODE_2 => input.army = Some(1),
-                        SDL_SCANCODE_3 => input.army = Some(2),
-                        SDL_SCANCODE_4 => input.army = Some(3),
+                        SDL_SCANCODE_F4 => input.blur = true,
+                        SDL_SCANCODE_F5 => input.army = Some(0),
+                        SDL_SCANCODE_F6 => input.army = Some(1),
+                        SDL_SCANCODE_F7 => input.army = Some(2),
+                        SDL_SCANCODE_F8 => input.army = Some(3),
+                        SDL_SCANCODE_H => input.halt = true,
+                        SDL_SCANCODE_A if (event.key.r#mod & SDL_KMOD_CTRL).0 != 0 => input.everyone = true,
+                        code if (SDL_SCANCODE_1.0..=SDL_SCANCODE_9.0).contains(&code.0) => {
+                            input.group = Some(((code.0 - SDL_SCANCODE_1.0) as usize, (event.key.r#mod & SDL_KMOD_CTRL).0 != 0));
+                        }
                         SDL_SCANCODE_F11 => input.fullscreen = true,
                         SDL_SCANCODE_F12 => input.screenshot = true,
                         SDL_SCANCODE_HOME => input.reset = true,
@@ -125,7 +192,12 @@ impl Window {
             input.pan[0] = held(SDL_SCANCODE_D, SDL_SCANCODE_RIGHT) - held(SDL_SCANCODE_A, SDL_SCANCODE_LEFT);
             input.pan[1] = held(SDL_SCANCODE_W, SDL_SCANCODE_UP) - held(SDL_SCANCODE_S, SDL_SCANCODE_DOWN);
             input.turn = held(SDL_SCANCODE_E, SDL_SCANCODE_E) - held(SDL_SCANCODE_Q, SDL_SCANCODE_Q);
-            input.fast = held(SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT) > 0.0;
+            input.tilt = held(SDL_SCANCODE_R, SDL_SCANCODE_R) - held(SDL_SCANCODE_F, SDL_SCANCODE_F);
+            input.shift = (SDL_GetModState() & SDL_KMOD_SHIFT).0 != 0;
+            input.fast = input.shift;
+            if (SDL_GetModState() & SDL_KMOD_CTRL).0 != 0 {
+                input.pan = [0.0; 2];
+            }
         }
         input
     }

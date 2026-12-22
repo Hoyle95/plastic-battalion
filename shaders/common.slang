@@ -23,7 +23,9 @@ struct Globals
     float side_slope;
     float up_slope;
     float shadow_reach;
-    float2 spare;
+    float2 marker;
+    float marker_age;
+    float3 spare;
 };
 
 struct Vertex
