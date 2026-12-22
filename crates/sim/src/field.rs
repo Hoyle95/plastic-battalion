@@ -1,0 +1,112 @@
+use crate::{EDGE, HALF_X, HALF_Z, ONE, Obstacle, unit};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+const CELL: i32 = 2 * ONE;
+const WIDTH: i32 = HALF_X;
+const DEPTH: i32 = HALF_Z;
+const CLEARANCE: i32 = ONE + ONE / 2;
+const WALL: u32 = u32::MAX;
+
+pub struct Field {
+    pub goal: [i32; 2],
+    steer: Vec<[i16; 2]>,
+    state: Vec<u8>,
+}
+
+fn cell(p: [i32; 2]) -> usize {
+    let x = ((p[0] + HALF_X * ONE) / CELL).clamp(0, WIDTH - 1);
+    let z = ((p[1] + HALF_Z * ONE) / CELL).clamp(0, DEPTH - 1);
+    (x + z * WIDTH) as usize
+}
+
+fn middle(x: i32, z: i32) -> [i32; 2] {
+    [x * CELL + CELL / 2 - HALF_X * ONE, z * CELL + CELL / 2 - HALF_Z * ONE]
+}
+
+impl Field {
+    pub fn new(obstacles: &[Obstacle], goal: [i32; 2]) -> Field {
+        let size = (WIDTH * DEPTH) as usize;
+        let mut state = vec![0u8; size];
+        for z in 0..DEPTH {
+            for x in 0..WIDTH {
+                let p = middle(x, z);
+                let off = p[0].abs() > HALF_X * ONE - EDGE || p[1].abs() > HALF_Z * ONE - EDGE;
+                let blocked = off || obstacles.iter().any(|o| o.covers(p[0], p[1], CLEARANCE));
+                let close = obstacles.iter().any(|o| o.covers(p[0], p[1], CLEARANCE + 3 * CELL));
+                state[(x + z * WIDTH) as usize] = if blocked { 2 } else { close as u8 };
+            }
+        }
+        let mut cost = vec![WALL; size];
+        let mut heap = BinaryHeap::new();
+        cost[cell(goal)] = 0;
+        heap.push(Reverse((0u32, cell(goal) as u32)));
+        while let Some(Reverse((c, at))) = heap.pop() {
+            if c > cost[at as usize] {
+                continue;
+            }
+            let (x, z) = (at as i32 % WIDTH, at as i32 / WIDTH);
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)] {
+                let (nx, nz) = (x + dx, z + dz);
+                if nx < 0 || nz < 0 || nx >= WIDTH || nz >= DEPTH {
+                    continue;
+                }
+                let next = (nx + nz * WIDTH) as usize;
+                let corner = dx != 0 && dz != 0;
+                if state[next] == 2 || (corner && (state[(nx + z * WIDTH) as usize] == 2 || state[(x + nz * WIDTH) as usize] == 2)) {
+                    continue;
+                }
+                let total = c + if corner { 14 } else { 10 } + state[next] as u32 * 4;
+                if total < cost[next] {
+                    cost[next] = total;
+                    heap.push(Reverse((total, next as u32)));
+                }
+            }
+        }
+        let mut steer = vec![[0i16; 2]; size];
+        for z in 0..DEPTH {
+            for x in 0..WIDTH {
+                let at = (x + z * WIDTH) as usize;
+                let mut pull = [0i64; 2];
+                let mut best = cost[at];
+                let mut lowest = [0i32; 2];
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)] {
+                    let (nx, nz) = (x + dx, z + dz);
+                    if nx < 0 || nz < 0 || nx >= WIDTH || nz >= DEPTH {
+                        continue;
+                    }
+                    let c = cost[(nx + nz * WIDTH) as usize];
+                    if c == WALL {
+                        continue;
+                    }
+                    if c < best {
+                        best = c;
+                        lowest = [dx, dz];
+                    }
+                    if cost[at] != WALL {
+                        let gain = cost[at] as i64 - c as i64;
+                        pull[0] += dx as i64 * gain;
+                        pull[1] += dz as i64 * gain;
+                    }
+                }
+                let smooth = unit(pull[0], pull[1]);
+                let sharp = unit(lowest[0] as i64, lowest[1] as i64);
+                let blend = if state[at] == 0 { smooth } else { unit((smooth[0] + sharp[0] * 2) as i64, (smooth[1] + sharp[1] * 2) as i64) };
+                steer[at] = blend.map(|v| v as i16);
+            }
+        }
+        Field { goal, steer, state }
+    }
+
+    pub fn direction(&self, p: [i32; 2]) -> [i32; 2] {
+        self.steer[cell(p)].map(|v| v as i32)
+    }
+
+    pub fn open(&self, p: [i32; 2]) -> bool {
+        p[0].abs() <= HALF_X * ONE - EDGE && p[1].abs() <= HALF_Z * ONE - EDGE && self.state[cell(p)] != 2
+    }
+
+    pub fn crowded(&self, p: [i32; 2]) -> bool {
+        self.state[cell(p)] != 0
+    }
+}
