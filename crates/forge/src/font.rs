@@ -9,51 +9,51 @@ const GLYPHS: &[(char, f32, &str)] = &[
     (' ', 10.0, ""),
     ('A', 58.0, "M 0 0 L 29 70 L 58 0 M 11 24 L 47 24"),
     ('B', 46.0, "M 0 0 L 0 70 L 24 70 E 24 53 17 17 90 -90 L 0 36 M 24 36 E 28 18 18 18 90 -90 L 0 0"),
-    ('C', 57.0, "E 33 35 33 35 45 315"),
-    ('D', 56.0, "M 0 0 L 0 70 L 22 70 E 22 35 34 35 90 -90 L 0 0"),
+    ('C', 47.0, "E 28 35 28 35 45 315"),
+    ('D', 50.0, "M 0 0 L 0 70 L 20 70 E 20 35 30 35 90 -90 L 0 0"),
     ('E', 41.0, "M 41 70 L 0 70 L 0 0 L 41 0 M 0 36 L 36 36"),
     ('F', 39.0, "M 39 70 L 0 70 L 0 0 M 0 35 L 34 35"),
-    ('G', 65.0, "E 33 35 33 35 46 359 L 42 34"),
-    ('H', 54.0, "M 0 0 L 0 70 M 54 0 L 54 70 M 0 36 L 54 36"),
-    ('I', 0.0, "M 0 0 L 0 70"),
+    ('G', 53.0, "E 28 35 28 35 46 270 L 53 0 L 53 33 L 34 33"),
+    ('H', 50.0, "M 0 0 L 0 70 M 50 0 L 50 70 M 0 36 L 50 36"),
+    ('I', 20.0, "M 10 0 L 10 70 M 0 70 L 20 70 M 0 0 L 20 0"),
     ('J', 34.0, "M 34 70 L 34 18 E 17 18 17 18 0 -160"),
     ('K', 49.0, "M 0 0 L 0 70 M 46 70 L 0 26 M 16 41 L 49 0"),
     ('L', 39.0, "M 0 70 L 0 0 L 39 0"),
-    ('M', 68.0, "M 0 0 L 0 70 L 34 22 L 68 70 L 68 0"),
-    ('N', 56.0, "M 0 0 L 0 70 L 56 0 L 56 70"),
-    ('O', 68.0, "E 34 35 34 35 0 360"),
+    ('M', 60.0, "M 0 0 L 0 70 L 30 18 L 60 70 L 60 0"),
+    ('N', 50.0, "M 0 0 L 0 70 L 50 0 L 50 70"),
+    ('O', 57.0, "E 28.5 35 28.5 35 0 360"),
     ('P', 45.0, "M 0 0 L 0 70 L 26 70 E 26 51 19 19 90 -90 L 0 32"),
-    ('Q', 68.0, "E 34 35 34 35 0 360 M 43 17 L 65 -4"),
+    ('Q', 57.0, "E 28.5 35 28.5 35 0 360 M 33 0 L 46 -13"),
     ('R', 47.0, "M 0 0 L 0 70 L 26 70 E 26 51 19 19 90 -90 L 0 32 M 25 32 L 47 0"),
     ('S', 46.0, "E 23 52.5 21 17.5 32 270 M 23 35 E 23 17.5 23 17.5 90 -148"),
     ('T', 52.0, "M 0 70 L 52 70 M 26 70 L 26 0"),
-    ('U', 54.0, "M 0 70 L 0 26 E 27 26 27 26 180 360 L 54 70"),
+    ('U', 50.0, "M 0 70 L 0 24 E 25 24 25 24 180 360 L 50 70"),
     ('V', 58.0, "M 0 70 L 29 0 L 58 70"),
     ('W', 84.0, "M 0 70 L 21 0 L 42 62 L 63 0 L 84 70"),
     ('X', 52.0, "M 0 0 L 50 70 M 2 70 L 52 0"),
     ('Y', 54.0, "M 0 70 L 27 34 L 54 70 M 27 34 L 27 0"),
     ('Z', 50.0, "M 1 70 L 49 70 L 0 0 L 50 0"),
-    ('a', 42.0, "E 21 25 21 25 0 360 M 42 50 L 42 0"),
+    ('a', 36.0, "M 3 45 E 17 34 19 16 125 0 L 36 0 M 36 29 L 17 29 E 17 14.5 17 14.5 90 270 E 17 20 19 20 270 345"),
     ('b', 42.0, "M 0 72 L 0 0 M 42 25 E 21 25 21 25 0 360"),
     ('c', 38.0, "E 22 25 22 25 46 314"),
     ('d', 42.0, "E 21 25 21 25 0 360 M 42 72 L 42 0"),
     ('e', 43.0, "M 1 27 L 43 27 E 22 25 21.5 25 5 316"),
     ('f', 26.0, "M 9 0 L 9 57 E 24 57 15 15 180 80 M 0 48 L 24 48"),
     ('g', 42.0, "E 21 25 21 25 0 360 M 42 50 L 42 -2 E 21 -2 21 19 0 -150"),
-    ('h', 40.0, "M 0 72 L 0 0 M 0 28 E 20 28 20 22 180 0 L 40 0"),
+    ('h', 38.0, "M 0 72 L 0 0 M 0 30 E 19 30 19 20 180 0 L 38 0"),
     ('i', 0.0, "M 0 50 L 0 0 M 0 68 L 0 69"),
     ('j', 6.0, "M 6 50 L 6 -8 E -6 -8 12 12 0 -80 M 6 68 L 6 69"),
     ('k', 35.0, "M 0 72 L 0 0 M 33 50 L 0 18 M 12 30 L 35 0"),
-    ('l', 10.0, "M 0 72 L 0 11 E 11 11 11 11 180 268"),
+    ('l', 0.0, "M 0 72 L 0 0"),
     ('m', 68.0, "M 0 50 L 0 0 M 0 32 E 17 32 17 18 180 0 L 34 0 M 34 32 E 51 32 17 18 180 0 L 68 0"),
-    ('n', 40.0, "M 0 50 L 0 0 M 0 28 E 20 28 20 22 180 0 L 40 0"),
-    ('o', 45.0, "E 22.5 25 22.5 25 0 360"),
+    ('n', 38.0, "M 0 50 L 0 0 M 0 30 E 19 30 19 20 180 0 L 38 0"),
+    ('o', 42.0, "E 21 25 21 25 0 360"),
     ('p', 42.0, "M 0 50 L 0 -20 M 42 25 E 21 25 21 25 0 360"),
     ('q', 42.0, "E 21 25 21 25 0 360 M 42 50 L 42 -20"),
     ('r', 22.0, "M 0 50 L 0 0 M 0 27 E 20 27 20 23 180 82"),
     ('s', 33.0, "E 16.5 37.5 15 12.5 30 270 M 16.5 25 E 16.5 12.5 16.5 12.5 90 -148"),
     ('t', 26.0, "M 9 66 L 9 14 E 22 14 13 14 180 288 M 0 50 L 24 50"),
-    ('u', 40.0, "M 0 50 L 0 22 E 20 22 20 22 180 360 M 40 50 L 40 0"),
+    ('u', 38.0, "M 0 50 L 0 20 E 19 20 19 20 180 360 M 38 50 L 38 0"),
     ('v', 40.0, "M 0 50 L 20 0 L 40 50"),
     ('w', 62.0, "M 0 50 L 16 0 L 31 44 L 46 0 L 62 50"),
     ('x', 37.0, "M 0 0 L 36 50 M 1 50 L 37 0"),
@@ -106,6 +106,9 @@ const GLYPHS: &[(char, f32, &str)] = &[
     ('…', 48.0, "M 0 1 L 0 2 M 24 1 L 24 2 M 48 1 L 48 2"),
 ];
 
+const CUTS: &[(&str, f32)] = &[("COQS02356890", 0.5), ("GU", 0.5), ("BDPR", 0.3), ("EF", 0.34), ("HN", 2.0), ("A", 2.0)];
+const GAP: f32 = 0.028;
+
 type Line = ([f32; 2], [f32; 2]);
 
 fn strokes(path: &str) -> Vec<Line> {
@@ -127,7 +130,8 @@ fn strokes(path: &str) -> Vec<Line> {
                 let steps = ((to - from).abs() * 9.0).ceil().max(4.0) as usize;
                 let point = |i: usize| {
                     let a = from + (to - from) * i as f32 / steps as f32;
-                    [c[0] + r[0] * a.cos(), c[1] + r[1] * a.sin()]
+                    let square = |v: f32| v.signum() * v.abs().powf(0.86);
+                    [c[0] + r[0] * square(a.cos()), c[1] + r[1] * square(a.sin())]
                 };
                 for i in 0..steps {
                     lines.push((point(i), point(i + 1)));
@@ -140,17 +144,35 @@ fn strokes(path: &str) -> Vec<Line> {
     lines
 }
 
-fn away(p: [f32; 2], (a, b): &Line) -> f32 {
+fn square(lines: &[Line]) -> Vec<[bool; 2]> {
+    let flat = |l: &Line| (l.0[0] - l.1[0]).abs() < 1e-4 || (l.0[1] - l.1[1]).abs() < 1e-4;
+    let meet = |p: [f32; 2], l: &Line| [l.0, l.1].iter().any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-3);
+    let end = |i: usize, p| {
+        let mut others = lines.iter().enumerate().filter(|(n, l)| *n != i && meet(p, l)).peekable();
+        others.peek().is_none() || flat(&lines[i]) && others.all(|(_, l)| flat(l))
+    };
+    lines.iter().enumerate().map(|(i, l)| [end(i, l.0), end(i, l.1)]).collect()
+}
+
+fn away(p: [f32; 2], (a, b): &Line, square: [bool; 2]) -> f32 {
     let (ab, ap) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
-    let t = ((ap[0] * ab[0] + ap[1] * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-9)).clamp(0.0, 1.0);
-    (ap[0] - ab[0] * t).hypot(ap[1] - ab[1] * t)
+    let long = ab[0].hypot(ab[1]).max(1e-6);
+    let along = (ap[0] * ab[0] + ap[1] * ab[1]) / long;
+    let aside = (ap[0] * ab[1] - ap[1] * ab[0]).abs() / long;
+    let (past, square) = if along < 0.0 { (-along, square[0]) } else { ((along - long).max(0.0), square[1]) };
+    if square { past.max(aside) } else { past.hypot(aside) }
 }
 
 pub fn bake() -> Vec<u8> {
     let tall = ((TOP - LOW) * EM).round() as usize;
     let mut cells = Vec::new();
     let (mut x, mut y) = (0, 0);
-    for (c, width, path) in GLYPHS {
+    let plain = GLYPHS.iter().map(|g| (g.0, g.1, g.2, None));
+    let stencil = GLYPHS.iter().filter(|g| g.0.is_ascii_uppercase() || g.0.is_ascii_digit()).map(|g| {
+        let cut = CUTS.iter().find(|c| c.0.contains(g.0)).map(|c| c.1 * g.1 * 0.01);
+        (char::from_u32(0xe000 + g.0 as u32).unwrap(), g.1, g.2, Some(cut.unwrap_or(9.0)))
+    });
+    for (c, width, path, cut) in plain.chain(stencil) {
         let lines = strokes(path);
         let ends = lines.iter().flat_map(|l| [l.0[0], l.1[0]]);
         let (low, high) = ends.fold((0.0f32, width * 0.01), |(l, h), v| (l.min(v), h.max(v)));
@@ -159,16 +181,18 @@ pub fn bake() -> Vec<u8> {
         if x + wide > WIDTH {
             (x, y) = (0, y + tall);
         }
-        cells.push((*c, width * 0.01 + BEARING * 2.0, left + BEARING, x, y, wide, lines, left));
+        cells.push((c, width * 0.01 + BEARING * 2.0, left + BEARING, x, y, wide, lines, left, cut));
         x += wide;
     }
     let height = y + tall;
     let mut pixels = vec![0u8; WIDTH * height];
-    for (_, _, _, x, y, wide, lines, left) in &cells {
+    for (_, _, _, x, y, wide, lines, left, cut) in &cells {
+        let caps = square(lines);
         for v in 0..tall {
             for u in 0..*wide {
                 let p = [left + (u as f32 + 0.5) / EM, TOP - (v as f32 + 0.5) / EM];
-                let d = lines.iter().map(|l| away(p, l)).fold(f32::MAX, f32::min);
+                let d = lines.iter().zip(&caps).map(|(l, c)| away(p, l, *c)).fold(f32::MAX, f32::min);
+                let d = cut.map_or(d, |at| d.max(GAP + 0.078 - (p[0] - at).abs()));
                 pixels[(y + v) * WIDTH + x + u] = ((1.0 - d / PAD).clamp(0.0, 1.0) * 255.0).round() as u8;
             }
         }

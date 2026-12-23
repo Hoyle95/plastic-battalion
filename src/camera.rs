@@ -16,11 +16,12 @@ pub struct Camera {
     goal: Pose,
     pub home: Pose,
     pub now: Pose,
+    nearest: f32,
 }
 
 impl Camera {
     pub fn new(pose: Pose) -> Camera {
-        Camera { goal: pose, home: START, now: pose }
+        Camera { goal: pose, home: START, now: pose, nearest: pose.distance.clamp(1.5, 7.0) }
     }
 
     pub fn jump(&mut self, pose: Pose) {
@@ -73,7 +74,7 @@ impl Camera {
         }
         let zoom = (-input.wheel * 0.14).exp();
         let old = g.distance;
-        g.distance = (g.distance * zoom).clamp(7.0, 240.0);
+        g.distance = (g.distance * zoom).clamp(self.nearest, 240.0);
         if g.distance != old && input.wheel != 0.0 {
             let far = ((g.distance / old).ln() * 0.16).clamp(-0.2, 0.2);
             g.pitch += far;

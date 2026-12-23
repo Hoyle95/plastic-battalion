@@ -46,7 +46,7 @@ pub struct Style {
     pub margin: [f32; 4],
     pub padding: [f32; 4],
     pub border: f32,
-    pub border_color: Color,
+    pub border_color: [Color; 4],
     pub radius: f32,
     pub back: [Color; 2],
     pub shadow: ([f32; 2], f32, Color),
@@ -58,6 +58,8 @@ pub struct Style {
     pub line: f32,
     pub spacing: f32,
     pub upper: bool,
+    pub stencil: bool,
+    pub finish: u32,
     pub text: Align,
     pub wrap: bool,
 }
@@ -80,7 +82,7 @@ pub const PLAIN: Style = Style {
     margin: [0.0; 4],
     padding: [0.0; 4],
     border: 0.0,
-    border_color: [0.0; 4],
+    border_color: [[0.0; 4]; 4],
     radius: 0.0,
     back: [[0.0; 4]; 2],
     shadow: ([0.0; 2], 0.0, [0.0; 4]),
@@ -92,6 +94,8 @@ pub const PLAIN: Style = Style {
     line: 1.3,
     spacing: 0.0,
     upper: false,
+    stencil: false,
+    finish: 0,
     text: Align::Start,
     wrap: true,
 };
@@ -109,6 +113,7 @@ impl Style {
             line: from.line,
             spacing: from.spacing,
             upper: from.upper,
+            stencil: from.stencil,
             text: from.text,
             wrap: from.wrap,
             ..PLAIN
@@ -152,7 +157,7 @@ pub enum Setting {
     Margin(usize, f32),
     Padding(usize, f32),
     Border(f32),
-    BorderColor(Color),
+    BorderColor([Color; 4]),
     Radius(f32),
     Back([Color; 2]),
     Shadow([f32; 2], f32, Color),
@@ -164,6 +169,8 @@ pub enum Setting {
     Line(f32),
     Spacing(f32),
     Upper(bool),
+    Stencil(bool),
+    Finish(u32),
     Text(Align),
     Wrap(bool),
 }
@@ -200,6 +207,8 @@ impl Setting {
             Setting::Line(v) => s.line = v,
             Setting::Spacing(v) => s.spacing = v,
             Setting::Upper(v) => s.upper = v,
+            Setting::Stencil(v) => s.stencil = v,
+            Setting::Finish(v) => s.finish = v,
             Setting::Text(v) => s.text = v,
             Setting::Wrap(v) => s.wrap = v,
         }
@@ -365,7 +374,7 @@ fn setting(name: &str, value: &str) -> Result<Vec<Setting>, bool> {
             for part in split(value, char::is_whitespace) {
                 match (length(part), color(part)) {
                     (Some(v), _) => out.push(Setting::Border(v.max(0.0))),
-                    (_, Some(c)) => out.push(Setting::BorderColor(c)),
+                    (_, Some(c)) => out.push(Setting::BorderColor([c; 4])),
                     _ if part == "solid" => {}
                     _ => return Err(true),
                 }
@@ -373,7 +382,16 @@ fn setting(name: &str, value: &str) -> Result<Vec<Setting>, bool> {
             Ok(out)
         }
         "border-width" => one(length(value).map(|v| Setting::Border(v.max(0.0)))),
-        "border-color" => one(color(value).map(Setting::BorderColor)),
+        "border-color" => {
+            let c: Vec<Color> = split(value, char::is_whitespace).into_iter().map(color).collect::<Option<_>>().ok_or(true)?;
+            one(match c[..] {
+                [a] => Some([a; 4]),
+                [a, b] => Some([a, b, a, b]),
+                [a, b, c] => Some([a, b, c, b]),
+                [a, b, c, d] => Some([a, b, c, d]),
+                _ => None,
+            }.map(Setting::BorderColor))
+        }
         "border-radius" => one(length(value).map(|v| Setting::Radius(v.max(0.0)))),
         "background" | "background-color" => {
             if value == "none" {
@@ -427,6 +445,12 @@ fn setting(name: &str, value: &str) -> Result<Vec<Setting>, bool> {
             "none" => Ok(vec![Setting::Upper(false)]),
             _ => Err(true),
         },
+        "font-family" => match value {
+            "stencil" => Ok(vec![Setting::Stencil(true)]),
+            "plain" => Ok(vec![Setting::Stencil(false)]),
+            _ => Err(true),
+        },
+        "appearance" => one(["none", "casing", "plate", "crate", "stripes"].iter().position(|n| *n == value).map(|n| Setting::Finish(if n == 0 { 0 } else { n as u32 + 2 }))),
         "text-align" => one(align(value).map(Setting::Text)),
         "white-space" => match value {
             "nowrap" => Ok(vec![Setting::Wrap(false)]),

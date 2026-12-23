@@ -371,7 +371,7 @@ impl World {
                 let Some(make) = Make::from(make) else { return };
                 let cost = make.plan().cost;
                 let living = (0..self.position.len()).filter(|&i| self.alive[i] && self.army_of[i] != army).map(|i| self.position[i]);
-                let room = x.abs() < HALF_X * ONE && z.abs() < HALF_Z * ONE;
+                let room = x.unsigned_abs() < (HALF_X * ONE) as u32 && z.unsigned_abs() < (HALF_Z * ONE) as u32;
                 if !room || self.base.board.plastic[purse] < cost || self.base.board.sites.len() >= 200 {
                     return;
                 }

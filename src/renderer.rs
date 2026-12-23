@@ -22,7 +22,7 @@ const SAMPLES: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
 const HDR_FORMAT: Format = Format::B10G11R11_UFLOAT_PACK32;
 const DEPTH_FORMAT: Format = Format::D32_SFLOAT;
 const SHADOW_FORMAT: Format = Format::D16_UNORM;
-pub const PASSES: [&str; 7] = ["sort", "shadow", "depth", "contact", "scene", "lens", "final"];
+pub const PASSES: [&str; 7] = ["sort", "shadow", "depth", "contact", "scene", "glow", "final"];
 
 mod slot {
     pub const WOOD_COLOR: u32 = 0;
@@ -31,8 +31,7 @@ mod slot {
     pub const AO_RAW: u32 = 4;
     pub const AO: u32 = 5;
     pub const HDR: u32 = 6;
-    pub const LENS_SHARP: u32 = 7;
-    pub const LENS: u32 = 8;
+    pub const HALF: u32 = 7;
     pub const BLOOM: u32 = 9;
     pub const BLOOM_LEVELS: u32 = 5;
     pub const FONT: u32 = 14;
@@ -48,9 +47,9 @@ struct Globals {
     right: Vec3,
     time: f32,
     up: Vec3,
-    focus: f32,
+    pad_up: f32,
     forward: Vec3,
-    aperture: f32,
+    pad_forward: f32,
     sun_direction: Vec3,
     sun_texel: f32,
     sun_color: Vec3,
@@ -129,8 +128,7 @@ struct Pipelines {
     wood: vk::Pipeline,
     ao: vk::Pipeline,
     ao_blur: vk::Pipeline,
-    lens_prepare: vk::Pipeline,
-    lens_blur: vk::Pipeline,
+    halve: vk::Pipeline,
     bloom_down: vk::Pipeline,
     bloom_up: vk::Pipeline,
 }
@@ -144,8 +142,7 @@ struct Targets {
     color: Image,
     ao_raw: Image,
     ao: Image,
-    lens_sharp: Image,
-    lens: Image,
+    half: Image,
     bloom: Image,
 }
 
@@ -180,7 +177,6 @@ pub struct Renderer {
     targets: Option<Targets>,
     swapchain: Option<Swapchain>,
     vsync: bool,
-    pub blur: bool,
     stale: bool,
     instances: Buffer,
     draws: Buffer,
@@ -348,17 +344,16 @@ impl Pipelines {
             wood: compute(gpu, layout, spirv!("wood"))?,
             ao: compute(gpu, layout, spirv!("ao"))?,
             ao_blur: compute(gpu, layout, spirv!("ao_blur"))?,
-            lens_prepare: compute(gpu, layout, spirv!("lens_prepare"))?,
-            lens_blur: compute(gpu, layout, spirv!("lens_blur"))?,
+            halve: compute(gpu, layout, spirv!("halve"))?,
             bloom_down: compute(gpu, layout, spirv!("bloom_down"))?,
             bloom_up: compute(gpu, layout, spirv!("bloom_up"))?,
         })
     }
 
-    fn all(&self) -> [vk::Pipeline; 16] {
+    fn all(&self) -> [vk::Pipeline; 15] {
         [
             self.cull, self.shadow, self.depth, self.scene, self.sky, self.ring, self.spark, self.last, self.ui, self.wood, self.ao, self.ao_blur,
-            self.lens_prepare, self.lens_blur, self.bloom_down, self.bloom_up,
+            self.halve, self.bloom_down, self.bloom_up,
         ]
     }
 }
@@ -586,7 +581,6 @@ impl Renderer {
                 targets: None,
                 swapchain: None,
                 vsync,
-                blur: false,
                 stale: true,
                 instances,
                 draws,
@@ -676,15 +670,14 @@ impl Renderer {
                 color: gpu.image(arena, &target(w, h, HDR_FORMAT, Usage::COLOR_ATTACHMENT | sampled, one))?,
                 ao_raw: gpu.image(arena, &target(hw, hh, Format::R16G16_SFLOAT, storage, one))?,
                 ao: gpu.image(arena, &target(hw, hh, Format::R16G16_SFLOAT, storage, one))?,
-                lens_sharp: gpu.image(arena, &target(hw, hh, wide, storage, one))?,
-                lens: gpu.image(arena, &target(hw, hh, wide, storage, one))?,
+                half: gpu.image(arena, &target(hw, hh, wide, storage, one))?,
                 bloom: gpu.image(arena, &bloom_info)?,
             };
             let ready = Layout::SHADER_READ_ONLY_OPTIMAL;
             for (slot, image) in [(slot::DEPTH, targets.depth), (slot::HDR, targets.color)] {
                 write_slot(gpu, self.set, 0, slot, image.view, ready);
             }
-            let both = [(slot::AO_RAW, targets.ao_raw), (slot::AO, targets.ao), (slot::LENS_SHARP, targets.lens_sharp), (slot::LENS, targets.lens)];
+            let both = [(slot::AO_RAW, targets.ao_raw), (slot::AO, targets.ao), (slot::HALF, targets.half)];
             for (slot, image) in both {
                 write_slot(gpu, self.set, 0, slot, image.view, ready);
                 write_slot(gpu, self.set, 2, slot, image.view, Layout::GENERAL);
@@ -754,9 +747,9 @@ impl Renderer {
                 right: right * (tan * aspect),
                 time: time % 60.0,
                 up: up * tan,
-                focus: (camera.now.focus - eye).dot(forward).max(1.0),
+                pad_up: 0.0,
                 forward,
-                aperture: if self.blur { 1.5 - 0.95 * kit::math::smoothstep(15.0, 70.0, camera.now.distance) } else { 0.0 },
+                pad_forward: 0.0,
                 sun_direction: sun,
                 sun_texel: texel,
                 sun_color: vec3(9.6, 7.3, 4.9),
@@ -929,18 +922,15 @@ impl Renderer {
                 d.cmd_draw(cmd, effects.sparks.len().min(MAX_SPARKS) as u32 * 6, 1, 0, 0);
             }
             d.cmd_end_rendering(cmd);
-            gpu.barrier(cmd, &[(t.color, color_out, ready), (t.lens_sharp, none, general), (t.bloom, none, general)]);
+            gpu.barrier(cmd, &[(t.color, color_out, ready), (t.half, none, general), (t.bloom, none, general)]);
             stamp(5);
 
-            dispatch(self.pipelines.lens_prepare, 0, slot::LENS_SHARP, hw, hh);
-            gpu.barrier(cmd, &[(t.lens_sharp, general, ready), (t.lens, none, general)]);
-            if self.blur {
-                dispatch(self.pipelines.lens_blur, 0, slot::LENS, hw, hh);
-            }
+            dispatch(self.pipelines.halve, 0, slot::HALF, hw, hh);
+            gpu.barrier(cmd, &[(t.half, general, ready)]);
             let level = |l: u32| ((half(hw).max(16) >> l).max(1), (half(hh).max(16) >> l).max(1));
             for l in 0..slot::BLOOM_LEVELS {
                 let (w, h) = level(l);
-                let source = if l == 0 { slot::LENS_SHARP } else { slot::BLOOM + l - 1 };
+                let source = if l == 0 { slot::HALF } else { slot::BLOOM + l - 1 };
                 dispatch(self.pipelines.bloom_down, source, slot::BLOOM + l, w, h);
                 gpu.barrier(cmd, &[(t.bloom, general, general)]);
             }
@@ -950,7 +940,7 @@ impl Renderer {
                 gpu.barrier(cmd, &[(t.bloom, general, general)]);
             }
             let screen = chain.images[index];
-            gpu.barrier(cmd, &[(t.lens, general, ready), (screen, none, color_out)]);
+            gpu.barrier(cmd, &[(screen, none, color_out)]);
             stamp(6);
 
             let output = attach(screen.view, color_out, vk::AttachmentLoadOp::DONT_CARE, vk::AttachmentStoreOp::STORE);

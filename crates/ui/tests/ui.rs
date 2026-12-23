@@ -44,6 +44,33 @@ fn corners_and_centres() {
 }
 
 #[test]
+fn borders_can_have_four_colours() {
+    let mut ui = new("<div id='a'></div>", "#a { width: 50px; height: 20px; background: #000; border: 2px solid; border-color: #f00 #0f0 #00f #fff; }");
+    show(&mut ui);
+    let found: Vec<_> = boxes(&ui).iter().map(|q| (q.low, q.size, q.back[0])).collect();
+    let (x, y) = (found[0].0[0], found[0].0[1]);
+    let [w, h] = found[0].1;
+    assert_eq!(found[1..], [
+        ([x, y], [w, 2.0], 0xff0000ff),
+        ([x + w - 2.0, y], [2.0, h], 0xff00ff00),
+        ([x, y + h - 2.0], [w, 2.0], 0xffff0000),
+        ([x, y], [2.0, h - 2.0], 0xffffffff),
+    ]);
+}
+
+#[test]
+fn metal_and_stencils() {
+    let mut ui = new("<div id='a'>Ab-1</div>", "#a { width: 90px; height: 40px; background: #456; border: 9px solid #123; appearance: casing; font-family: stencil; }");
+    show(&mut ui);
+    assert_eq!(ui.quads[0].kind, 3);
+    assert_eq!(ui.quads[0].data[..2], [1.0, 9.0]);
+    assert_eq!(ui.quads.iter().filter(|q| q.kind == 1).count(), 4);
+    for c in "ABCZ059".chars() {
+        assert_ne!(ui.font().glyph(char::from_u32(0xe000 + c as u32).unwrap()).at, ui.font().glyph('?').at);
+    }
+}
+
+#[test]
 fn text_wraps_inside_its_box() {
     let mut ui = new("<div id='a'>one two three four five six seven eight</div>", "#a { position: absolute; width: 120px; font-size: 20px; line-height: 1; }");
     show(&mut ui);
