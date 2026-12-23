@@ -268,11 +268,25 @@ pub fn simplify(m: &dyn Model, raw: &Raw, targets: &[usize]) -> Vec<Raw> {
         }
     }
     let mut count = tris.len();
+    let mut last = count * 2;
     let mut out = Vec::new();
     let mut ring = Vec::new();
     for &target in targets {
         while count > target {
-            let Some(c) = heap.pop() else { break };
+            let Some(c) = heap.pop() else {
+                if count as f32 > last as f32 * 0.98 {
+                    break;
+                }
+                last = count;
+                for t in tris.iter().zip(&alive).filter(|t| *t.1).map(|t| t.0) {
+                    for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                        if a < b {
+                            heap.push(make(a, b, &pos, &q, &stamp));
+                        }
+                    }
+                }
+                continue;
+            };
             let (a, b) = (c.a as usize, c.b as usize);
             if c.stamp != (stamp[a], stamp[b]) {
                 continue;
@@ -293,6 +307,10 @@ pub fn simplify(m: &dyn Model, raw: &Raw, targets: &[usize]) -> Vec<Raw> {
             if ring.iter().filter(|v| other.binary_search(v).is_ok()).count() != 2 {
                 continue;
             }
+            let middle = (pos[a] + pos[b]) * 0.5;
+            let length = (pos[a] - pos[b]).length();
+            let stray = (c.target - middle).length() > length * 0.6 && m.distance(c.target).abs() > length * 0.15;
+            let target = if stray { middle } else { c.target };
             let flips = [(a, b), (b, a)].iter().any(|&(v, w)| {
                 around[v].iter().any(|&t| {
                     let tri = tris[t as usize];
@@ -300,7 +318,7 @@ pub fn simplify(m: &dyn Model, raw: &Raw, targets: &[usize]) -> Vec<Raw> {
                         return false;
                     }
                     let old = tri.map(|i| pos[i as usize]);
-                    let new = tri.map(|i| if i as usize == v { c.target } else { pos[i as usize] });
+                    let new = tri.map(|i| if i as usize == v { target } else { pos[i as usize] });
                     let no = (old[1] - old[0]).cross(old[2] - old[0]);
                     let nn = (new[1] - new[0]).cross(new[2] - new[0]);
                     no.normalize().dot(nn.normalize()) < 0.25
@@ -309,7 +327,7 @@ pub fn simplify(m: &dyn Model, raw: &Raw, targets: &[usize]) -> Vec<Raw> {
             if flips {
                 continue;
             }
-            pos[a] = c.target;
+            pos[a] = target;
             let qb = q[b];
             q[a].add(&qb);
             let moved = std::mem::take(&mut around[b]);

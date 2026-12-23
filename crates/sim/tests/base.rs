@@ -747,3 +747,17 @@ fn trucks_stay_away_from_guarded_piles() {
     }
     assert!(safe, "no truck chose the safe pile");
 }
+
+#[test]
+fn buildings_that_are_gone_leave_room_for_more() {
+    let mut world = begin([false; 2]);
+    for _ in 0..250 {
+        let site = world.board().sites.len() as u16;
+        world.step(&[give(barracks())]);
+        assert_eq!(world.board().sites.len(), site as usize + 1);
+        world.step(&[give(Act::Cancel { site })]);
+        assert!(!world.board().sites[site as usize].alive());
+    }
+    assert!(world.board().plastic[0] >= 400);
+    assert!(world.board().sites.iter().filter(|s| s.alive()).count() == 2);
+}

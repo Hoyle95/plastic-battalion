@@ -61,6 +61,7 @@ fn mix(a: Quat, b: Quat, t: f32) -> Quat {
 #[derive(Clone, Copy)]
 enum Reach {
     Held,
+    Swung(f32),
     Free { wrist: Vec3, finger: Vec3, palm: Vec3 },
 }
 
@@ -92,6 +93,7 @@ pub struct Key {
 pub struct Rig {
     down: Vec3,
     wrists: [Vec3; 2],
+    ways: [[Vec3; 2]; 2],
     pub clips: Vec<Vec<Key>>,
 }
 
@@ -103,6 +105,10 @@ impl Pose {
         let gun = from * world;
         let hold = |reach: Reach, hand: &Hand| match reach {
             Reach::Held => (Quat::IDENTITY, Vec3::ZERO),
+            Reach::Swung(a) => {
+                let axis = Vec3::UP.cross(ALONG).normalize() * (a * 0.5).sin();
+                (Quat { x: axis.x, y: axis.y, z: axis.z, w: (a * 0.5).cos() }, Vec3::ZERO)
+            }
             Reach::Free { wrist, finger, palm } => {
                 let turn = facing(finger, palm) * back(facing(hand.finger, hand.palm));
                 let local = back(world);
@@ -257,15 +263,15 @@ fn set(name: &str) -> Set {
         p.elbows = [vec3(0.8, -1.0, -0.1), vec3(-0.8, -0.7, -0.5)];
     });
     let low = rest.with(|p| {
-        p.gun = vec3(-0.36, 3.02, 0.6);
-        p.aim = [vec3(0.72, -0.5, 0.42), vec3(0.25, 1.0, 0.35)];
+        p.gun = vec3(-0.33, 2.92, 0.64);
+        p.aim = [vec3(0.64, -0.52, 0.56), vec3(0.29, 0.93, 0.23)];
     });
     match name {
         "rifleman" => Set { ease: low, ready: aim, idles: [looks(low), helmet(low, true), stretch(low, vec3(0.05, 0.22, 0.05))], act: Vec::new() },
         "charger" => {
             let port = rest.with(|p| {
-                p.gun = vec3(-0.36, 2.86, 0.62);
-                p.aim = [vec3(0.55, 0.85, 0.2), vec3(-0.5, 0.2, 1.0)];
+                p.gun = vec3(-0.24, 3.19, 0.59);
+                p.aim = [vec3(0.47, 0.72, 0.5), vec3(0.48, 0.73, 0.49)];
             });
             let charge = aim.with(|p| {
                 p.torso = [vec3(-0.45, -0.15, 1.0), vec3(0.0, 1.0, 0.18)];
@@ -287,14 +293,14 @@ fn set(name: &str) -> Set {
             let cocked = aim.with(|p| {
                 p.torso = [vec3(-0.62, 0.12, 1.0), vec3(0.0, 1.0, -0.14)];
                 p.head = [vec3(0.06, 0.06, 1.0), Vec3::UP];
-                p.gun = vec3(-0.95, 4.42, -0.38);
-                p.aim = [vec3(0.35, 0.2, 1.0), vec3(-0.35, 1.0, -0.2)];
+                p.gun = vec3(-0.86, 4.17, -0.31);
+                p.aim = [vec3(0.25, 0.46, 0.85), vec3(-0.73, 0.68, 0.1)];
                 p.left = free(vec3(0.42, 3.75, 1.28), vec3(-0.05, 0.25, 1.0), vec3(-0.4, -1.0, 0.0));
                 p.elbows = [vec3(0.7, -0.8, 0.0), vec3(-1.0, 0.0, -0.4)];
             });
             let wound = cocked.with(|p| {
                 p.torso = [vec3(-0.85, 0.2, 1.0), vec3(0.0, 1.0, -0.24)];
-                p.gun = vec3(-0.95, 4.2, -0.72);
+                p.gun = vec3(-0.88, 4.05, -0.55);
                 p.drop = vec3(0.0, -0.05, -0.1);
             });
             let flung = cocked.with(|p| {
@@ -341,13 +347,13 @@ fn set(name: &str) -> Set {
             let aimed = aim.with(|p| {
                 p.torso = [vec3(-0.6, 0.0, 1.0), vec3(0.0, 1.0, 0.04)];
                 p.head = [vec3(-0.04, -0.03, 1.0), vec3(0.16, 1.0, 0.0)];
-                p.gun = vec3(-0.56, 3.72, 0.5);
-                p.aim = [vec3(0.05, 0.05, 1.0), Vec3::UP];
+                p.gun = vec3(-0.61, 3.65, 0.6);
+                p.aim = [vec3(0.0, 0.06, 1.0), vec3(0.05, 1.0, 0.1)];
                 p.elbows = [vec3(0.5, -1.0, 0.2), vec3(-0.7, -1.0, 0.0)];
             });
             let ease = rest.with(|p| {
-                p.gun = vec3(-0.34, 2.92, 0.7);
-                p.aim = [vec3(0.9, 0.32, 0.1), vec3(-0.15, 0.25, 1.0)];
+                p.gun = vec3(0.25, 3.08, 0.74);
+                p.aim = [vec3(0.9, 0.21, 0.39), vec3(-0.18, 0.28, 0.94)];
             });
             let load = aimed.with(|p| {
                 p.gun = vec3(-0.44, 3.3, 0.72);
@@ -355,8 +361,8 @@ fn set(name: &str) -> Set {
                 p.head[0] = vec3(-0.7, -0.35, 0.8);
             });
             let reach = |x: f32| load.with(|p| {
-                p.right = free(vec3(-0.78, 3.12 + x * 0.4, -0.1 - x * 0.4), vec3(0.3, 0.2, -1.0), vec3(1.0, 0.2, 0.2));
-                p.elbows[1] = vec3(-1.0, 0.0, -0.3);
+                p.right = free(vec3(-0.58, 3.98 + x * 0.08, 0.2 - x * 0.16), vec3(0.15, -0.3, -1.0), vec3(0.3, -1.0, 0.2));
+                p.elbows[1] = vec3(-0.6, 0.6, 1.0);
             });
             Set {
                 ease,
@@ -374,15 +380,15 @@ fn set(name: &str) -> Set {
                 p.elbows = [vec3(0.5, -1.0, 0.0), vec3(-0.7, 0.1, -1.0)];
             });
             let ease = rest.with(|p| {
-                p.gun = vec3(-0.44, 3.02, 0.62);
-                p.aim = [vec3(0.62, -0.62, 0.5), vec3(0.25, 1.0, 0.5)];
+                p.gun = vec3(-0.39, 2.93, 0.63);
+                p.aim = [vec3(0.62, -0.57, 0.55), vec3(0.15, 0.85, 0.5)];
             });
             Set { ease, ready: hip, idles: [looks(ease), stretch(ease, vec3(0.04, 0.2, 0.06)), helmet(ease, true)], act: Vec::new() }
         }
         "sniper" => {
             let ease = rest.with(|p| {
-                p.gun = vec3(-0.3, 3.02, 0.66);
-                p.aim = [vec3(0.22, 1.0, 0.12), vec3(-0.3, -0.1, 1.0)];
+                p.gun = vec3(-0.16, 3.3, 0.61);
+                p.aim = [vec3(0.33, 0.9, 0.27), vec3(0.34, 0.9, 0.25)];
             });
             let bolt = |x: f32| aim.with(|p| {
                 p.head = [vec3(-0.04, -0.02, 1.0), vec3(-0.08, 1.0, 0.0)];
@@ -403,15 +409,17 @@ fn set(name: &str) -> Set {
             let lap = rest.with(|p| {
                 p.torso = [vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.08)];
                 p.head = [vec3(0.05, -0.15, 1.0), Vec3::UP];
-                p.gun = vec3(-0.02, 3.18, 0.88);
-                p.aim = [vec3(0.5, 0.1, 1.0), vec3(0.0, 1.0, 0.0)];
+                p.gun = vec3(0.08, 3.24, 1.0);
+                p.aim = [vec3(0.3, 0.05, 0.95), vec3(-0.2, 0.98, 0.05)];
                 p.elbows = [vec3(0.9, -1.0, -0.2), vec3(-0.9, -1.0, -0.2)];
             });
             let over = lap.with(|p| {
                 p.torso = [vec3(0.0, -0.1, 1.0), vec3(0.0, 1.0, 0.24)];
                 p.head = [vec3(0.0, -0.12, 1.0), Vec3::UP];
-                p.gun = vec3(0.0, 4.18, 1.28);
-                p.aim = [vec3(0.0, -0.75, 0.7), vec3(0.0, 0.7, 0.75)];
+                p.gun = vec3(0.0, 4.02, 1.4);
+                p.aim = [vec3(0.0, -0.9, 0.35), vec3(0.0, 0.35, 0.9)];
+                p.left = Reach::Swung(-1.15);
+                p.right = Reach::Swung(-1.15);
             });
             let dropped = over.with(|p| {
                 p.gun = vec3(0.0, 3.86, 1.36);
@@ -452,21 +460,101 @@ impl Rig {
         let down = vec3(0.0, if matches!(name, "sniper" | "mortar") { -1.15 } else { 0.0 }, 0.0);
         let hands = [&figure.left, &figure.right];
         let set = set(name);
-        let key = |p: &Pose| p.key(hands, down);
-        let film = |keys: &[(f32, Pose)], length: f32| play(&keys.iter().map(|(t, p)| (*t, key(p))).collect::<Vec<_>>(), length);
+        let mut rig = Rig { down, wrists: hands.map(|h| h.wrist), ways: hands.map(|h| [h.finger, h.palm]), clips: Vec::new() };
+        let key = |p: &Pose| rig.settle(&p.key(hands, down));
+        let film = |keys: &[(f32, Pose)], length: f32| play(&keys.iter().map(|(t, p)| (*t, key(p))).collect::<Vec<_>>(), length).iter().map(|k| rig.relax(k)).collect::<Vec<_>>();
         let mut clips = vec![vec![key(&set.ease)], vec![key(&set.ready)], vec![key(&gripping())]];
         clips.extend(set.idles.iter().map(|k| film(k, 1.0)));
         if !set.act.is_empty() {
             clips.push(film(&set.act, ACT));
         }
-        let rig = Rig { down, wrists: hands.map(|h| h.wrist), clips };
+        rig.clips = clips;
         for (c, clip) in rig.clips.iter().enumerate() {
             let worst = clip.iter().enumerate().flat_map(|(i, k)| [0, 1].map(|h| (rig.stretch(k, h), i, h))).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
             if worst.0 > 1.0 {
                 println!("{name}: clip {c} step {} {} arm reaches {:.2} of its length", worst.1, ["left", "right"][worst.2], worst.0);
             }
         }
+        for (c, clip) in rig.clips.iter().enumerate() {
+            for h in 0..2 {
+                let worst = clip.iter().enumerate().map(|(i, k)| (rig.bend(k, h), i)).max_by(|a, b| (a.0[0].abs() + a.0[1].abs()).total_cmp(&(b.0[0].abs() + b.0[1].abs()))).unwrap();
+                if worst.0[0].abs() > 60.0 || worst.0[1].abs() > 45.0 {
+                    println!("{name}: clip {c} step {} {} wrist bends {:.0} and {:.0} degrees", worst.1, ["left", "right"][h], worst.0[0], worst.0[1]);
+                }
+            }
+        }
         rig
+    }
+
+    fn strain(&self, key: &Key, hand: usize) -> f32 {
+        let (bones, far) = self.frame(key);
+        let [flex, side] = self.bend(key, hand);
+        let over = |a: f32, limit: f32, soft: f32| ((a - limit).max(0.0) / soft).powi(2);
+        let up = self.down * -1.0;
+        let back = back(key.torso);
+        let home = |p: Vec3| back.rotate(p + up - WAIST - key.drop) + WAIST;
+        let elbow = home(bones[4 + hand * 3].apply(SHOULDER[hand] + self.down + BEND[hand][0].normalize() * UPPER));
+        let wrist = home(bones[5 + hand * 3].apply(self.wrists[hand]));
+        let body = |p: Vec3| if p.y > 3.85 { 0.0 } else { over(1.0, (vec3(p.x / 0.6, 0.0, (p.z - 0.04) / 0.5)).length(), 0.12) };
+        let outward = if hand == 0 { elbow.x } else { -elbow.x };
+        over(flex.abs(), 30.0, 10.0) + over(side.abs(), 12.0, 8.0) + body(elbow) + body(elbow.lerp(wrist, 0.5)) + body(wrist) + over(elbow.y, 3.35, 0.12) + over(0.35, outward, 0.1) + over(far[hand], 0.97, 0.01)
+    }
+
+    fn settle(&self, key: &Key) -> Key {
+        let mut out = *key;
+        for hand in 0..2 {
+            let bones = self.frame(key).0;
+            let from = bones[1].apply(SHOULDER[hand] + self.down);
+            let way = back(key.torso).rotate(bones[5 + hand * 3].apply(self.wrists[hand]) - from).normalize();
+            let hint = key.elbows[hand];
+            let hint = (hint - way * hint.dot(way)).normalize();
+            let across = way.cross(hint);
+            let mut best = f32::MAX;
+            for step in -30..=30 {
+                let a = step as f32 * 4.0;
+                let mut tried = *key;
+                tried.elbows[hand] = hint * a.to_radians().cos() + across * a.to_radians().sin();
+                let cost = self.strain(&tried, hand) + (a / 45.0).powi(2);
+                if cost < best {
+                    (best, out.elbows[hand]) = (cost, tried.elbows[hand]);
+                }
+            }
+        }
+        out
+    }
+
+    fn relax(&self, key: &Key) -> Key {
+        let mut out = *key;
+        for hand in 0..2 {
+            let (hold, shift) = key.hands[hand];
+            if hold.w.abs() > 0.99999 && shift.length() < 1e-5 {
+                continue;
+            }
+            let [flex, side] = self.bend(key, hand);
+            let [f, p] = self.ways[hand].map(|v| v.normalize());
+            let p = (p - f * p.dot(f)).normalize();
+            let t = f.cross(p);
+            let to = |flex: f32, side: f32| {
+                let (flex, side) = (flex.to_radians(), side.to_radians());
+                (f * flex.cos() + p * flex.sin()) * side.cos() + t * side.sin()
+            };
+            let (from, now) = (to(flex.clamp(-50.0, 50.0), side.clamp(-22.0, 22.0)), to(flex, side));
+            let axis = from.cross(now);
+            let turn = Quat { x: axis.x, y: axis.y, z: axis.z, w: 1.0 + from.dot(now).max(-0.999) }.normalize();
+            let arm = self.wrists[hand] - self.down - GRIP;
+            let held = hold * turn;
+            out.hands[hand] = (held, shift + hold.rotate(arm) - held.rotate(arm));
+        }
+        out
+    }
+
+    fn bend(&self, key: &Key, hand: usize) -> [f32; 2] {
+        let bones = self.frame(key).0;
+        let b = BEND[hand][1].normalize();
+        let fore = bones[4 + hand * 3].turn.rotate(b);
+        let [f, p] = self.ways[hand].map(|v| bones[5 + hand * 3].turn.rotate(v.normalize()));
+        let t = f.cross(p);
+        [fore.dot(p).atan2(fore.dot(f)).to_degrees(), fore.dot(t).clamp(-1.0, 1.0).asin().to_degrees()]
     }
 
     fn frame(&self, key: &Key) -> ([Bone; 10], [f32; 2]) {

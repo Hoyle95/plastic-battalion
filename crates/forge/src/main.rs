@@ -46,6 +46,47 @@ fn save(path: &str, data: &[u8]) {
 
 const ARMY: [&str; 7] = ["rifleman", "charger", "grenadier", "bazooka", "gunner", "sniper", "mortar"];
 
+const POSTS: [(&str, f32, [usize; 3]); 23] = [
+    ("tower", 0.036, [16000, 6000, 2000]),
+    ("tower_roof", 0.036, [26000, 9000, 3000]),
+    ("tower_gun", 0.036, [30000, 10000, 3200]),
+    ("mount", 0.018, [9000, 3000, 900]),
+    ("tank", 0.024, [34000, 9000, 2600]),
+    ("turret", 0.022, [16000, 4500, 1300]),
+    ("track", 0.024, [9000, 2400, 700]),
+    ("truck", 0.022, [34000, 9000, 2600]),
+    ("hose", 0.018, [1400, 500, 160]),
+    ("arm", 0.012, [3000, 900, 280]),
+    ("torch", 0.012, [3600, 1100, 320]),
+    ("hatch", 0.014, [2200, 700, 220]),
+    ("nozzle", 0.016, [3000, 900, 280]),
+    ("quarters", 0.045, [44000, 13000, 3600]),
+    ("barracks", 0.04, [40000, 12000, 3200]),
+    ("depot", 0.036, [40000, 12000, 3200]),
+    ("garage", 0.045, [44000, 13000, 3600]),
+    ("annex", 0.036, [26000, 8000, 2400]),
+    ("flag", 0.03, [5000, 1600, 500]),
+    ("shard", 0.022, [1600, 600, 200]),
+    ("bomb", 0.018, [2400, 800, 240]),
+    ("grenade", 0.016, [2400, 800, 240]),
+    ("rocket", 0.018, [2400, 800, 240]),
+];
+
+fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
+    let start = Instant::now();
+    let model = solid::Figure::load(&format!("{folder}/{name}.obj")).solid(None, None);
+    let raw = mesher::surface_nets(&model, cell);
+    let mut lods: Vec<_> = mesher::simplify(&model, &raw, &targets[..2]).iter().map(|l| mesher::finish(&model, l, cell * 0.35, 0.9)).collect();
+    for (target, coarse) in [(targets[2], 2.4), (targets[2] / 3, 4.2)] {
+        let bold = mesher::Bold { model: &model, grow: cell * coarse * 0.45 };
+        let raw = mesher::surface_nets(&bold, cell * coarse);
+        lods.push(mesher::finish(&bold, &mesher::simplify(&bold, &raw, &[target])[0], cell * coarse, 0.9));
+    }
+    let (center, extent) = mesher::frame_of(&model);
+    save(&format!("meshes/{name}.mesh"), &kit::mesh::write(center, extent, &lods));
+    println!("{name}: {:?} in {:.1?}", lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>(), start.elapsed());
+}
+
 fn enlist(name: &str, folder: &str) {
     let start = Instant::now();
     let figure = solid::Figure::load(&format!("{folder}/{name}.obj"));
@@ -170,9 +211,12 @@ fn main() {
     }
     if let Some(i) = wanted.iter().position(|w| w == "post") {
         let folder = &wanted[i + 1];
+        let names = &wanted[i + 2..];
         std::thread::scope(|s| {
-            for (name, cell, targets) in [("tower", 0.036, [16000, 6000, 2000]), ("tower_roof", 0.036, [26000, 9000, 3000]), ("tower_gun", 0.036, [30000, 10000, 3200]), ("mount", 0.018, [9000, 3000, 900])] {
-                s.spawn(move || sculpt(name, &solid::Figure::load(&format!("{folder}/{name}.obj")).solid(None, None), cell, &targets, Some(targets[2] / 3), 0.9));
+            for (name, cell, targets) in POSTS {
+                if names.is_empty() || names.iter().any(|n| n == name) {
+                    s.spawn(move || cast(name, folder, cell, targets));
+                }
             }
         });
         return;
@@ -210,10 +254,10 @@ fn main() {
             s.spawn(|| sculpt("../old/gunner", &soldier::Soldier::gunner(), 0.025, &targets, Some(700), 0.9));
             s.spawn(|| sculpt("../old/sniper", &soldier::Soldier::sniper(), 0.025, &targets, Some(700), 0.9));
             s.spawn(|| sculpt("../old/mortar", &soldier::Soldier::mortar(), 0.025, &targets, Some(700), 0.9));
-            s.spawn(|| sculpt("bomb", &soldier::Shell, 0.035, &[1600, 600, 240], Some(90), 0.5));
-            s.spawn(|| sculpt("grenade", &soldier::Grenade, 0.035, &[1600, 600, 240], Some(90), 0.5));
+            s.spawn(|| sculpt("../old/bomb", &soldier::Shell, 0.035, &[1600, 600, 240], Some(90), 0.5));
+            s.spawn(|| sculpt("../old/grenade", &soldier::Grenade, 0.035, &[1600, 600, 240], Some(90), 0.5));
             s.spawn(|| sculpt("puff", &soldier::Puff, 0.045, &[2400, 900, 320], Some(120), 0.6));
-            s.spawn(|| sculpt("rocket", &soldier::Rocket, 0.035, &[1600, 600, 240], Some(90), 0.5));
+            s.spawn(|| sculpt("../old/rocket", &soldier::Rocket, 0.035, &[1600, 600, 240], Some(90), 0.5));
         });
     }
     if want("pieces") {
@@ -252,27 +296,27 @@ fn main() {
         use base::*;
         std::thread::scope(|s| {
             let big = [14000, 5000, 1800];
-            s.spawn(move || sculpt("quarters", &Quarters, 0.085, &big, Some(700), 0.9));
-            s.spawn(move || sculpt("barracks", &Barracks, 0.07, &big, Some(700), 0.9));
-            s.spawn(move || sculpt("depot", &Depot(Caps::new(34, 2.7, 2.4, 1.0)), 0.07, &big, Some(700), 0.9));
+            s.spawn(move || sculpt("../old/quarters", &Quarters, 0.085, &big, Some(700), 0.9));
+            s.spawn(move || sculpt("../old/barracks", &Barracks, 0.07, &big, Some(700), 0.9));
+            s.spawn(move || sculpt("../old/depot", &Depot(Caps::new(34, 2.7, 2.4, 1.0)), 0.07, &big, Some(700), 0.9));
             s.spawn(move || sculpt("../old/tower", &Tower(soldier::Soldier::rifleman()), 0.055, &big, Some(800), 0.9));
-            s.spawn(move || sculpt("garage", &Garage, 0.085, &big, Some(700), 0.9));
-            s.spawn(move || sculpt("annex", &Annex, 0.075, &[9000, 3500, 1300], Some(500), 0.9));
-            s.spawn(|| sculpt("tank", &Tank, 0.035, &[12000, 4500, 1600], Some(600), 0.9));
-            s.spawn(|| sculpt("turret", &Turret, 0.03, &[6000, 2200, 800], Some(300), 0.9));
-            s.spawn(|| sculpt("track", &Track, 0.035, &[3000, 1000, 400], Some(160), 0.9));
-            s.spawn(|| sculpt("truck", &Truck, 0.035, &[9000, 3500, 1300], Some(500), 0.9));
+            s.spawn(move || sculpt("../old/garage", &Garage, 0.085, &big, Some(700), 0.9));
+            s.spawn(move || sculpt("../old/annex", &Annex, 0.075, &[9000, 3500, 1300], Some(500), 0.9));
+            s.spawn(|| sculpt("../old/tank", &Tank, 0.035, &[12000, 4500, 1600], Some(600), 0.9));
+            s.spawn(|| sculpt("../old/turret", &Turret, 0.03, &[6000, 2200, 800], Some(300), 0.9));
+            s.spawn(|| sculpt("../old/track", &Track, 0.035, &[3000, 1000, 400], Some(160), 0.9));
+            s.spawn(|| sculpt("../old/truck", &Truck, 0.035, &[9000, 3500, 1300], Some(500), 0.9));
             s.spawn(|| sculpt("goo", &Goo { mixed: false }, 0.035, &[2400, 900, 350], Some(120), 0.5));
             s.spawn(|| sculpt("goo_mixed", &Goo { mixed: true }, 0.03, &[5000, 2000, 800], Some(200), 0.5));
-            s.spawn(|| sculpt("flag", &Flag, 0.045, &[3000, 1200, 500], Some(250), 0.5));
-            s.spawn(|| sculpt("hose", &Hose, 0.03, &[700, 300, 120], Some(60), 0.5));
-            s.spawn(|| sculpt("arm", &Strut, 0.022, &[1400, 600, 240], Some(100), 0.5));
-            s.spawn(|| sculpt("torch", &Torch, 0.022, &[1600, 700, 260], Some(110), 0.5));
-            s.spawn(|| sculpt("hatch", &Hatch, 0.025, &[900, 400, 160], Some(70), 0.5));
-            s.spawn(|| sculpt("nozzle", &Nozzle, 0.035, &[900, 400, 160], Some(80), 0.5));
+            s.spawn(|| sculpt("../old/flag", &Flag, 0.045, &[3000, 1200, 500], Some(250), 0.5));
+            s.spawn(|| sculpt("../old/hose", &Hose, 0.03, &[700, 300, 120], Some(60), 0.5));
+            s.spawn(|| sculpt("../old/arm", &Strut, 0.022, &[1400, 600, 240], Some(100), 0.5));
+            s.spawn(|| sculpt("../old/torch", &Torch, 0.022, &[1600, 700, 260], Some(110), 0.5));
+            s.spawn(|| sculpt("../old/hatch", &Hatch, 0.025, &[900, 400, 160], Some(70), 0.5));
+            s.spawn(|| sculpt("../old/nozzle", &Nozzle, 0.035, &[900, 400, 160], Some(80), 0.5));
             s.spawn(|| sculpt("pool", &Pool, 0.025, &[1200, 500, 200], Some(90), 0.5));
             s.spawn(|| sculpt("blob", &Blob, 0.09, &[500, 200, 90], Some(50), 0.5));
-            s.spawn(|| sculpt("shard", &Shard, 0.045, &[900, 400, 160], Some(80), 0.5));
+            s.spawn(|| sculpt("../old/shard", &Shard, 0.045, &[900, 400, 160], Some(80), 0.5));
         });
     }
     if want("props") {

@@ -36,9 +36,15 @@ Choose **Benchmark** in the menu, then **Run it** (about 25 seconds), and **[tel
 - a screenshot (**F2**) with the stats showing (**F3**), if something looks wrong or runs slowly
 - your graphics card and the error message, if the game won't start
 
+## Made with a lot of AI
+
+**This game is made with heavy use of AI.** That includes the code, the models and the sound.
+
+I make it for fun and for the love of the project. It's completely free, and I will never monetise it. Give it a try, it's totally fun!
+
 ## Credits and support
 
-Made by [Matt Hoyle](https://matthoyle.me). If you'd like to support the game's development, you can [tip the developer on Ko-fi](https://ko-fi.com/matthoyle95).
+Made by [Matt Hoyle](https://matthoyle.me). If you'd like to support the game's development, you can [tip the developer on Ko-fi](https://ko-fi.com/matthoyle95). Tips are optional and don't unlock anything.
 
 ## Licence
 

@@ -1,3 +1,4 @@
+use crate::base::CAPS;
 use crate::mesher::{Model, Paint};
 use crate::rig::Bone;
 use crate::sdf::smin;
@@ -22,6 +23,7 @@ struct Node {
 }
 
 struct Shell {
+    color: Option<usize>,
     faces: Vec<Face>,
     nodes: Vec<Node>,
 }
@@ -111,7 +113,7 @@ impl Shell {
             .collect();
         let mut nodes = Vec::new();
         Self::split(&mut faces, 0, &mut nodes);
-        Shell { faces, nodes }
+        Shell { color: name.strip_prefix("color").and_then(|n| n.parse().ok()), faces, nodes }
     }
 
     fn split(faces: &mut [Face], first: usize, nodes: &mut Vec<Node>) {
@@ -344,7 +346,21 @@ impl Model for Solid {
         d
     }
 
-    fn paint(&self, _: Vec3) -> (u32, Paint) {
+    fn paint(&self, p: Vec3) -> (u32, Paint) {
+        if self.shells.iter().any(|s| s.color.is_some()) {
+            let mut best = (f32::MAX, None);
+            for s in &self.shells {
+                if gap(p, s.nodes[0].low, s.nodes[0].high).sqrt() < best.0 {
+                    let d = s.distance(p);
+                    if d < best.0 {
+                        best = (d, s.color);
+                    }
+                }
+            }
+            if let Some(color) = best.1 {
+                return (color as u32 + 1, Paint { color: CAPS[color], rough: 0.3, metal: 0.0, team: 0.0 });
+            }
+        }
         (0, Paint { color: [255, 255, 255], rough: 0.36, metal: 0.0, team: 1.0 })
     }
 

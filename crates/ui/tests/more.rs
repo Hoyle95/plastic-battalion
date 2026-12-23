@@ -426,3 +426,22 @@ fn deep_scrolling_boxes_stay_quick() {
     show(&mut ui);
     assert!(start.elapsed().as_secs_f32() < 2.0, "{:?}", start.elapsed());
 }
+
+#[test]
+fn typing_in_a_box_with_no_room_is_safe() {
+    let mut ui = new("<input name='x'/>", "input { width: 20px; height: 20px; padding: 0 10px; background: #fff; }");
+    show(&mut ui);
+    ui.press([10.0, 10.0], 1, false);
+    assert!(ui.typing());
+    show(&mut ui);
+    ui.stroke(Stroke::Type('a'), false, false);
+    show(&mut ui);
+}
+
+#[test]
+fn a_huge_scrolling_panel_is_safe() {
+    let mut ui = new("<div><b>hello</b></div>", "div { width: 999999px; height: 20px; padding: 0 900px; overflow: scroll; } div { min-width: 100vw; } b { padding: 0 9000px; }");
+    show(&mut ui);
+    let mut ui = new("<div><b>hello</b></div>", "div { width: 90000%; min-width: 999999%; height: 20px; overflow: scroll; }");
+    show(&mut ui);
+}

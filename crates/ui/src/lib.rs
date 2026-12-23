@@ -882,7 +882,7 @@ impl Ui {
                 far[1] = far[1].max(r[1] + r[3] + cs.margin[2] + s.padding[2]);
             }
             let view = &mut self.views[v];
-            view.extent = [0, 1].map(|i| (far[i] - view.rect[i]).clamp(view.rect[2 + i], 1e6));
+            view.extent = [0, 1].map(|i| (far[i] - view.rect[i]).min(1e6).max(view.rect[2 + i]));
         }
     }
 
