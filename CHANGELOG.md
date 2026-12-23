@@ -8,7 +8,10 @@ What changed in each version of Plastic Battalion, newest first.
 
 - Play with friends over the internet, with no account and nothing to change on your router. Choose Host a game, name your lobby, and friends pick it under Join a game.
 - A lobby can have a password. It still shows in the list, marked as needing one.
-- Spectators: up to four people can watch a battle. Everyone joins as a spectator, and the host gives them a place or swaps people around.
+- Spectators: up to ten people can watch a battle. Everyone joins as a spectator, and the host gives them a place or swaps people around.
+- The lobby lists everyone beside the chat. Players have a helmet and their army's colour, and spectators are white with an eye.
+- Eight more army colours: red, orange, yellow, purple, pink, teal, brown and black. Click a colour in the lobby to choose from all twelve.
+- Sliders for the starting plastic, from 0 to 10,000, and for the most units in an army, from 10 to 1,000. You can type a number too.
 - The host can watch too, and you can watch computers fight each other in Play alone.
 - Choose who starts where: click an army on the lobby's map, then its starting place.
 - The host can remove people during a battle as well as in the lobby, and they can't come back to that lobby.
@@ -18,6 +21,9 @@ What changed in each version of Plastic Battalion, newest first.
 
 ### Changed
 
+- Every army starts with just its headquarters and one truck.
+- The ready-made battle types are gone. Set each place to a computer, Open or Empty, and pick the teams yourself.
+- Computers build fewer towers and trucks when armies are small, so they still have soldiers to attack with, and send bigger attacks when armies are large.
 - The main menu has Play alone, Host a game and Join a game, and there is a page for setting up a lobby.
 - The game now checks that everyone has exactly the same rules, not just the same version number. The code after Lot on the main menu shows yours.
 - If someone's game stops matching the others, it now says whose.
@@ -29,6 +35,8 @@ What changed in each version of Plastic Battalion, newest first.
 ### Fixed
 
 - If you were knocked out of a battle with friends while others fought on, pressing Enter threw you into a new battle against computers. If you were the host, it ended the battle for everyone.
+- If you watched your battle, left the lobby and made another, your place could be mixed up.
+- After you were knocked out, the game could say your friend was still fighting when only computers were left.
 - A new building was never started if your only truck on Build had been told to stop. Another truck now takes the job.
 - Choosing a saved group left a building selected as well.
 - Garages looked crumpled from further away.

@@ -8,8 +8,8 @@
 
 You win when the enemy has no buildings left.
 
-1. Choose **Play**, then pick the teams, how hard the computer is, the starting plastic and the army size. The computer follows the same rules as you at every level.
-2. Your trucks collect plastic from piles of toy bricks by themselves.
+1. Choose **Play alone**, then set each place to a computer or Empty, and pick the teams, the starting plastic and the army size. The computer follows the same rules as you at every level.
+2. You start with a headquarters and one truck. Make more trucks there. They collect plastic from piles of toy bricks by themselves.
 3. Build a **barracks** first, and make soldiers there.
 4. Build a **depot** near a pile to shorten the trucks' trip, and **towers** to guard your base. A tower needs a soldier inside.
 5. **Upgrade your headquarters** to open the garage, for tanks, and four more kinds of soldier.
@@ -57,14 +57,14 @@ Each truck is set to **Collect** or **Build**, and starts on Collect.
 
 ## Playing with friends
 
-Up to four people can play and four more can watch, on the same network or over the internet. Everyone needs exactly the same version of the game: compare the code after **Lot** on the main menu.
+Up to four people can play and ten more can watch, on the same network or over the internet. Everyone needs exactly the same version of the game: compare the code after **Lot** on the main menu.
 
 1. One of you chooses **Host a game**, picks **Online** or **My network only**, then **Create lobby**. If Windows asks, let the game use private networks.
 2. The others choose **Join a game** and pick the lobby. If it isn't listed, they type its name, or the network address the host sees.
-3. Everyone joins as a spectator. The host presses **Play** beside a spectator, then the place they should have. Choosing a place someone already has swaps the two.
-4. Players pick a colour and a team, then press **Ready**. The host starts the battle.
+3. Everyone joins as a spectator, shown in white with an eye in the list beside the chat. The host presses **Play** beside a name, then the place they should have. Choosing a place someone already has swaps the two.
+4. Players click their colour to choose another, pick a team, then press **Ready**. The host starts the battle.
 
-**The host** also sets the starting plastic and army size, fills places with computers, and can remove anyone, in the lobby or from the pause menu (**Esc**) in a battle. Someone who is removed can't come back to that lobby. If a player leaves, a computer takes over their army.
+**The host** also sets the starting plastic and army size, sets each place to Open, Empty or a computer, and can remove anyone, in the lobby or from the pause menu (**Esc**) in a battle. Someone who is removed can't come back to that lobby. If a player leaves, a computer takes over their army.
 
 **Where you start:** the host clicks an army on the little map, then where it should start. With two armies, one click swaps them.
 

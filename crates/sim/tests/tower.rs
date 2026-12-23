@@ -4,7 +4,7 @@ const HOME: [i32; 2] = [-100 * ONE, 0];
 const AT: [i32; 2] = [-76 * ONE, 18 * ONE];
 
 fn begin(plastic: i32) -> World {
-    let start = Start { ai: [Skill::Person, Skill::Person, Skill::Empty, Skill::Empty], plastic, ..Start::default() };
+    let start = Start { ai: [Skill::Person, Skill::Person, Skill::Empty, Skill::Empty], plastic, trucks: 3, soldiers: 12, ..Start::default() };
     World::with_bases(&[], &[[-120 * ONE, 30 * ONE], [120 * ONE, -30 * ONE]], HOME, 7, start)
 }
 
@@ -228,7 +228,7 @@ fn a_new_soldier_can_be_sent_and_a_full_tower_refuses() {
 
 #[test]
 fn the_computer_mans_and_upgrades_its_towers() {
-    let start = Start { ai: [Skill::Person, Skill::Hard, Skill::Empty, Skill::Empty], ..Start::default() };
+    let start = Start { ai: [Skill::Person, Skill::Hard, Skill::Empty, Skill::Empty], trucks: 3, soldiers: 12, ..Start::default() };
     let mut world = World::with_bases(&[], &[[-120 * ONE, 30 * ONE], [120 * ONE, -30 * ONE], [100 * ONE, 60 * ONE]], HOME, 7, start);
     let (mut manned, mut best) = (false, 0);
     for _ in 0..20 * 60 * 14 {

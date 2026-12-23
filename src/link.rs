@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
+const CALM: Duration = Duration::from_millis(100);
 const DELAYS: RangeInclusive<u32> = 2..=8;
 const SLACK: u32 = 35;
 const EACH: usize = 64;
@@ -90,6 +91,7 @@ pub struct Link {
     pub trouble: Option<String>,
     play: Option<Play>,
     ready: Option<u64>,
+    sent: Instant,
 }
 
 fn delay(there_and_back: u32) -> u32 {
@@ -107,7 +109,7 @@ impl Link {
     }
 
     fn empty(side: u8, table: &Table, version: &'static str) -> Link {
-        Link { side, host: false, last: HOST, version, door: None, lines: Vec::new(), table: table.clone(), chat: VecDeque::new(), heard: 0, news: Vec::new(), trouble: None, play: None, ready: None }
+        Link { side, host: false, last: HOST, version, door: None, lines: Vec::new(), table: table.clone(), chat: VecDeque::new(), heard: 0, news: Vec::new(), trouble: None, play: None, ready: None, sent: Instant::now() }
     }
 
     pub fn hosting(&self) -> bool {
@@ -207,7 +209,10 @@ impl Link {
             });
             self.side = table.host() as u8;
             if *table != self.table {
-                self.share(table);
+                let same = Table { plastic: table.plastic, most: table.most, ..self.table.clone() } == *table;
+                if !same || self.sent.elapsed() >= CALM {
+                    self.share(table);
+                }
             }
         } else {
             table.clone_from(&self.table);
@@ -216,6 +221,7 @@ impl Link {
     }
 
     fn share(&mut self, table: &Table) {
+        self.sent = Instant::now();
         self.adopt(table.clone());
         for (id, line) in &self.lines {
             if let Some(place) = self.table.place(*id) {
@@ -247,7 +253,8 @@ impl Link {
         }
     }
 
-    pub fn begin(&mut self, seed: u64) {
+    pub fn begin(&mut self, seed: u64, table: &Table) {
+        self.table.clone_from(table);
         let mut trips: Vec<u32> = self.lines.iter().filter(|l| self.table.place(l.0).is_some_and(|p| p < ARMIES)).map(|l| l.1.trip().min(5000)).collect();
         trips.sort_unstable_by(|a, b| b.cmp(a));
         let delay = delay(trips.iter().take(2).sum());
@@ -439,7 +446,7 @@ impl Link {
             (play.paused, play.votes) = (false, [false; PLACES]);
         }
         play.moved = Instant::now();
-        let who = play.votes.iter().enumerate().fold(0, |all, (n, v)| all | (*v as u8) << n);
+        let who = play.votes.iter().enumerate().fold(0, |all, (n, v)| all | (*v as u16) << n);
         let message = Message::Votes(who, play.paused);
         self.tell(&message);
     }
@@ -598,7 +605,8 @@ mod tests {
 
     fn fight(guests: usize) -> Room {
         let mut room = gather(guests);
-        room[0].0.begin(9);
+        let table = room[0].1.clone();
+        room[0].0.begin(9, &table);
         for (link, table) in &mut room[1..] {
             let seed = (0..200).find_map(|_| {
                 std::thread::sleep(Duration::from_millis(5));
@@ -690,7 +698,8 @@ mod tests {
             arrive(&mut room, "Alex", call("secret")).unwrap();
             put(&mut room, "Alex", 2);
             assert!(room.iter().all(|r| r.0.relayed() == wall));
-            room[0].0.begin(9);
+            let table = room[0].1.clone();
+        room[0].0.begin(9, &table);
             for (link, table) in &mut room[1..] {
                 assert!((0..200).any(|_| {
                     std::thread::sleep(Duration::from_millis(5));
@@ -794,7 +803,8 @@ mod tests {
         assert!(!room[1].0.playing() && room[1].1.people() == 2 && room[1].0.side == 2);
         come(&mut room, "Again").unwrap();
         put(&mut room, "Again", 1);
-        room[0].0.begin(10);
+        let table = room[0].1.clone();
+        room[0].0.begin(10, &table);
         assert!(room[0].0.playing());
         pump(&mut room);
         let heard = step(&mut room, 0..20, None);
@@ -808,7 +818,8 @@ mod tests {
 
     fn begin(room: &mut Room) {
         pump(room);
-        room[0].0.begin(9);
+        let table = room[0].1.clone();
+        room[0].0.begin(9, &table);
         for (link, table) in &mut room[1..] {
             assert!((0..200).any(|_| {
                 std::thread::sleep(Duration::from_millis(5));

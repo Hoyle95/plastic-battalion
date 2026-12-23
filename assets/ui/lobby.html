@@ -5,9 +5,8 @@
       <div class="stripes"></div>
       <button action="menu:back">×</button>
     </div>
-    <div class="row"><button repeat="modes" class="pickone {state}" enabled="host" action="lobby:mode {n}">{name}</button></div>
     <div repeat="seats" class="seat {color}">
-      <button class="flag" action="lobby:color {n}" enabled="used"><div></div><span>{name}</span></button>
+      <button class="flag" action="lobby:color {n}" enabled="used"><div class="dot"></div><span>{name}</span></button>
       <div class="who" show="you">
         <input value="{nick}" placeholder="Type your name" maxlength="16" action="lobby:name"/>
         <span class="does small">You</span>
@@ -20,6 +19,7 @@
         <button class="pickone {normal}" action="lobby:seat {n} 2">Normal</button>
         <button class="pickone {hard}" action="lobby:seat {n} 3">Hard</button>
         <button class="pickone {friend}" show="open" action="lobby:seat {n} 4">Open</button>
+        <button show="me" action="lobby:me {n}">You</button>
       </div>
       <div class="who" show="friend.here">
         <div class="lamp {lamp}"></div>
@@ -35,14 +35,6 @@
       <button class="team pickone {team2}" enabled="used" action="lobby:team {n} 1">2</button>
       <button class="team pickone {team3}" enabled="used" action="lobby:team {n} 2">3</button>
       <button class="team pickone {team4}" enabled="used" action="lobby:team {n} 3">4</button>
-    </div>
-    <div id="watchers" show="watchers">
-      <span class="small">Spectators</span>
-      <div repeat="watchers" class="watcher {kind}">
-        <span class="does">{name}</span>
-        <button show="move" class="pickone {state}" action="lobby:move {n}">{button}</button>
-        <button show="remove" class="x" action="lobby:remove {n}">×</button>
-      </div>
     </div>
     <div class="message">{seats.say}</div>
     <div class="row call" show="inviting">
@@ -62,27 +54,42 @@
     <div class="halves">
       <div id="choose" class="half">
         <div class="part stamp">Starting plastic</div>
-        <div class="row"><button repeat="plastics" class="pickone {state}" enabled="host" action="lobby:plastic {n}">{name}</button></div>
+        <div class="row">
+          <input class="slider" type="range" min="0" max="10000" step="50" value="{lobby.plastic}" enabled="host" action="lobby:plastic"/>
+          <input type="number" min="0" max="10000" step="50" value="{lobby.plastic}" enabled="host" action="lobby:plastic"/>
+        </div>
         <div class="part stamp">Most units in an army</div>
-        <div class="row"><button repeat="limits" class="pickone {state}" enabled="host" action="lobby:most {n}">{name}</button></div>
+        <div class="row">
+          <input class="slider" type="range" min="10" max="1000" step="10" value="{lobby.most}" enabled="host" action="lobby:most"/>
+          <input type="number" min="10" max="1000" step="10" value="{lobby.most}" enabled="host" action="lobby:most"/>
+        </div>
       </div>
       <div id="where" class="half">
         <div id="picture">
           <img show="!wide" src="table.png"/>
           <img show="wide" src="corners.png"/>
-          <button repeat="spots" class="spot at{n} {color} {state}" enabled="host" action="lobby:spot {n}"><div></div><span>{name}</span></button>
+          <button repeat="spots" class="spot at{n} {color} {state}" enabled="host" action="lobby:spot {n}"><div class="dot"></div><span>{name}</span></button>
         </div>
         <div class="small">{spots.say}</div>
       </div>
     </div>
     <div id="talk" show="sharing">
       <div id="chat">
-        <div repeat="chat" class="said {color}"><b show="name">{name}</b><span>{text}</span></div>
+        <div repeat="chat" class="said {color}"><img class="icon" show="name" src="icons.png" frame="{frame}"/><b class="called" show="name">{name}</b><span>{text}</span></div>
       </div>
-      <div class="row">
-        <input id="words" value="{chat.draft}" placeholder="Say something" maxlength="100" action="lobby:chat"/>
-        <button action="lobby:say">Send</button>
+      <div id="people">
+        <div repeat="people" class="person {color}">
+          <img class="icon" src="icons.png" frame="{frame}"/>
+          <b class="called does">{name}</b>
+          <span class="small" show="host">Host</span>
+          <button show="move" class="pickone {state}" action="lobby:move {n}">{button}</button>
+          <button show="remove" class="x" action="lobby:remove {n}">×</button>
+        </div>
       </div>
+    </div>
+    <div class="row say" show="sharing">
+      <input id="words" value="{chat.draft}" placeholder="Say something" maxlength="100" action="lobby:chat"/>
+      <button action="lobby:say">Send</button>
     </div>
     <div class="message bad">{menu.message}</div>
     <div class="ends">
@@ -94,6 +101,20 @@
   </div>
 </div>
 
+<div class="shade" show="picking">
+  <div id="palette" class="window">
+    <div class="title">
+      <span class="stamp">Choose a colour</span>
+      <div class="stripes"></div>
+      <button action="lobby:close">×</button>
+    </div>
+    <div class="swatches"><button repeat="colors.top" class="swatch {color} {state}" enabled="free" action="lobby:paint {n}"><div class="dot"></div><span>{name}</span></button></div>
+    <div class="swatches"><button repeat="colors.middle" class="swatch {color} {state}" enabled="free" action="lobby:paint {n}"><div class="dot"></div><span>{name}</span></button></div>
+    <div class="swatches"><button repeat="colors.bottom" class="swatch {color} {state}" enabled="free" action="lobby:paint {n}"><div class="dot"></div><span>{name}</span></button></div>
+    <div class="message">Faded colours are already taken</div>
+  </div>
+</div>
+
 <div class="shade" show="create">
   <div id="create" class="window">
     <div class="title">
@@ -102,7 +123,6 @@
       <button action="menu:back">×</button>
     </div>
     <div class="line"><span class="part stamp">Your name</span><input value="{nick}" placeholder="Type your name" maxlength="16" action="lobby:name"/></div>
-    <div class="line"><span class="part stamp">Battle</span><div class="row does"><button repeat="modes" class="pickone {state}" action="create:mode {n}">{name}</button></div></div>
     <div class="line"><span class="part stamp">Where</span><div class="row does"><button repeat="reaches" class="pickone {state}" action="create:reach {n}">{name}</button></div></div>
     <div class="line" show="create.online"><span class="part stamp">Lobby name</span><input value="{lobby.name}" placeholder="Friends look for this name" maxlength="24" action="lobby:title"/></div>
     <div class="line" show="create.online"><span class="part stamp">Password</span><input value="{lobby.password}" placeholder="If you want one" maxlength="24" action="lobby:password"/></div>

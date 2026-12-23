@@ -81,6 +81,7 @@ enum What {
     Plain,
     Image,
     Field(usize),
+    Slide(usize),
     Canvas(usize),
     Ground,
     Shape(usize),
@@ -88,6 +89,7 @@ enum What {
 
 enum Extra {
     Field { value: Range<usize>, hint: Range<usize>, name: Range<usize>, number: Option<Number>, most: usize },
+    Slide { value: f64, name: Range<usize>, number: Number },
     Canvas { name: Range<usize> },
     Shape { tag: &'static str, numbers: Range<usize>, words: Range<usize>, lift: f32 },
 }
@@ -377,7 +379,7 @@ impl Ui {
             let [x, y, w, h] = node.seen;
             let s = &node.style;
             let scrolls = node.view.is_some_and(|v| self.views[v].bars != [false; 2]);
-            let solid = s.back.iter().any(|c| c[3] > 0.0) || s.border > 0.0 || node.picture > 0 || scrolls || matches!(node.what, What::Field(_));
+            let solid = s.back.iter().any(|c| c[3] > 0.0) || s.border > 0.0 || node.picture > 0 || scrolls || matches!(node.what, What::Field(_) | What::Slide(_));
             let e = &self.doc.elements[node.element];
             node.kind == Kind::Box && !s.through && (solid || !e.action.is_empty() || e.tag == "map") && p[0] >= x && p[1] >= y && p[0] < x + w && p[1] < y + h && within(p, node.clip)
         })
@@ -400,7 +402,7 @@ impl Ui {
                 let [x, y, w, h] = node.seen;
                 return Hit::Area(&self.words[name.clone()], [(at[0] / self.scale - x) / w, (at[1] / self.scale - y) / h]);
             }
-            if !e.action.is_empty() && !matches!(node.what, What::Field(_)) {
+            if !e.action.is_empty() && !matches!(node.what, What::Field(_) | What::Slide(_)) {
                 if !node.enabled {
                     return Hit::Panel;
                 }
@@ -504,6 +506,7 @@ impl Ui {
             what: match e.tag.as_str() {
                 _ if kind == Kind::Shape => What::Shape(0),
                 "img" => What::Image,
+                "input" if matches!(e.extra("type"), Some([Piece::Text(t)]) if t == "range") => What::Slide(0),
                 "input" => What::Field(0),
                 "canvas" if e.extra("over").is_some() => What::Ground,
                 "canvas" => What::Canvas(0),
@@ -605,7 +608,7 @@ impl Ui {
 
     fn fill(&mut self, doc: &Document, parent: usize) {
         let (element, row, flex) = (self.nodes[parent].element, self.nodes[parent].row, self.nodes[parent].style.flex);
-        if matches!(self.nodes[parent].what, What::Field(_) | What::Shape(_)) {
+        if matches!(self.nodes[parent].what, What::Field(_) | What::Slide(_) | What::Shape(_)) {
             return;
         }
         let shapes = matches!(self.nodes[parent].what, What::Canvas(_) | What::Ground);
@@ -758,7 +761,7 @@ impl Ui {
             return self.flow(n, room[0]);
         }
         let s = self.nodes[n].style;
-        if let What::Field(_) = self.nodes[n].what {
+        if let What::Field(_) | What::Slide(_) = self.nodes[n].what {
             return [160.0f32.min(room[0]), s.size * s.line];
         }
         let main = (s.flow() == Way::Column) as usize;
@@ -792,7 +795,7 @@ impl Ui {
         let edge = edges(&s);
         let low = [rect[0] + s.padding[3] + s.border, rect[1] + s.padding[0] + s.border];
         let mut room = [(rect[2] - edge[0]).max(0.0), (rect[3] - edge[1]).max(0.0)];
-        if s.clip != [0; 2] && !matches!(self.nodes[n].what, What::Field(_)) {
+        if s.clip != [0; 2] && !matches!(self.nodes[n].what, What::Field(_) | What::Slide(_)) {
             let full = room;
             let mut bars = [0, 1].map(|i| s.clip[i] == SCROLL);
             for _ in 0..2 {
