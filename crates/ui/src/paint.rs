@@ -370,7 +370,7 @@ impl Ui {
         let mut pen = Pen::new(&mut out, self.px(room));
         let mut shift = 0.0;
         if let Some(e) = &edit {
-            shift = if slack >= 0.0 { 0.0 } else { e.shift.clamp(0.0, -slack).clamp((marks[0] - inner[2] + 1.0).max(0.0), marks[0]) };
+            shift = if slack >= 0.0 { 0.0 } else { e.shift.clamp(0.0, -slack).max(marks[0] - inner[2] + 1.0).min(marks[0]) };
             left -= shift;
             let tall = (s.size * 1.2).min(inner[3] + s.padding[0] + s.padding[2]);
             let row = |a: f32, w: f32| ([((left + a) * k).round(), ((middle - tall * 0.5) * k).round()], [w, (tall * k).round()]);

@@ -22,7 +22,9 @@ What changed in each version of Plastic Battalion, newest first.
 ### Changed
 
 - Towers are new models, with the real soldier standing in them, and cost 80 plastic instead of 120. The computer has to send soldiers up and pay for upgrades too.
-- All seven soldiers are new models, with proper faces, hands, uniforms and kit.
+- All seven soldiers are new models, with proper faces, hands, uniforms and kit. They hold their weapons properly, with a finger at the trigger.
+- The tank, the truck with its hoses and burner, every building, the flag, grenades, rockets, shells and broken bits are new models too.
+- Computers bring mortars when your towers with roofs hold them off.
 - Soldiers move their arms, heads and weapons. They lower their weapons when no enemy is near, look around and stretch while they wait, and raise their weapons when a fight is close. The wobbly walk stays.
 - Grenadiers throw their grenade properly, and only hold it up in a fight. Mortar crews drop their bomb down the tube and cover their ears.
 - Toy bricks look hard and shiny, with sharp edges.
@@ -43,6 +45,11 @@ What changed in each version of Plastic Battalion, newest first.
 - Pools of plastic no longer vanish from view in very big battles.
 - Far less flicker: shadows no longer crawl or jump when you zoom, and the dotted, cross-hatched pattern on soldiers and their stands is gone.
 - Bright edges sparkle less when the camera moves.
+- Mods that list buildings show the right health for upgraded ones.
+- Loose bricks no longer end up inside books, blocks and pencils that lie at an angle.
+- A mod with a very narrow text box or a gigantic scrolling panel no longer crashes the game.
+- You can keep building in a very long battle: buildings that were gone still counted towards the limit.
+- A battle paused by the Esc menu stays paused when you minimise the game, and the truck hoses go quiet.
 
 ## 0.6.0-pre-alpha (2026-12-23)
 

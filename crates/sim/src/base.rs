@@ -11,6 +11,7 @@ pub const REST: u32 = 400;
 const STAY: u32 = 1 << 30;
 const PATIENCE: u64 = 6000;
 pub const OPEN: usize = 8;
+const PLOTS: usize = 16384;
 pub const REACH: i32 = 48 * ONE;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -686,7 +687,7 @@ impl World {
                 let living = (0..self.position.len()).filter(|&i| self.alive[i] && self.base.board.foes(self.army_of[i], army)).map(|i| self.position[i]);
                 let room = x.unsigned_abs() < (HALF_X * ONE) as u32 && z.unsigned_abs() < (HALF_Z * ONE) as u32;
                 let open = self.base.board.sites.iter().filter(|s| s.army == army && s.unfinished()).count();
-                if !room || self.base.board.tier[purse] < make.tier() || open >= OPEN || self.base.board.sites.len() >= 200 {
+                if !room || self.base.board.tier[purse] < make.tier() || open >= OPEN || self.base.board.sites.len() >= PLOTS || self.base.board.sites.iter().filter(|s| s.alive()).count() >= 200 {
                     return;
                 }
                 if !fits(&self.base.fixed, &self.base.board, living, army, make, [x, z]) {
@@ -1347,6 +1348,7 @@ impl World {
                     let better = self.base.board.tier[army as usize] >= 2;
                     let pick = match self.chance(12) {
                         0..=5 if better && self.outgunned(army) => 2,
+                        4..=8 if better && self.walled(army) => 5,
                         0..=2 if minutes >= 1 => 1,
                         3 | 4 if better => 2,
                         5 | 6 if better => 3,
@@ -1482,6 +1484,11 @@ impl World {
     fn outgunned(&self, army: u8) -> bool {
         let count = |kind: Kind, own: bool| self.fighters().filter(|&i| self.kind[i] == kind && if own { self.army_of[i] == army } else { self.foes(self.army_of[i], army) }).count();
         count(Kind::Tank, false) * 2 > count(Kind::Bazooka, true)
+    }
+
+    fn walled(&self, army: u8) -> bool {
+        let towers = self.base.board.sites.iter().filter(|s| s.alive() && s.covered() && self.foes(s.army, army)).count();
+        towers > self.fighters().filter(|&i| self.army_of[i] == army && self.kind[i] == Kind::Mortar).count()
     }
 
     pub(crate) fn fighters(&self) -> impl Iterator<Item = usize> {

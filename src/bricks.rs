@@ -312,12 +312,12 @@ impl Stray {
             Obstacle::Rect { x, z, half_x, half_z, cos, sin } => {
                 let (cos, sin) = (real(cos), real(sin));
                 let (dx, dz) = (self.x - real(x), self.z - real(z));
-                let (a, b) = (dx * cos + dz * sin, dz * cos - dx * sin);
+                let (a, b) = (dx * cos - dz * sin, dx * sin + dz * cos);
                 let (over_a, over_b) = (real(half_x) + self.size - a.abs(), real(half_z) + self.size - b.abs());
                 if over_a > 0.0 && over_b > 0.0 {
                     let (a, b) = if over_a < over_b { (over_a.copysign(a), 0.0) } else { (0.0, over_b.copysign(b)) };
-                    self.x += a * cos - b * sin;
-                    self.z += a * sin + b * cos;
+                    self.x += a * cos + b * sin;
+                    self.z += b * cos - a * sin;
                 }
             }
         }
@@ -419,6 +419,18 @@ mod tests {
     fn every_pile_is_different() {
         assert!((1..10).all(|n| build(n).len() != build(0).len() || build(n)[0].at.x != build(0)[0].at.x));
         assert!(build(3).len() == build(3).len());
+    }
+
+    #[test]
+    fn lost_bricks_keep_out_of_turned_things() {
+        for scene in [crate::scene::Scene::corners(), crate::scene::Scene::arena(), crate::scene::Scene::tabletop()] {
+            let mut strays = Strays::default();
+            for _ in 0..20 {
+                strays.update(&scene.obstacles, std::iter::empty());
+            }
+            let inside = strays.list.iter().filter(|s| scene.obstacles.iter().any(|o| o.covers((s.x * ONE as f32) as i32, (s.z * ONE as f32) as i32, 0))).count();
+            assert_eq!(inside, 0);
+        }
     }
 
     #[test]

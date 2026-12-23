@@ -577,6 +577,7 @@ impl World {
 
     fn march(&mut self, units: Vec<u16>, to: [i32; 2], bold: bool) {
         let (wheels, feet): (Vec<u16>, Vec<u16>) = units.into_iter().partition(|&u| self.kind[u as usize].class() == Class::Vehicle);
+        let to = [to[0].clamp(-HALF_X * ONE, HALF_X * ONE), to[1].clamp(-HALF_Z * ONE, HALF_Z * ONE)];
         let mut ahead = to;
         if let (Some(&u), false) = (wheels.first(), feet.is_empty()) {
             let here = self.position[u as usize];

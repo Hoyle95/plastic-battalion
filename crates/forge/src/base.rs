@@ -3,7 +3,7 @@ use crate::sdf::*;
 use crate::soldier::Soldier;
 use kit::math::{Vec3, vec3};
 
-const CAPS: [[u8; 3]; 5] = [[206, 48, 40], [38, 104, 190], [236, 176, 36], [232, 228, 216], [44, 150, 84]];
+pub const CAPS: [[u8; 3]; 5] = [[206, 48, 40], [38, 104, 190], [236, 176, 36], [232, 228, 216], [44, 150, 84]];
 
 fn moulded() -> (u32, Paint) {
     (0, Paint { color: [255, 255, 255], rough: 0.36, metal: 0.0, team: 1.0 })

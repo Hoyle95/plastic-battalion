@@ -249,6 +249,8 @@ fn run() -> Result<(), String> {
     let mut last = Instant::now();
     let mut smooth = 1.0 / 60.0;
     let mut frames = 0u32;
+    let mut early = None;
+    let mut missed: Option<String> = None;
     let mut times: Vec<f32> = Vec::new();
     loop {
         if benchmark.is_some() { free.wait() } else { pace.wait() }
@@ -360,8 +362,12 @@ fn run() -> Result<(), String> {
         let size = window.pixels();
         if size.0 == 0 || size.1 == 0 {
             window.rest();
-            battle.update(dt);
+            if let Lobby::Open(link) = &mut lobby {
+                early = link.lobby(&mut menu.table).or(early);
+            }
+            battle.update(if (settings.open || menu.open() && menu.playing) && !battle.shared() { 0.0 } else { dt });
             battle.events.clear();
+            sound.hear(&mut Vec::new(), &battle, &camera, 0.0, false);
             continue;
         }
         mods.watch(&mut screen, menu.page == Page::Settings, dt);
@@ -377,11 +383,11 @@ fn run() -> Result<(), String> {
             lobby = Lobby::Idle;
         }
         let seed = battle::SEED ^ started.elapsed().as_nanos() as u64;
-        let mut fight = None;
+        let mut fight = early.take();
         match &mut lobby {
             Lobby::Idle => {}
             Lobby::Open(link) => {
-                fight = link.lobby(&mut menu.table);
+                fight = link.lobby(&mut menu.table).or(fight);
                 menu.side = link.side as usize;
                 if let Some(trouble) = link.trouble.take() {
                     menu.return_home();
@@ -704,7 +710,7 @@ fn run() -> Result<(), String> {
         screen.over.extend(screen.ui.caret(started.elapsed().as_secs_f32()));
         screen.cost += (clock.elapsed().as_secs_f32() * 1000.0 - screen.cost) * 0.05;
         frames += 1;
-        let mut capture = None;
+        let mut capture = missed.take();
         if o.capture.is_some() && frames == o.frames {
             capture = o.capture.clone();
         } else if input.screenshot {
@@ -722,8 +728,10 @@ fn run() -> Result<(), String> {
             screen.ui.undress();
             notice = (format!("The pictures could not be used: {e}"), 10.0);
         }
-        renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), capture.as_deref())?;
-        if o.capture.is_some() && frames >= o.frames {
+        if !renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), capture.as_deref())? {
+            missed = capture;
+        }
+        if o.capture.is_some() && frames >= o.frames && missed.is_none() {
             break;
         }
         if let Some(path) = &o.bench {
