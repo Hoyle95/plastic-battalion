@@ -1,3 +1,4 @@
+use crate::keys::{Bind, Deed, Keys};
 use ash::vk;
 use sdl3_sys::everything::*;
 use std::ffi::{CStr, c_char};
@@ -12,7 +13,6 @@ pub struct Input {
     pub fast: bool,
     pub stats: bool,
     pub vsync: bool,
-    pub blur: bool,
     pub screenshot: bool,
     pub fullscreen: bool,
     pub reset: bool,
@@ -37,6 +37,34 @@ pub struct Input {
     pub typed: String,
     pub erase: usize,
     pub group: Option<(usize, bool)>,
+    pub enter: bool,
+    pub keys: bool,
+    pub key: Option<Bind>,
+}
+
+impl Input {
+    pub fn perform(&mut self, deed: Deed, ctrl: bool) {
+        match deed {
+            Deed::Up | Deed::Down | Deed::Left | Deed::Right | Deed::TurnLeft | Deed::TurnRight | Deed::TiltUp | Deed::TiltDown => {}
+            Deed::Home => self.reset = true,
+            Deed::Everyone => self.everyone = true,
+            Deed::Halt => self.halt = true,
+            Deed::Group(n) => self.group = Some((n, ctrl)),
+            Deed::Build(n) => self.menu = Some(n),
+            Deed::Train => self.train = true,
+            Deed::Undo => self.undo = true,
+            Deed::Again => self.again = true,
+            Deed::Army(n) => self.army = Some(n),
+            Deed::Host => self.host = true,
+            Deed::Join => self.join = true,
+            Deed::Keys => self.keys = true,
+            Deed::Stats => self.stats = true,
+            Deed::Vsync => self.vsync = true,
+            Deed::Benchmark => self.benchmark = true,
+            Deed::Full => self.fullscreen = true,
+            Deed::Screenshot => self.screenshot = true,
+        }
+    }
 }
 
 pub struct Window {
@@ -170,7 +198,7 @@ impl Window {
         }
     }
 
-    pub fn input(&mut self) -> Input {
+    pub fn input(&mut self, keys: &mut Keys) -> Input {
         let mut input = Input::default();
         unsafe {
             let (mut w, mut h) = (1, 1);
@@ -199,54 +227,34 @@ impl Window {
                     SDL_EVENT_MOUSE_BUTTON_UP if event.button.button as i32 == SDL_BUTTON_LEFT as i32 => {
                         input.release = Some(at(event.button.x, event.button.y));
                     }
+                    SDL_EVENT_KEYMAP_CHANGED => keys.refresh(),
                     SDL_EVENT_KEY_DOWN if event.key.scancode == SDL_SCANCODE_BACKSPACE => input.erase += 1,
                     SDL_EVENT_KEY_DOWN if !event.key.repeat => {
                         Self::typing(&event.key, &mut input.typed);
-                        match event.key.scancode {
-                        SDL_SCANCODE_ESCAPE => input.cancel = true,
-                        SDL_SCANCODE_F9 => input.host = true,
-                        SDL_SCANCODE_F10 => input.join = true,
-                        SDL_SCANCODE_F1 => input.stats = true,
-                        SDL_SCANCODE_F2 => input.vsync = true,
-                        SDL_SCANCODE_F3 => input.benchmark = true,
-                        SDL_SCANCODE_F4 => input.blur = true,
-                        SDL_SCANCODE_F5 => input.army = Some(0),
-                        SDL_SCANCODE_F6 => input.army = Some(1),
-                        SDL_SCANCODE_F7 => input.army = Some(2),
-                        SDL_SCANCODE_F8 => input.army = Some(3),
-                        SDL_SCANCODE_RETURN => input.again = true,
-                        SDL_SCANCODE_Z => input.menu = Some(0),
-                        SDL_SCANCODE_X => input.menu = Some(1),
-                        SDL_SCANCODE_C => input.menu = Some(2),
-                        SDL_SCANCODE_V => input.menu = Some(3),
-                        SDL_SCANCODE_T => input.train = true,
-                        SDL_SCANCODE_G => input.undo = true,
-                        SDL_SCANCODE_H => input.halt = true,
-                        SDL_SCANCODE_A if (event.key.r#mod & SDL_KMOD_CTRL).0 != 0 => input.everyone = true,
-                        code if (SDL_SCANCODE_1.0..=SDL_SCANCODE_9.0).contains(&code.0) => {
-                            input.group = Some(((code.0 - SDL_SCANCODE_1.0) as usize, (event.key.r#mod & SDL_KMOD_CTRL).0 != 0));
+                        let (code, held) = (event.key.scancode, event.key.r#mod);
+                        let ctrl = (held & SDL_KMOD_CTRL).0 != 0;
+                        input.cancel |= code == SDL_SCANCODE_ESCAPE;
+                        input.enter |= code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_KP_ENTER;
+                        if (held & (SDL_KMOD_ALT | SDL_KMOD_GUI)).0 == 0 {
+                            if Bind::usable(code) {
+                                input.key = Some(Bind { code, ctrl });
+                            }
+                            if let Some(deed) = keys.find(code, ctrl) {
+                                input.perform(deed, ctrl);
+                            }
                         }
-                        SDL_SCANCODE_F11 => input.fullscreen = true,
-                        SDL_SCANCODE_F12 => input.screenshot = true,
-                        SDL_SCANCODE_HOME => input.reset = true,
-                        _ => {}
-                    }
                     }
                     _ => {}
                 }
             }
-            let keys = SDL_GetKeyboardState(std::ptr::null_mut());
-            let held = |a: SDL_Scancode, b: SDL_Scancode| (*keys.add(a.0 as usize) || *keys.add(b.0 as usize)) as i32 as f32;
-            input.pan[0] = held(SDL_SCANCODE_D, SDL_SCANCODE_RIGHT) - held(SDL_SCANCODE_A, SDL_SCANCODE_LEFT);
-            input.pan[1] = held(SDL_SCANCODE_W, SDL_SCANCODE_UP) - held(SDL_SCANCODE_S, SDL_SCANCODE_DOWN);
-            input.turn = held(SDL_SCANCODE_E, SDL_SCANCODE_E) - held(SDL_SCANCODE_Q, SDL_SCANCODE_Q);
-            input.tilt = held(SDL_SCANCODE_R, SDL_SCANCODE_R) - held(SDL_SCANCODE_F, SDL_SCANCODE_F);
+            let state = SDL_GetKeyboardState(std::ptr::null_mut());
             input.shift = (SDL_GetModState() & SDL_KMOD_SHIFT).0 != 0;
             input.fast = input.shift;
             input.hunt = (SDL_GetModState() & SDL_KMOD_CTRL).0 != 0;
-            if input.hunt {
-                input.pan = [0.0; 2];
-            }
+            let held = |deed| keys.held(deed, input.hunt, |code| *state.add(code.0 as usize));
+            input.pan = [held(Deed::Right) - held(Deed::Left), held(Deed::Up) - held(Deed::Down)];
+            input.turn = held(Deed::TurnRight) - held(Deed::TurnLeft);
+            input.tilt = held(Deed::TiltUp) - held(Deed::TiltDown);
         }
         input
     }

@@ -1,6 +1,6 @@
 use crate::battle::Battle;
 use crate::camera::Camera;
-use crate::panel::{Action, MENU, Press, Screen};
+use crate::panel::{MENU, Press, Screen};
 use crate::window::Input;
 use kit::math::vec3;
 use sim::{Act, FALLEN, Make, ONE, Obstacle, Order, Pile, Site};
@@ -74,19 +74,6 @@ impl Command {
         })
     }
 
-    fn act(&mut self, action: Action, battle: &mut Battle) {
-        let order = |act| Order { army: battle.side, units: Vec::new(), act };
-        match (action, self.site) {
-            (Action::Place(make), _) => {
-                self.placing = if self.placing == Some(make) { None } else { Some(make) };
-                self.site = None;
-            }
-            (Action::Train, Some(site)) => battle.order(order(Act::Train { site })),
-            (Action::Cancel, Some(site)) => battle.order(order(Act::Cancel { site })),
-            _ => {}
-        }
-    }
-
     fn manage(&mut self, input: &mut Input, screen: &mut Screen, size: (u32, u32), camera: &mut Camera, battle: &mut Battle, scenery: &[Obstacle]) {
         let aspect = size.0 as f32 / size.1 as f32;
         if !battle.based {
@@ -96,14 +83,17 @@ impl Command {
             self.site = None;
         }
         if let Some(n) = input.menu {
-            self.act(Action::Place(MENU[n].0), battle);
+            let make = MENU[n].0;
+            self.placing = if self.placing == Some(make) { None } else { Some(make) };
+            self.site = None;
         }
         for _ in 0..if input.shift { 5 } else { 1 } {
+            let Some(site) = self.site else { break };
             if input.train {
-                self.act(Action::Train, battle);
+                battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Train { site } });
             }
             if input.undo {
-                self.act(Action::Cancel, battle);
+                battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Cancel { site } });
             }
         }
         if let Some((at, _)) = input.press {
@@ -122,12 +112,6 @@ impl Command {
                     }
                 }
                 Press::Panel => input.press = None,
-                Press::Button(action) => {
-                    for _ in 0..if input.shift && !matches!(action, Action::Place(_)) { 5 } else { 1 } {
-                        self.act(action, battle);
-                    }
-                    input.press = None;
-                }
                 Press::Map(at) => {
                     camera.look(at);
                     self.mapping = true;

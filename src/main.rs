@@ -6,25 +6,28 @@ mod camera;
 mod command;
 mod effects;
 mod gpu;
+mod keys;
 mod net;
 mod pace;
 mod panel;
 mod png;
 mod renderer;
 mod scene;
+mod settings;
 mod window;
 
 use battle::Battle;
 use benchmark::{ARMIES, Benchmark, Step};
 use camera::{Camera, Pose, START};
 use command::Command;
+use keys::{Deed, Keys};
 use kit::math::vec3;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const HELP: [(&str, &str, bool, bool); 9] = [
-    ("stats", "F1", true, true), ("benchmark", "F3", false, true), ("blur", "F4", false, true), ("big battle", "F5-F8", true, false), ("army size", "F5-F8", false, true),
-    ("host", "F9", true, true), ("join", "F10", true, true), ("screenshot", "F12", true, true), ("bases", "Enter", false, true),
+const HELP: [(&str, Deed, bool, bool); 8] = [
+    ("stats", Deed::Stats, true, true), ("benchmark", Deed::Benchmark, false, true), ("big battle", Deed::Army(0), true, false), ("army size", Deed::Army(0), false, true),
+    ("host", Deed::Host, true, true), ("join", Deed::Join, true, true), ("screenshot", Deed::Screenshot, true, true), ("bases", Deed::Again, false, true),
 ];
 
 const GAME: sim::Rules = sim::Rules { roam: [false, true], fight: true };
@@ -54,6 +57,7 @@ struct Options {
     skip: u32,
     host: Option<bool>,
     join: Option<String>,
+    keys: Option<String>,
 }
 
 fn options() -> Options {
@@ -73,6 +77,7 @@ fn options() -> Options {
         skip: 0,
         host: None,
         join: None,
+        keys: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -94,6 +99,7 @@ fn options() -> Options {
             "--host" => o.host = Some(false),
             "--host-private" => o.host = Some(true),
             "--join" => o.join = Some(next()),
+            "--keys" => o.keys = Some(next()),
             "--play" => {
                 for step in next().split(';') {
                     let mut part = step.split_whitespace();
@@ -141,7 +147,9 @@ fn run() -> Result<(), String> {
     battle.skip(o.skip);
     let mut armies = o.crowd;
     let mut benchmark: Option<(Benchmark, Pose, bool, usize)> = None;
-    let mut notice = (String::new(), 0.0f32);
+    let (mut keys, problems) = Keys::load(o.keys.as_ref().map(std::path::PathBuf::from).or_else(keys::place));
+    let mut settings = settings::Settings::default();
+    let mut notice = (problems.iter().take(8).cloned().collect::<Vec<_>>().join("\n"), if problems.is_empty() { 0.0f32 } else { 20.0 });
     let mut lobby = Lobby::Idle;
     let mut address = String::new();
     if let Some(private) = o.host {
@@ -171,20 +179,20 @@ fn run() -> Result<(), String> {
         for (_, act, x, y) in o.play.iter().filter(|p| p.0 == frames) {
             window.pretend(act, *x, *y);
         }
-        let mut input = window.input();
+        let mut input = window.input(&mut keys);
         let busy = !matches!(lobby, Lobby::Idle);
-        if input.quit || (input.cancel && !busy && battle.link.is_none() && !command.escape()) {
-            break;
-        }
-        stats ^= input.stats;
         if let Some(at) = input.press.map(|p| p.0).or(input.release).or(input.mouse) {
             pointer = Some(at);
         }
         down = (down || input.press.is_some()) && input.release.is_none();
+        settings.update(&mut input, &mut screen, window.pixels(), &mut keys, benchmark.is_none() && !busy);
+        if input.quit || (input.cancel && !busy && battle.link.is_none() && !command.escape()) {
+            break;
+        }
+        stats ^= input.stats;
         if input.vsync {
             renderer.set_vsync(!renderer.vsync());
         }
-        renderer.blur ^= input.blur;
         if input.fullscreen {
             window.toggle_fullscreen();
         }
@@ -221,7 +229,7 @@ fn run() -> Result<(), String> {
                 text.push_str(&input.typed);
                 text.truncate(60);
                 address = text.clone();
-                if input.again && !address.is_empty() {
+                if input.enter && !address.is_empty() {
                     lobby = Lobby::Joining(net::join(&address, VERSION));
                 }
                 input = window::Input { screenshot: input.screenshot, ..Default::default() };
@@ -303,11 +311,12 @@ fn run() -> Result<(), String> {
             effects.clear(&scene.obstacles);
             battle = Battle::new(armies, &scene.obstacles, battle.version + 1, GAME, battle::SEED, None);
         }
-        battle.update(dt);
+        let flow = if settings.open && battle.link.is_none() { 0.0 } else { dt };
+        battle.update(flow);
         for event in std::mem::take(&mut battle.events) {
             effects.take(event, &battle);
         }
-        effects.update(dt);
+        effects.update(flow);
         let ghost = command.ghost(&camera, size.0 as f32 / size.1 as f32, &battle, &scene.obstacles);
         effects.stand(&battle, command.picked_site(), ghost);
         let alive = [battle.living(0), battle.living(1)];
@@ -360,19 +369,25 @@ fn run() -> Result<(), String> {
         values.rows("help", help.clone().count());
         for (i, (name, key, ..)) in help.enumerate() {
             values.put("help", i, "name", format_args!("{name}"));
-            values.put("help", i, "key", format_args!("{key}"));
+            values.put("help", i, "key", format_args!("{}", if *key == Deed::Army(0) { &keys.sizes } else { keys.first(*key) }));
         }
+        values.set("help.keys", format_args!("{}", keys.first(Deed::Keys)));
+        settings.show(values, &keys);
         banner.clear();
         if benchmark.is_none() {
             let won = battle.winner();
+            let press = |to: &str| match keys.first(Deed::Again) {
+                "" => format!("Choose a key for a new battle to {to}"),
+                key => format!("Press {key} to {to}"),
+            };
             let army = ["green", "tan"][battle.side as usize];
             match (&lobby, battle.trouble()) {
                 (Lobby::Host(_, own), _) => banner.extend([("", "Waiting for a friend. They press F10 and type:".into()), ("big", own.clone()), ("", "Esc to cancel".into())]),
                 (Lobby::Typing(to), _) => banner.extend([("", "Type your friend's address, then press Enter:".into()), ("big", format!("{to}_")), ("", "Esc to cancel".into())]),
                 (Lobby::Joining(_), _) => banner.push(("", "Joining...".into())),
-                _ if won == Some(battle.side) => banner.extend([("big", "You won!".into()), ("", "Press Enter for a new battle".into())]),
-                _ if won.is_some() => banner.extend([("big", "You lost".into()), ("", "Press Enter for a new battle".into())]),
-                (_, Some(trouble)) => banner.extend([("", trouble.to_string()), ("", "Press Enter to carry on alone".into())]),
+                _ if won == Some(battle.side) => banner.extend([("big", "You won!".into()), ("", press("start a new battle"))]),
+                _ if won.is_some() => banner.extend([("big", "You lost".into()), ("", press("start a new battle"))]),
+                (_, Some(trouble)) => banner.extend([("", trouble.to_string()), ("", press("carry on alone"))]),
                 _ if battle.link.is_some() => banner.push(("", format!("You are the {army} army"))),
                 _ => {}
             }
@@ -383,14 +398,16 @@ fn run() -> Result<(), String> {
             values.put("banner", i, "text", format_args!("{text}"));
         }
         values.flag("banner", !banner.is_empty());
-        panel::show(values, &battle, &command, alive);
+        panel::show(values, &battle, &command, &keys, alive);
         let (w, h) = (size.0 as f32, size.1 as f32);
         let scale = (h / 1080.0).min(w / 1700.0).max(0.8);
         screen.ui.update([w, h], scale, pointer.map(|p: [f32; 2]| [p[0] * w, p[1] * h]), down);
         if benchmark.is_none() {
             if battle.based {
                 screen.bars(size, &battle, &command, &camera);
-                screen.map(&battle, &camera);
+                if !settings.open {
+                    screen.map(&battle, &camera);
+                }
             }
             if let Some((low, high)) = command.area(w / h) {
                 screen.drag([low[0] * w, low[1] * h], [high[0] * w, high[1] * h]);

@@ -29,6 +29,7 @@ pub struct Quad {
 const BOX: u32 = 0;
 const GLYPH: u32 = 1;
 const SHADOW: u32 = 2;
+const CASING: u32 = 3;
 const MOST_NODES: usize = 4000;
 const INLINE: [&str; 3] = ["b", "span", "br"];
 
@@ -609,7 +610,8 @@ impl Ui {
         for (node, range) in &self.runs[self.nodes[n].runs.clone()] {
             let s = &self.nodes[*node].style;
             for c in self.words[range.clone()].chars() {
-                let c = if s.upper { c.to_uppercase().next().unwrap_or(c) } else { c };
+                let c = if s.upper || s.stencil { c.to_uppercase().next().unwrap_or(c) } else { c };
+                let c = if s.stencil && c.is_ascii_alphanumeric() { char::from_u32(0xe000 + c as u32).unwrap_or(c) } else { c };
                 let wide = if c == '\n' { 0.0 } else { self.font.glyph(if c == '\u{a0}' { ' ' } else { c }).advance * s.size + s.spacing };
                 self.marks.push(Mark { c, x: 0.0, wide, node: *node });
             }
@@ -679,9 +681,17 @@ impl Ui {
                 let low = [low[0] + shift[0] * k, low[1] + shift[1] * k];
                 self.quads.push(Quad { low, size, data: [radius, 0.0, blur * k, 0.0], back: [pack(tint, fade); 2], edge: 0, kind: SHADOW });
             }
-            let border = if s.border > 0.0 && s.border_color[3] > 0.0 { (s.border * k).round().max(1.0) } else { 0.0 };
+            let one = s.border_color[1..].iter().all(|c| *c == s.border_color[0]);
+            let border = if s.border > 0.0 && s.border_color.iter().any(|c| c[3] > 0.0) { (s.border * k).round().max(1.0) } else { 0.0 };
             if border > 0.0 || s.back.iter().any(|c| c[3] > 0.0) {
-                self.quads.push(Quad { low, size, data: [radius, border, 0.0, 0.0], back: s.back.map(|c| pack(c, fade)), edge: pack(s.border_color, fade), kind: BOX });
+                self.quads.push(Quad { low, size, data: if s.finish > 0 { [k, border, 0.0, 0.0] } else { [radius, if one { border } else { 0.0 }, 0.0, 0.0] }, back: s.back.map(|c| pack(c, fade)), edge: pack(s.border_color[0], fade), kind: if s.finish > 0 { s.finish } else { BOX } });
+            }
+            if border > 0.0 && !one && s.finish != CASING {
+                let [w, h] = size;
+                let strips = [([0.0, 0.0], [w, border]), ([w - border, 0.0], [border, h]), ([0.0, h - border], [w, border]), ([0.0, 0.0], [border, h - border])];
+                for ((at, size), color) in strips.into_iter().zip(s.border_color).filter(|s| s.1[3] > 0.0) {
+                    self.quads.push(Quad { back: [pack(color, fade); 2], ..Quad::fill([low[0] + at[0], low[1] + at[1]], size, 0.0, color) });
+                }
             }
         }
         for floating in [false, true] {

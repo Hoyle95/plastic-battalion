@@ -72,7 +72,10 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 - Stop: H
 - Save a group: Ctrl and 1 to 9. Choose it again: 1 to 9
 - Big battle without bases: F5 to F8 (500, 1,000, 2,500 or 5,000 soldiers). Enter goes back to a match with bases
-- F1 stats, F2 vsync, F3 benchmark, F4 background blur, F11 full screen, F12 screenshot, Home resets the view, Esc quits
+- Change the keys: press K, or click "change keys" on the right. These are the keys the game starts with
+- F1 stats, F2 vsync, F3 benchmark, F11 full screen, F12 screenshot, Home resets the view, Esc quits
+
+Keys you change are saved in `keys.txt`, in `%APPDATA%\Plastic Battalion` on Windows and `~/.local/share/Plastic Battalion` on Linux. It is plain text, so you can edit it (then start the game again) or give it to a friend. Delete it to go back to the usual keys.
 
 ## Licence
 
