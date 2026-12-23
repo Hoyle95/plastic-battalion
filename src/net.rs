@@ -32,6 +32,8 @@ const HOLES: usize = 16;
 const AGAIN: Duration = Duration::from_millis(150);
 const STRAIGHT: Duration = Duration::from_millis(2500);
 const LINGER: Duration = Duration::from_secs(2);
+const HURRY: Duration = Duration::from_millis(400);
+const RETRY: Duration = Duration::from_secs(5);
 const KEEP: Duration = Duration::from_secs(10);
 const MISSES: u32 = 4;
 
@@ -192,6 +194,7 @@ struct Shown {
 struct State {
     peers: Vec<Peer>,
     door: Option<(&'static str, String)>,
+    hosted: bool,
     card: Option<Vec<u8>>,
     greets: Vec<Greet>,
     arrivals: VecDeque<(u64, String)>,
@@ -342,6 +345,7 @@ impl State {
             }
         }
         self.greets.retain(|g| now - g.since < PATIENCE);
+        let linger = if self.hosted && self.door.is_none() { HURRY } else { LINGER };
         self.peers.retain_mut(|p| {
             p.flush(now, &post);
             p.dead |= p.stream.broken;
@@ -350,7 +354,7 @@ impl State {
                 p.part(&post);
                 p.left = Some((since, count + 1));
             }
-            now - since < LINGER && count < 4 && !p.dead
+            now - since < linger && count < 4 && !p.dead
         });
         self.holes.retain(|h| now - h.1 < PATIENCE);
         if !self.holes.is_empty() && self.dug.is_none_or(|d| now - d > AGAIN) {
@@ -503,8 +507,14 @@ impl Door {
             ErrorKind::AddrInUse => "Another copy of the game is already hosting on this computer".to_string(),
             _ => format!("Could not host: {e}"),
         };
-        let socket = UdpSocket::bind(place).map_err(failed)?;
-        Ok(Door { hub: Hub::start(socket, State::default()).map_err(failed)?, stamp, private })
+        let start = Instant::now();
+        let socket = loop {
+            match UdpSocket::bind(place) {
+                Err(e) if e.kind() == ErrorKind::AddrInUse && start.elapsed() < HURRY * 2 => std::thread::sleep(Duration::from_millis(10)),
+                other => break other.map_err(failed)?,
+            }
+        };
+        Ok(Door { hub: Hub::start(socket, State { hosted: true, ..State::default() }).map_err(failed)?, stamp, private })
     }
 
     #[cfg(test)]
@@ -566,13 +576,19 @@ impl Door {
         self.hub.state().shown = Some(Shown { notice, cookie: 0, asked: None, misses: 0, how: Online::Asking });
         let (hub, server) = (Arc::downgrade(&self.hub), server.to_string());
         std::thread::spawn(move || {
-            let found = find_server(&server);
-            let Some(hub) = hub.upgrade() else { return };
-            let mut state = hub.state();
-            match (found, &mut state.shown) {
-                (None, Some(shown)) if shown.notice.key == key => shown.how = Online::Silent,
-                (Some(_), _) => state.server = found,
-                _ => {}
+            loop {
+                let found = find_server(&server);
+                let Some(hub) = hub.upgrade() else { return };
+                let mut state = hub.state();
+                let Some(shown) = state.shown.as_mut().filter(|s| s.notice.key == key) else { return };
+                if found.is_some() {
+                    state.server = found;
+                    return;
+                }
+                shown.how = Online::Silent;
+                drop(state);
+                drop(hub);
+                std::thread::sleep(RETRY);
             }
         });
     }
@@ -616,6 +632,8 @@ pub struct Search {
     asked: Option<Instant>,
     wrote: Option<Instant>,
     cookie: u64,
+    address: String,
+    sought: Option<Instant>,
     looking: Option<Receiver<Option<SocketAddrV4>>>,
     server: Option<SocketAddrV4>,
     pub silent: bool,
@@ -629,13 +647,7 @@ impl Search {
         if let Some(s) = &socket {
             let _ = s.set_broadcast(true);
         }
-        let looking = (!server.is_empty()).then(|| {
-            let (tell, answer) = channel();
-            let server = server.to_string();
-            std::thread::spawn(move || tell.send(find_server(&server)));
-            answer
-        });
-        Search { socket, asked: None, wrote: None, cookie: 0, looking, server: None, silent: false, misses: 0, found: Vec::new() }
+        Search { socket, asked: None, wrote: None, cookie: 0, address: server.to_string(), sought: None, looking: None, server: None, silent: false, misses: 0, found: Vec::new() }
     }
 
     pub fn look(&mut self, version: &str) {
@@ -644,6 +656,12 @@ impl Search {
 
     fn look_at(&mut self, version: &str, port: u16) {
         let Some(socket) = &self.socket else { return };
+        if self.server.is_none() && self.looking.is_none() && !self.address.is_empty() && self.sought.is_none_or(|s| s.elapsed() > RETRY) {
+            let (tell, answer) = channel();
+            let address = self.address.clone();
+            std::thread::spawn(move || tell.send(find_server(&address)));
+            (self.looking, self.sought) = (Some(answer), Some(Instant::now()));
+        }
         if let Some(found) = self.looking.as_ref().and_then(|l| l.try_recv().ok()) {
             (self.server, self.silent, self.looking) = (found, found.is_none(), None);
         }
@@ -847,7 +865,7 @@ pub fn enter(call: &Call, version: &str, name: &str) -> Joined {
             if let Err(why) = visit.ask(call, version) {
                 let site = !to.contains(' ') && (to.contains('.') || to.contains(':'));
                 let full = if to.contains(':') { to.to_string() } else { format!("{to}:{PORT}") };
-                visit.to.push(Some(full).filter(|_| site).and_then(|f| lookup(&f)).ok_or(why)?);
+                visit.to.push(site.then_some(full).and_then(|f| lookup(&f)).ok_or(why)?);
                 (visit.knock, visit.pass) = (None, None);
             }
         }
@@ -1002,6 +1020,20 @@ pub mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(guest.join().unwrap().unwrap().contains("same version"));
+    }
+
+    #[test]
+    fn hosting_again_straight_away_works() {
+        let door = Door::at(0, 1, true).unwrap();
+        let port = door.port();
+        door.hub.state().peers.push(Peer::new(1, 2, Path::Straight(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9))));
+        let line = Line::new(door.hub.clone(), 1);
+        line.send(&Message::Ping(1));
+        drop((door, line));
+        let door = Door::at(port, 2, true).unwrap();
+        assert!(Door::at(port, 3, true).is_err());
+        drop(door);
+        assert!(Door::at(port, 4, true).is_ok());
     }
 
     #[test]

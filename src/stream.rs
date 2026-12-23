@@ -107,7 +107,8 @@ impl Stream {
         let (head, body) = data.split_first_chunk::<HEAD>()?;
         let from = u32::from_le_bytes(head[1..5].try_into().unwrap());
         let ack = u32::from_le_bytes(head[5..9].try_into().unwrap());
-        let taken = ack.wrapping_sub(self.base) as usize;
+        let old = self.base.wrapping_sub(ack) < FULLEST as u32 * 2;
+        let taken = if old { 0 } else { ack.wrapping_sub(self.base) as usize };
         if taken > self.out.len() {
             return None;
         }

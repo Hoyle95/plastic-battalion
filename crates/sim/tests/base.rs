@@ -181,6 +181,15 @@ fn placed_buildings_are_built_in_turn_by_themselves() {
 }
 
 #[test]
+fn a_stopped_builder_does_not_hold_up_a_new_building() {
+    let mut world = begin([false; 2]);
+    world.step(&[crew(&TRUCKS[..1], Act::Duty { what: 1 })]);
+    world.step(&[crew(&TRUCKS[..1], Act::Halt)]);
+    world.step(&[give(barracks())]);
+    until_ready(&mut world, 2);
+}
+
+#[test]
 fn trucks_keep_to_their_job() {
     let mut world = begin([false; 2]);
     let working = |w: &World| TRUCKS.map(|t| w.board().hoses.iter().any(|h| h.unit == t && h.work.is_some()));
@@ -866,4 +875,96 @@ fn buildings_that_are_gone_leave_room_for_more() {
     }
     assert!(world.board().plastic[0] >= 400);
     assert!(world.board().sites.iter().filter(|s| s.alive()).count() == 2);
+}
+
+fn face_off(strangers: [i32; 2], mark: [i32; 2]) -> (World, Vec<u16>, u16, u16) {
+    let mut world = World::with_bases(&[], &[], HOME, 5, computers([false; 2]));
+    let of = |world: &World, army: u8| -> Vec<u16> { (0..world.len()).filter(|&i| world.army(i) == army && world.kind(i) == Kind::Soldier).map(|i| i as u16).collect() };
+    let (own, foes) = (of(&world, 0), of(&world, 1));
+    let send = |army: u8, units: &[u16], [x, z]: [i32; 2]| Order { army, units: units.to_vec(), act: Act::March { x: x * ONE, z: z * ONE } };
+    let others: Vec<u16> = (0..world.len() as u16).filter(|&i| world.army(i as usize) == 1 && i != foes[0] && i != foes[1]).collect();
+    world.step(&[send(0, &own, [-60, 0]), send(1, &foes[..1], strangers), send(1, &foes[1..2], mark), send(1, &others, [140, -80])]);
+    for _ in 0..1600 {
+        world.step(&[]);
+    }
+    assert!(own.iter().chain(&foes[..2]).all(|&u| world.alive(u as usize)));
+    (world, own, foes[0], foes[1])
+}
+
+fn first_down(world: &mut World, order: Order, pair: [u16; 2]) -> u16 {
+    world.step(&[order]);
+    for _ in 0..3000 {
+        if let Some(&u) = pair.iter().find(|&&u| !world.alive(u as usize)) {
+            return u;
+        }
+        world.step(&[]);
+    }
+    panic!("nobody fell");
+}
+
+#[test]
+fn an_attack_goes_past_closer_enemies() {
+    let (mut world, own, near, far) = face_off([0, 0], [60, 0]);
+    world.step(&[Order { army: 0, units: own.clone(), act: Act::Strike { target: far } }]);
+    let mut met = false;
+    for _ in 0..3000 {
+        if !world.alive(far as usize) {
+            break;
+        }
+        world.step(&[]);
+        met |= own.iter().any(|&u| world.positions()[u as usize][0] > 10 * ONE);
+    }
+    assert!(met && !world.alive(far as usize));
+    let last = own.iter().map(|&u| world.positions()[u as usize]).collect::<Vec<_>>();
+    for _ in 0..200 {
+        world.step(&[]);
+    }
+    let moved = own.iter().zip(&last).filter(|(u, p)| world.alive(**u as usize) && (world.positions()[**u as usize][0] - p[0]).abs() > 12 * ONE).count();
+    println!("near left {}, moved {moved}", world.alive(near as usize));
+    assert_eq!(moved, 0);
+}
+
+#[test]
+fn an_attack_move_fights_the_first_it_meets() {
+    let (mut world, own, near, far) = face_off([0, 0], [60, 0]);
+    let order = Order { army: 0, units: own, act: Act::Hunt { x: 60 * ONE, z: 0 } };
+    assert_eq!(first_down(&mut world, order, [near, far]), near);
+}
+
+#[test]
+fn an_attack_follows_someone_who_runs() {
+    let (mut world, own, _, far) = face_off([140, 80], [20, 0]);
+    let run = Order { army: 1, units: vec![far], act: Act::March { x: 60 * ONE, z: 80 * ONE } };
+    world.step(&[Order { army: 0, units: own[..3].to_vec(), act: Act::Strike { target: far } }, run]);
+    for _ in 0..3000 {
+        world.step(&[]);
+    }
+    assert!(!world.alive(far as usize));
+}
+
+#[test]
+fn an_attack_on_a_building_keeps_to_it() {
+    let (mut world, own, _, _) = face_off([60, 80], [60, -80]);
+    let health = world.board().sites[1].health;
+    world.step(&[Order { army: 0, units: own, act: Act::Strike { target: 1 | SITE } }]);
+    for _ in 0..3000 {
+        world.step(&[]);
+    }
+    assert!(world.board().sites[1].health < health);
+}
+
+#[test]
+fn attacks_on_friends_or_nothing_are_ignored() {
+    let (mut world, own, _, far) = face_off([0, 60], [60, 0]);
+    let mut same = World::with_bases(&[], &[], HOME, 5, computers([false; 2]));
+    assert_eq!(same.army(own[0] as usize), 0);
+    same.step(&[]);
+    let before = world.positions().to_vec();
+    let bad = [own[1], SITE, 9000, 77 | SITE, u16::MAX].map(|target| Order { army: 0, units: own.clone(), act: Act::Strike { target } });
+    world.step(&bad);
+    world.step(&[Order { army: 0, units: vec![far], act: Act::Strike { target: own[0] } }]);
+    for _ in 0..100 {
+        world.step(&[]);
+    }
+    assert!(own.iter().all(|&u| (world.positions()[u as usize][0] - before[u as usize][0]).abs() < 4 * ONE));
 }

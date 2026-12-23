@@ -248,12 +248,13 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     say(values, battle, command);
 
     let trucks = battle.picked().iter().filter(|&&u| battle.truck(u as usize)).count();
+    let fighters = Command::fighters(battle);
     let trains = site.filter(|s| !s.doomed).map_or(&[][..], |s| s.make.trains());
     let rises = site.is_some_and(|s| s.ready() && s.level < s.make.top() && !s.rising && !s.doomed);
     let guard = site.and_then(|s| s.guard);
     let undo = site.is_some_and(|s| !s.doomed && (s.queue > 0 || s.rising));
     let melts = command.picked_site().is_some_and(|n| board.meltable(n as usize, battle.side));
-    values.rows("commands", site.map_or(if trucks > 0 { 2 } else { 0 }, |_| trains.len() + rises as usize + guard.is_some() as usize + undo as usize + melts as usize));
+    values.rows("commands", site.map_or(if trucks > 0 { 2 } else { 0 } + (fighters > 0) as usize, |_| trains.len() + rises as usize + guard.is_some() as usize + undo as usize + melts as usize));
     let mut count = 0;
     let mut put = |action: &str, key: &str, name: &str, picture: &str, detail: std::fmt::Arguments, able: bool, on: bool| {
         values.put("commands", count, "action", format_args!("{action}"));
@@ -297,10 +298,13 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
                 put("melt", keys.first(Deed::Melt), "Melt down", "melt down", format_args!("{detail}"), true, on);
             }
         }
-        None if trucks == 0 => {}
         None => {
+            if fighters > 0 {
+                let on = command.assault();
+                put("army:attack-move", keys.first(Deed::Assault), "Attack move", "", format_args!("{}", if on { "right click" } else { "off" }), true, on);
+            }
             let duty = Command::duty(battle);
-            for (what, action, name) in [(Duty::Collect, "truck:collect", "Collect"), (Duty::Build, "truck:build", "Build")] {
+            for (what, action, name) in [(Duty::Collect, "truck:collect", "Collect"), (Duty::Build, "truck:build", "Build")].into_iter().filter(|_| trucks > 0) {
                 let on = duty == Some(what);
                 put(action, keys.first(Deed::Duty(what as usize)), name, name, format_args!("{}", if on { "on" } else { "off" }), true, on);
             }
@@ -349,6 +353,9 @@ fn say(values: &mut Values, battle: &Battle, command: &Command) {
         return values.set("message", format_args!("{}", stopped(site, trucks, battle, crew)));
     }
     let count = battle.count();
+    if command.assault() {
+        return values.set("message", format_args!("Right click where to go. They attack the first enemy they meet"));
+    }
     if !battle.based {
         return match count {
             0 => values.set("message", format_args!("Click or drag to choose soldiers")),

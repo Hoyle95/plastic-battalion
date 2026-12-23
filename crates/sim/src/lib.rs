@@ -1,6 +1,7 @@
 mod arms;
 mod base;
 mod burner;
+mod chase;
 mod field;
 mod tower;
 
@@ -97,6 +98,7 @@ impl Obstacle {
 pub enum Act {
     March { x: i32, z: i32 },
     Hunt { x: i32, z: i32 },
+    Strike { target: u16 },
     Halt,
     Build { make: u8, x: i32, z: i32 },
     Train { site: u16, pick: u8 },
@@ -207,6 +209,7 @@ pub struct World {
     health: Vec<i32>,
     bold: Vec<bool>,
     target: Vec<u16>,
+    prey: Vec<u16>,
     reload: Vec<u8>,
     kick: Vec<u8>,
     wary: Vec<u8>,
@@ -276,6 +279,7 @@ impl World {
             health: vec![HEALTH; count],
             bold: vec![false; count],
             target: vec![ALONE; count],
+            prey: vec![ALONE; count],
             reload: (0..count).map(|i| (i * 13 % 30) as u8).collect(),
             kick: vec![0; count],
             wary: vec![0; count],
@@ -488,7 +492,18 @@ impl World {
         self.squad_of[i] != ALONE || self.route[i] as usize >= WAYPOINTS
     }
 
+    fn stop(&mut self, i: usize) {
+        self.release(i);
+        self.route[i] = 0;
+        self.users[0] += 1;
+        self.settle[i] = SETTLE;
+        self.bold[i] = false;
+        self.front[i] = self.facing[i];
+        self.blind[i] = 0;
+    }
+
     fn release(&mut self, i: usize) {
+        self.prey[i] = ALONE;
         let squad = self.squad_of[i];
         if squad == ALONE {
             self.users[self.route[i] as usize] -= 1;
@@ -503,7 +518,12 @@ impl World {
         units.sort_unstable();
         units.dedup();
         units.retain(|&u| self.army_of.get(u as usize) == Some(&order.army) && self.alive[u as usize] && self.inside(u as usize).is_none());
-        if matches!(order.act, Act::March { .. } | Act::Hunt { .. } | Act::Halt) {
+        if let Act::Strike { target } = order.act
+            && self.mark(order.army, target).is_none()
+        {
+            return;
+        }
+        if matches!(order.act, Act::Strike { .. } | Act::March { .. } | Act::Hunt { .. } | Act::Halt) {
             units.iter().for_each(|&u| self.post[u as usize] = ALONE);
         }
         self.decree(order.army, order.act, &units);
@@ -513,18 +533,8 @@ impl World {
         match order.act {
             Act::March { x, z } => self.march(units, [x, z], false),
             Act::Hunt { x, z } => self.march(units, [x, z], true),
-            Act::Halt => {
-                for u in units {
-                    let i = u as usize;
-                    self.release(i);
-                    self.route[i] = 0;
-                    self.users[0] += 1;
-                    self.settle[i] = SETTLE;
-                    self.bold[i] = false;
-                    self.front[i] = self.facing[i];
-                    self.blind[i] = 0;
-                }
-            }
+            Act::Strike { target } => self.strike(order.army, units, target),
+            Act::Halt => units.into_iter().for_each(|u| self.stop(u as usize)),
             _ => {}
         }
     }
@@ -829,13 +839,22 @@ impl World {
                     target = ALONE;
                 }
             }
-            if (target == ALONE && turn.is_multiple_of(5)) || turn.is_multiple_of(40) {
+            let prey = self.prey[i];
+            let held = prey != ALONE && target == prey;
+            if (target == ALONE && turn.is_multiple_of(5)) || turn.is_multiple_of(40) && !held {
                 target = if first { self.besiege(i, range, close) } else { ALONE };
                 if target == ALONE {
                     target = self.spot(i);
                 }
                 if target == ALONE && self.based && arms.good[2] > 0 {
                     target = self.besiege(i, range, close);
+                }
+            }
+            if prey != ALONE && turn.is_multiple_of(5) {
+                if self.reaches(i, prey) {
+                    target = prey;
+                } else if held {
+                    target = ALONE;
                 }
             }
             self.target[i] = target;
@@ -1034,7 +1053,7 @@ impl World {
             let to = self.bins[((bx + 1).min(BINS_X - 1) + z * BINS_X + 1) as usize] as usize;
             for k in from..to {
                 let (u, there) = (self.sorted[k] as usize, self.packed[k]);
-                if u == i || self.route[u] != self.route[i] || self.squad_of[u] != ALONE || self.settle[u] > 0 || self.kind[u].class() == Class::Vehicle {
+                if u == i || self.army_of[u] != self.army_of[i] || self.route[u] != self.route[i] || self.squad_of[u] != ALONE || self.settle[u] > 0 || self.kind[u].class() == Class::Vehicle {
                     continue;
                 }
                 let theirs = self.aim[u];
@@ -1085,6 +1104,7 @@ impl World {
         self.hurt();
         self.wander();
         if self.fight {
+            self.chase();
             self.shoot();
             self.crush();
         }
@@ -1149,7 +1169,8 @@ impl World {
                 let look = unit((p[0] - here[0]) as i64, (p[1] - here[1]) as i64);
                 look[0] * wish[0] + look[1] * wish[1] > ONE * ONE / 2
             };
-            let stand = foe != ALONE && self.post[i] == ALONE && (self.bold[i] || !truck && foe & SITE == 0 && ahead());
+            let free = if self.prey[i] == ALONE { self.bold[i] } else { foe == self.prey[i] };
+            let stand = foe != ALONE && self.post[i] == ALONE && (free || self.prey[i] == ALONE && !truck && foe & SITE == 0 && ahead());
             if stand {
                 wish = [0, 0];
             }

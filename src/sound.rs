@@ -109,6 +109,7 @@ struct Mixer {
     voices: Vec<Voice>,
     loops: [Turning; LOOPS],
     tune: Tune,
+    scene: [f32; 2],
     volume: f32,
     level: f32,
     press: f32,
@@ -139,7 +140,7 @@ impl Tune {
 
 impl Mixer {
     fn new() -> Mixer {
-        Mixer { clips: CLIPS.iter().map(|c| clip(c)).collect(), voices: Vec::with_capacity(VOICES), loops: Default::default(), tune: Tune::default(), volume: 0.0, level: 0.0, press: 0.0 }
+        Mixer { clips: CLIPS.iter().map(|c| clip(c)).collect(), voices: Vec::with_capacity(VOICES), loops: Default::default(), tune: Tune::default(), scene: [1.0; 2], volume: 0.0, level: 0.0, press: 0.0 }
     }
 
     fn add(&mut self, voice: Voice) {
@@ -161,9 +162,14 @@ impl Mixer {
 
     fn fill(&mut self, out: &mut [f32]) {
         out.fill(0.0);
+        let [start, goal] = self.scene;
+        let fade = |part: &mut f32| *part += (goal - *part) * 0.002;
         for v in &mut self.voices {
             let data = &self.clips[v.clip];
+            let mut part = start;
             for frame in out.chunks_exact_mut(2) {
+                fade(&mut part);
+                let part = if v.kind == Noise::Click as usize { 1.0 } else { part };
                 if v.at >= 0.0 {
                     let i = v.at as usize;
                     if i + 1 >= data.len() {
@@ -171,8 +177,8 @@ impl Mixer {
                     }
                     let x = data[i] + (data[i + 1] - data[i]) * (v.at - i as f32);
                     v.low += (x - v.low) * v.dull;
-                    frame[0] += v.low * v.sides[0];
-                    frame[1] += v.low * v.sides[1];
+                    frame[0] += v.low * v.sides[0] * part;
+                    frame[1] += v.low * v.sides[1] * part;
                 }
                 v.at += v.rate;
             }
@@ -181,14 +187,17 @@ impl Mixer {
         self.voices.retain(|v| v.at < clips[v.clip].len() as f32 - 1.0);
         for (n, l) in self.loops.iter_mut().enumerate() {
             let data = &self.clips[CLIPS.len() - LOOPS + n];
+            let mut part = start;
             for frame in out.chunks_exact_mut(2) {
+                fade(&mut part);
                 for side in 0..2 {
                     l.now[side] += (l.goal[side] - l.now[side]) * 0.0003;
-                    frame[side] += data[l.at] * l.now[side];
+                    frame[side] += data[l.at] * l.now[side] * part;
                 }
                 l.at = (l.at + 1) % data.len();
             }
         }
+        out.chunks_exact(2).for_each(|_| fade(&mut self.scene[0]));
         self.tune.fill(out);
         for frame in out.chunks_exact_mut(2) {
             self.level += (self.volume - self.level) * 0.0006;
@@ -228,6 +237,8 @@ pub struct Sound {
     pub volume: i32,
     pub mute: bool,
     pub music: bool,
+    pub backdrop: bool,
+    pub effects: bool,
     random: u32,
     seen: (u64, usize, i32, bool),
     built: Vec<u8>,
@@ -238,8 +249,8 @@ impl Sound {
         let saved = place.as_ref().and_then(|p| std::fs::read_to_string(p.join("settings.txt")).ok()).unwrap_or_default();
         let volume = setting(&saved, "volume").and_then(|v| v.parse().ok()).unwrap_or(USUAL).clamp(0, 100);
         let mute = setting(&saved, "sound") == Some("off");
-        let music = setting(&saved, "music") != Some("off");
-        let mut sound = Sound { mixer: None, stream: std::ptr::null_mut(), tape: tape.map(|t| (t.into(), Vec::new())), place, volume, mute, music, random: 0x1234_5677, seen: (0, 0, 0, false), built: Vec::new() };
+        let [music, backdrop, effects] = ["music", "background", "effects"].map(|n| setting(&saved, n) != Some("off"));
+        let mut sound = Sound { mixer: None, stream: std::ptr::null_mut(), tape: tape.map(|t| (t.into(), Vec::new())), place, volume, mute, music, backdrop, effects, random: 0x1234_5677, seen: (0, 0, 0, false), built: Vec::new() };
         if !on && sound.tape.is_none() {
             return sound;
         }
@@ -274,7 +285,9 @@ impl Sound {
             let path = place.join("settings.txt");
             let _ = remember(&path, "volume", &self.volume.to_string());
             let _ = remember(&path, "sound", if self.mute { "off" } else { "on" });
-            let _ = remember(&path, "music", if self.music { "on" } else { "off" });
+            for (name, on) in [("music", self.music), ("background", self.backdrop), ("effects", self.effects)] {
+                let _ = remember(&path, name, if on { "on" } else { "off" });
+            }
         }
     }
 
@@ -293,6 +306,22 @@ impl Sound {
     pub fn quieten(&mut self) {
         self.music = !self.music;
         self.keep();
+    }
+
+    pub fn quieten_backdrop(&mut self) {
+        self.backdrop = !self.backdrop;
+        self.keep();
+    }
+
+    pub fn quieten_effects(&mut self) {
+        self.effects = !self.effects;
+        self.keep();
+    }
+
+    pub fn stage(&self, playing: bool) {
+        if let Some(mixer) = &self.mixer {
+            hold(mixer).scene[1] = if playing && self.effects || !playing && self.backdrop { 1.0 } else { 0.0 };
+        }
     }
 
     pub fn accompany(&self, wanted: bool) {
@@ -509,6 +538,38 @@ mod tests {
         mixer.tune.goal = 0.0;
         loudest(&mut mixer, 300);
         assert_eq!((loudest(&mut mixer, 5), mixer.tune.at), (0.0, 0));
+    }
+
+    #[test]
+    fn a_hushed_battle_leaves_the_clicks_and_the_music() {
+        let mut mixer = Mixer::new();
+        (mixer.volume, mixer.level, mixer.scene) = (1.0, 1.0, [1.0, 0.0]);
+        loudest(&mut mixer, 20);
+        mixer.loops[0].goal = [1.0; 2];
+        mixer.add(voice(Noise::Boom, 1.0));
+        assert!(loudest(&mut mixer, 10) < 0.001);
+        mixer.add(voice(Noise::Click, 1.0));
+        assert!(loudest(&mut mixer, 10) > 0.05);
+        mixer.tune.goal = 0.32;
+        assert!(loudest(&mut mixer, 200) > 0.05);
+        (mixer.tune.goal, mixer.scene[1]) = (0.0, 1.0);
+        loudest(&mut mixer, 300);
+        assert!(loudest(&mut mixer, 10) > 0.05);
+    }
+
+    #[test]
+    fn each_kind_of_sound_is_remembered_by_itself() {
+        let place = std::env::temp_dir().join(format!("plastic-battalion-sound-{}", std::process::id()));
+        std::fs::create_dir_all(&place).unwrap();
+        let load = || Sound::new(false, None, Some(place.clone()));
+        let kinds = |s: &Sound| (s.off(), s.backdrop, s.effects, s.music);
+        assert_eq!(kinds(&load()), (false, true, true, true));
+        load().quieten_backdrop();
+        assert_eq!(kinds(&load()), (false, false, true, true));
+        load().quieten_effects();
+        load().quieten_backdrop();
+        assert_eq!(kinds(&load()), (false, true, false, true));
+        let _ = std::fs::remove_dir_all(&place);
     }
 
     #[test]

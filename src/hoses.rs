@@ -13,7 +13,14 @@ const HINGE: Vec3 = vec3(0.0, 1.97, 1.36);
 const ROOT: Vec3 = vec3(0.0, 1.72, 2.3);
 const FLAMES: usize = 16;
 const DEEP: f32 = 0.9;
-const LONGEST: usize = 20;
+const LONGEST: usize = 30;
+const JOINT: f32 = 0.34;
+const GAP: f32 = 2.3;
+const RUSH: f32 = 4.6;
+const LUMP: f32 = 0.72;
+const TRACE: usize = 32;
+const LAST: u32 = 0x400;
+const FIRST: u32 = 0x800;
 const STREAM: usize = 40;
 const BRICKS: usize = 14;
 const SPLATS: usize = 400;
@@ -61,6 +68,18 @@ pub fn toward(way: Vec3) -> Quat {
         return Quat::axis_angle(vec3(1.0, 0.0, 0.0), if way.y > 0.0 { 0.0 } else { PI });
     }
     Quat::axis_angle(axis.normalize(), way.y.clamp(-1.0, 1.0).acos())
+}
+
+fn between(a: Vec3, b: Vec3) -> Quat {
+    let axis = a.cross(b);
+    if axis.length() < 1e-4 { Quat::axis_angle(Vec3::UP, 0.0) } else { Quat::axis_angle(axis.normalize(), a.dot(b).clamp(-1.0, 1.0).acos()) }
+}
+
+fn lump(along: f32, clock: f32, seed: u32) -> f32 {
+    let u = (along - clock * RUSH) / GAP;
+    let size = 0.55 + 0.45 * odd(seed ^ u.floor() as i32 as u32);
+    let away = (u - u.floor() - 0.5).abs() * GAP / LUMP;
+    if away < 1.0 { size * (away * PI * 0.5).cos().powi(2) } else { 0.0 }
 }
 
 fn real(p: [i32; 2]) -> Vec3 {
@@ -190,14 +209,12 @@ impl Hoses {
                 let s = 1.0 - t;
                 a * (s * s * s) + b * (3.0 * s * s * t) + c * (3.0 * s * t * t) + d * (t * t * t)
             };
-            let mut length = 0.0;
-            let mut last = a;
-            for i in 1..=12 {
-                let p = curve(i as f32 / 12.0);
-                length += (p - last).length();
-                last = p;
+            let mut trace = [0.0; TRACE + 1];
+            for i in 1..=TRACE {
+                trace[i] = trace[i - 1] + (curve(i as f32 / TRACE as f32) - curve((i - 1) as f32 / TRACE as f32)).length();
             }
-            let count = ((length / 0.5).ceil() as usize).clamp(4, LONGEST);
+            let length = trace[TRACE].max(0.01);
+            let count = ((length / JOINT).ceil() as usize).clamp(6, LONGEST);
             let rubber = tint * 0.55;
             let goo_tint = tint * 1.9 + vec3(0.02, 0.03, 0.01);
             match state.flow {
@@ -228,13 +245,26 @@ impl Hoses {
             }
             let (mixed, squirt) = (h.mixed, h.goo);
             let spray = |seed: u32| if mixed { COLORS[seed as usize % 5] } else { squirt };
-            for i in 0..count {
-                let (from, to) = (i as f32 / count as f32, (i + 1) as f32 / count as f32);
-                let (p, q) = (curve(from), curve(to));
-                let middle = (from + to) * 0.5;
-                let wave = |way: f32| (2.0 * PI * (middle * 1.6 + way * clock * 2.4)).sin().max(0.0).powi(4);
-                let bulge = 1.0 + 0.75 * h.pull * wave(1.0) + 0.75 * h.push * wave(-1.0);
-                out.push(Instance { position: (p + q) * 0.5, scale: bulge, rotation: toward((q - p).normalize()), tint: rubber, kind: HOSE });
+            let across = vec3(h.way.z, 0.0, -h.way.x);
+            let node = |i: usize| {
+                let far = length * i as f32 / count as f32;
+                let k = trace.iter().rposition(|t| *t <= far).unwrap_or(0).min(TRACE - 1);
+                let part = (far - trace[k]) / (trace[k + 1] - trace[k]).max(1e-4);
+                let full = h.pull * lump(length - far, clock, id * 41) + h.push * lump(far, clock, id * 41);
+                let slack = (PI * i as f32 / count as f32).sin();
+                let ripple = (far * 1.5 - clock * 5.0).sin() * 0.05 * (h.pull + h.push);
+                (curve((k as f32 + part) / TRACE as f32) + (vec3(0.0, 0.12 * full, 0.0) + across * ripple) * slack, full)
+            };
+            let mut turned = Quat::axis_angle(Vec3::UP, 0.0);
+            let mut facing = Vec3::UP;
+            for i in 0..=count {
+                let (p, full) = node(i);
+                let way = (node((i + 1).min(count)).0 - node(i.saturating_sub(1)).0).normalize();
+                turned = (between(facing, way) * turned).normalize();
+                facing = way;
+                let ends = if i == 0 { FIRST } else if i == count { LAST } else { 0 };
+                let thin = 1.0 - 0.08 * h.pull;
+                out.push(Instance { position: p, scale: thin + 0.95 * full, rotation: turned, tint: rubber.lerp(spray(id), 0.3 * full), kind: HOSE | ends });
             }
             let throb = 1.0 + (h.pull + h.push) * 0.12 * (clock * 22.0).sin();
             out.push(Instance { position: tip, scale: throb, rotation: toward(h.way), tint, kind: NOZZLE });

@@ -8,12 +8,26 @@ What changed in each version of Plastic Battalion, newest first.
 
 - Play with friends over the internet, with no account and nothing to change on your router. Name your lobby, press Go online, and friends pick it under Join a friend or type its name.
 - A lobby can have a password, and can be hidden so that only people who know its name can join.
+- Attack move: press Tab, or the new button, then right click where to go. Your soldiers head there and fight whoever they meet first.
+- Mute just the battle behind the menus with the small button at the bottom right. Settings now has separate switches for that, the sounds in the game, and the music. The volume and M still cover everything.
 - Offensive names are blocked, for players and lobbies. If someone gets round it, everyone else sees "Player 2" instead.
 
 ### Changed
 
+- Right click an enemy and your soldiers go for that one. They pass closer enemies, follow if it moves, and stop when it is gone.
+- The truck's hose is one bending pipe, and you can see lumps of plastic travel along it.
 - Everything you send is now repeated until it arrives, so a poor connection causes fewer and shorter pauses.
 - Battles on your network now use UDP port 24680 only. If you forwarded the TCP port on your router, you no longer need to.
+
+### Fixed
+
+- If you were knocked out of a battle with friends while others fought on, pressing Enter threw you into a new battle against computers. If you were the host, it ended the battle for everyone.
+- A new building was never started if your only truck on Build had been told to stop. Another truck now takes the job.
+- Choosing a saved group left a building selected as well.
+- Garages looked crumpled from further away.
+- The bottom of a soldier's neck stuck out of the back of the collar when they looked down.
+- Grenadiers held the grenade back to front before a throw.
+- Soldiers from two armies heading for the same spot could swap places in each other's plans.
 
 ## 0.7.0-pre-alpha (2026-12-23)
 

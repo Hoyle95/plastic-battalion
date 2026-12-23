@@ -36,6 +36,8 @@ pub enum Choice {
     Volume(i32),
     Mute,
     Music,
+    Backdrop,
+    Effects,
     Quality(u32),
     Leave,
     Quit,
@@ -252,6 +254,8 @@ impl Menu {
                 "graphics:set" => choice = Some(Choice::Quality(pick(3) as u32)),
                 "sound:mute" => choice = Some(Choice::Mute),
                 "sound:music" => choice = Some(Choice::Music),
+                "sound:backdrop" => choice = Some(Choice::Backdrop),
+                "sound:effects" => choice = Some(Choice::Effects),
                 "menu:quit" => choice = Some(Choice::Quit),
                 "menu:back" => self.back(),
                 "menu:settings" => {
@@ -310,6 +314,7 @@ impl Menu {
     pub fn show(&self, values: &mut Values, mods: &Mods, keys: &Keys, hidden: bool) {
         let page = if hidden { Page::Shut } else { self.page };
         values.flag("playing", self.playing);
+        values.flag("backdrop", page != Page::Shut && !self.playing);
         values.flag("menu", page == Page::Main);
         values.flag("lobby", page == Page::Lobby);
         values.flag("join", page == Page::Join);
@@ -523,7 +528,7 @@ mod tests {
         for y in (0..900).step_by(6) {
             for x in (0..1600).step_by(8) {
                 if let Hit::Action(name) = screen.ui.hit([x as f32, y as f32]) {
-                    let own = ["lobby:ready", "lobby:color 2", "lobby:say", "menu:back", "lobby:name"];
+                    let own = ["lobby:ready", "lobby:color 2", "lobby:say", "menu:back", "lobby:name", "sound:backdrop"];
                     assert!(own.contains(&name) || name.starts_with("lobby:team 2"), "{name}");
                 }
             }
@@ -536,9 +541,11 @@ mod tests {
     fn every_page_leads_back() {
         let mut screen = Screen::new().unwrap();
         let mut menu = Menu::new(true);
-        for (action, page) in [("menu:join", Page::Join), ("menu:benchmark", Page::Benchmark), ("menu:play", Page::Lobby)] {
+        for (action, page) in [("menu:join", Page::Join), ("menu:benchmark", Page::Benchmark), ("menu:play", Page::Lobby), ("menu:settings", Page::Settings)] {
+            assert_eq!(click(&mut menu, &mut screen, "sound:backdrop"), Some(Choice::Backdrop));
             click(&mut menu, &mut screen, action);
             assert_eq!(menu.page, page);
+            assert_eq!(click(&mut menu, &mut screen, "sound:backdrop"), Some(Choice::Backdrop));
             click(&mut menu, &mut screen, "menu:back");
             assert_eq!(menu.page, Page::Main);
         }
