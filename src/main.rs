@@ -12,6 +12,7 @@ mod gpu;
 mod hoses;
 mod keys;
 mod link;
+mod log;
 mod menu;
 mod mods;
 mod net;
@@ -183,11 +184,15 @@ fn drift(seconds: f32) -> Pose {
 fn run() -> Result<(), String> {
     let o = options();
     let started = Instant::now();
+    let folder = o.folder.as_ref().map(std::path::PathBuf::from);
+    let hushed = o.capture.is_some();
+    let broke = (!hushed || folder.is_some()) && log::start(folder, keys::place, hushed, VERSION);
     let mut window = window::Window::new(o.size.0, o.size.1, o.capture.is_some())?;
     let gpu = gpu::Gpu::new(&window, o.validate)?;
     let mut screen = panel::Screen::new()?;
     let mut renderer = renderer::Renderer::new(gpu, screen.ui.font(), o.vsync)?;
     let loaded = started.elapsed().as_secs_f32() * 1000.0;
+    log::note("Graphics ready");
     let scenes = [scene::Scene::arena(), scene::Scene::tabletop(), scene::Scene::corners()];
     let direct = o.crowd > 0 || o.skip > 0 || o.benchmark || o.bench.is_some() || o.capture.is_some() || o.pose.is_some() || !o.play.is_empty();
     let mut menu = Menu::new(o.menu.unwrap_or(!direct || o.host.is_some() || o.join.is_some()));
@@ -214,9 +219,13 @@ fn run() -> Result<(), String> {
         mods::setting(&text, "graphics").map(str::to_string)
     });
     renderer.quality = wanted.and_then(|w| LOOKS.iter().position(|l| l.eq_ignore_ascii_case(&w))).map_or(if renderer.weak() { 1 } else { 2 }, |n| n as u32);
+    log::note(&format!("Shadows {}, sound {}, {} mods, {} problems in the keys or mods", LOOKS[renderer.quality as usize], if loud { "on" } else { "off" }, mods.count(), problems.len()));
     let mut begun = 1u64;
     let mut settings = settings::Settings::default();
     let mut notice = (problems.iter().take(8).cloned().collect::<Vec<_>>().join("\n"), if problems.is_empty() { 0.0f32 } else { 20.0 });
+    if broke {
+        notice = (format!("The game didn't close properly last time.\nIf it crashed, please send us {}. It is next to the game", log::BEFORE), 20.0);
+    }
     let mut lobby = Lobby::Idle;
     let mut search: Option<net::Search> = None;
     let known = kept.as_ref().and_then(|p| std::fs::read_to_string(p.join("settings.txt")).ok());
@@ -249,6 +258,7 @@ fn run() -> Result<(), String> {
     let mut last = Instant::now();
     let mut smooth = 1.0 / 60.0;
     let mut frames = 0u32;
+    let mut told_over = false;
     let mut early = None;
     let mut missed: Option<String> = None;
     let mut times: Vec<f32> = Vec::new();
@@ -390,6 +400,7 @@ fn run() -> Result<(), String> {
                 fight = link.lobby(&mut menu.table).or(fight);
                 menu.side = link.side as usize;
                 if let Some(trouble) = link.trouble.take() {
+                    log::note(&format!("Lobby closed: {trouble}"));
                     menu.return_home();
                     (menu.page, menu.message) = (Page::Join, trouble);
                     lobby = Lobby::Idle;
@@ -404,10 +415,12 @@ fn run() -> Result<(), String> {
             }
             Lobby::Joining(answer) => match answer.try_recv() {
                 Ok(Ok((line, table, seat))) => {
+                    log::note("Joined a lobby");
                     menu.visit(table.clone(), seat);
                     lobby = Lobby::Open(link::Link::guest(line, table, seat, VERSION));
                 }
                 Ok(Err(e)) => {
+                    log::note(&format!("Joining failed: {e}"));
                     menu.message = e;
                     lobby = Lobby::Idle;
                 }
@@ -440,6 +453,13 @@ fn run() -> Result<(), String> {
             change = Some((Setup { seed, ..Setup::new(CROWD, BACKDROP) }, None));
         }
         let over = battle.trouble().is_some() || battle.won().is_some();
+        if over && !told_over && menu.playing {
+            log::note(&match battle.trouble() {
+                Some(trouble) => format!("Battle stopped: {trouble}"),
+                None => "Battle over".into(),
+            });
+        }
+        told_over = over;
         input.again &= over && menu.playing;
         menu.pause = "";
         menu.linked = battle.shared();
@@ -493,6 +513,7 @@ fn run() -> Result<(), String> {
         if let Some((setup, link)) = change {
             if setup.rules.roam != BACKDROP.roam {
                 (menu.playing, menu.page) = (true, Page::Shut);
+                log::note(&format!("Battle begins: {:?}, teams {:?}, {} soldiers, seed {:x}, {}", setup.start.ai, setup.start.team, setup.count, setup.seed, link.as_ref().map_or("alone".into(), |l| format!("{} people, place {}", l.table.people(), l.side))));
                 game = setup;
                 if let Some(link) = &link {
                     let own = link.side as usize;
@@ -542,7 +563,7 @@ fn run() -> Result<(), String> {
             (menu.playing, menu.page) = (false, Page::Benchmark);
             menu.message.clear();
             if finished {
-                menu.message = match std::fs::write(benchmark::FILE, &run.report) {
+                menu.message = match std::fs::write(log::beside(benchmark::FILE).unwrap_or(benchmark::FILE.into()), &run.report) {
                     Ok(()) => format!("Saved as {}, next to the game", benchmark::FILE),
                     Err(e) => format!("Could not be saved: {e}"),
                 };
@@ -730,6 +751,8 @@ fn run() -> Result<(), String> {
         }
         if !renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), capture.as_deref())? {
             missed = capture;
+        } else if frames < 9 {
+            log::note("First picture drawn");
         }
         if o.capture.is_some() && frames >= o.frames && missed.is_none() {
             break;
@@ -762,7 +785,9 @@ fn run() -> Result<(), String> {
 fn main() {
     if let Err(message) = run() {
         eprintln!("{message}");
-        window::alert(&message);
+        log::note(&format!("STOPPED: {message}"));
+        window::alert(&format!("{message}{}", log::hint()));
         std::process::exit(1);
     }
+    log::end();
 }

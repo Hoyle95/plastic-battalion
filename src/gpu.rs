@@ -1,3 +1,4 @@
+use crate::log;
 use crate::window::Window;
 use ash::{khr, vk};
 use std::ffi::CStr;
@@ -84,9 +85,19 @@ impl Gpu {
             let mut best = None;
             for physical in instance.enumerate_physical_devices().map_err(vk_error)? {
                 let properties = instance.get_physical_device_properties(physical);
-                if properties.api_version < vk::API_VERSION_1_3 {
+                let name = CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy();
+                let api = properties.api_version;
+                let (major, minor) = (vk::api_version_major(api), vk::api_version_minor(api));
+                if api < vk::API_VERSION_1_3 {
+                    log::note(&format!("Graphics card {name}, too old: Vulkan {major}.{minor}"));
                     continue;
                 }
+                let mut driver = vk::PhysicalDeviceDriverProperties::default();
+                instance.get_physical_device_properties2(physical, &mut vk::PhysicalDeviceProperties2::default().push_next(&mut driver));
+                let words = |t: &[std::ffi::c_char]| CStr::from_ptr(t.as_ptr()).to_string_lossy().into_owned();
+                let memory = instance.get_physical_device_memory_properties(physical);
+                let own = memory.memory_heaps[..memory.memory_heap_count as usize].iter().filter(|h| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL)).map(|h| h.size).max();
+                log::note(&format!("Graphics card {name}, {} MB, Vulkan {major}.{minor}, {} {}", own.unwrap_or(0) >> 20, words(&driver.driver_name), words(&driver.driver_info)));
                 let family = instance.get_physical_device_queue_family_properties(physical).iter().enumerate().position(|(i, q)| {
                     q.queue_flags.contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE)
                         && surfaces.get_physical_device_surface_support(physical, i as u32, surface).unwrap_or(false)
@@ -102,6 +113,7 @@ impl Gpu {
                 }
             }
             let (_, physical, family, properties) = best.ok_or("No graphics card with Vulkan 1.3 was found. Try updating the graphics driver.")?;
+            log::note(&format!("Using {}", CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy()));
             let priorities = [1.0];
             let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
             let names = [khr::swapchain::NAME.as_ptr()];

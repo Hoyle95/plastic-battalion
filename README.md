@@ -34,7 +34,9 @@ Choose **Benchmark** in the menu, then **Run it** (about 25 seconds), and **[tel
 
 - `plastic-battalion-benchmark.txt`, saved next to the game
 - a screenshot (**F2**) with the stats showing (**F3**), if something looks wrong or runs slowly
-- your graphics card and the error message, if the game won't start
+- `plastic-battalion-log.txt`, also next to the game, if it crashed or won't start. If you have started it again since, send `plastic-battalion-log-before.txt`
+
+The log has no names, folders, chat or network addresses in it.
 
 ## Made with a lot of AI
 
