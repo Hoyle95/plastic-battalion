@@ -1,10 +1,12 @@
 mod base;
 mod font;
 mod mesher;
+mod pixels;
 mod props;
 mod room;
 mod sdf;
 mod soldier;
+mod sound;
 
 use kit::math::{Vec3, vec3};
 use std::path::Path;
@@ -100,6 +102,17 @@ fn main() {
         save("ui/font.bin", &font::bake());
         println!("font");
     }
+    if want("pixels") {
+        save("ui/icons.png", &pixels::icons());
+        save("ui/pixel.png", &pixels::letters());
+        println!("pixels");
+    }
+    if want("sounds") {
+        for (name, data) in sound::bake() {
+            save(&format!("sounds/{name}.wav"), &data);
+        }
+        println!("sounds");
+    }
     if want("room") {
         save("room.bin", &room::bake());
         println!("room");
@@ -109,12 +122,21 @@ fn main() {
         std::thread::scope(|s| {
             s.spawn(|| sculpt("rifleman", &soldier::Soldier::rifleman(), 0.025, &targets, Some(700), 0.9));
             s.spawn(|| sculpt("charger", &soldier::Soldier::charging(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("grenadier", &soldier::Soldier::throwing(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("bazooka", &soldier::Soldier::bazooka(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("gunner", &soldier::Soldier::gunner(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("sniper", &soldier::Soldier::sniper(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("mortar", &soldier::Soldier::mortar(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("bomb", &soldier::Shell, 0.035, &[1600, 600, 240], Some(90), 0.5));
+            s.spawn(|| sculpt("grenade", &soldier::Grenade, 0.035, &[1600, 600, 240], Some(90), 0.5));
+            s.spawn(|| sculpt("puff", &soldier::Puff, 0.045, &[2400, 900, 320], Some(120), 0.6));
+            s.spawn(|| sculpt("rocket", &soldier::Rocket, 0.035, &[1600, 600, 240], Some(90), 0.5));
         });
     }
     if want("pieces") {
         use soldier::{Broken, Part, Soldier};
         std::thread::scope(|s| {
-            for (name, pose) in [("rifleman", Soldier::rifleman as fn() -> Soldier), ("charger", Soldier::charging)] {
+            for (name, pose) in [("rifleman", Soldier::rifleman as fn() -> Soldier), ("charger", Soldier::charging), ("grenadier", Soldier::throwing), ("bazooka", Soldier::bazooka), ("gunner", Soldier::gunner), ("sniper", Soldier::sniper), ("mortar", Soldier::mortar)] {
                 for (piece, part) in [("legs", Part::Legs), ("chest", Part::Chest), ("head", Part::Head)] {
                     s.spawn(move || sculpt(&format!("{name}_{piece}"), &Broken { whole: pose(), part }, 0.032, &[5000, 1500, 600], Some(260), 0.9));
                 }
@@ -129,11 +151,19 @@ fn main() {
             s.spawn(move || sculpt("barracks", &Barracks, 0.07, &big, Some(700), 0.9));
             s.spawn(move || sculpt("depot", &Depot(Caps::new(34, 2.7, 2.4, 1.0)), 0.07, &big, Some(700), 0.9));
             s.spawn(move || sculpt("tower", &Tower(soldier::Soldier::rifleman()), 0.055, &big, Some(800), 0.9));
+            s.spawn(move || sculpt("garage", &Garage, 0.085, &big, Some(700), 0.9));
+            s.spawn(move || sculpt("annex", &Annex, 0.075, &[9000, 3500, 1300], Some(500), 0.9));
+            s.spawn(|| sculpt("tank", &Tank, 0.035, &[12000, 4500, 1600], Some(600), 0.9));
+            s.spawn(|| sculpt("turret", &Turret, 0.03, &[6000, 2200, 800], Some(300), 0.9));
+            s.spawn(|| sculpt("track", &Track, 0.035, &[3000, 1000, 400], Some(160), 0.9));
             s.spawn(|| sculpt("truck", &Truck, 0.035, &[9000, 3500, 1300], Some(500), 0.9));
             s.spawn(|| sculpt("goo", &Goo { mixed: false }, 0.035, &[2400, 900, 350], Some(120), 0.5));
             s.spawn(|| sculpt("goo_mixed", &Goo { mixed: true }, 0.03, &[5000, 2000, 800], Some(200), 0.5));
             s.spawn(|| sculpt("flag", &Flag, 0.045, &[3000, 1200, 500], Some(250), 0.5));
             s.spawn(|| sculpt("hose", &Hose, 0.03, &[700, 300, 120], Some(60), 0.5));
+            s.spawn(|| sculpt("arm", &Strut, 0.022, &[1400, 600, 240], Some(100), 0.5));
+            s.spawn(|| sculpt("torch", &Torch, 0.022, &[1600, 700, 260], Some(110), 0.5));
+            s.spawn(|| sculpt("hatch", &Hatch, 0.025, &[900, 400, 160], Some(70), 0.5));
             s.spawn(|| sculpt("nozzle", &Nozzle, 0.035, &[900, 400, 160], Some(80), 0.5));
             for (name, long, wide, half, cut) in [
                 ("brick", 2, 1, 0.42, Cut::Plain),

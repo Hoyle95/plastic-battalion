@@ -48,7 +48,10 @@ impl Battle {
         let (send, work) = channel::<Work>();
         let (finish, receive) = channel::<Done>();
         let based = count == 0;
-        let mut world = if based { World::with_bases(obstacles, &scene::heaps(), scene::HOME, seed, [false, link.is_none()]) } else { World::new(count, obstacles, seed, rules) };
+        let mut world = if based { World::with_bases(obstacles, &scene::heaps(), scene::HOME, seed, [rules.roam[0] && link.is_none(), link.is_none()]) } else { World::new(count, obstacles, seed, rules) };
+        if based && link.is_none() && std::env::args().any(|a| a == "--rich") {
+            world.gift(20000);
+        }
         let mut units = Vec::with_capacity(count);
         world.view(&mut units);
         let board = world.board().clone();
@@ -186,7 +189,7 @@ impl Battle {
     }
 
     pub fn truck(&self, i: usize) -> bool {
-        self.units[i].figure & 15 == 8 && self.units[i].figure != FALLEN
+        self.units[i].figure & 15 == crate::scene::TRUCK && self.units[i].figure != FALLEN
     }
 
     pub fn winner(&self) -> Option<u8> {

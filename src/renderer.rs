@@ -13,7 +13,7 @@ const MAX_UNITS: usize = sim::MAX_UNITS;
 const MAX_PROPS: usize = 64;
 const LEVELS: usize = 4;
 const BUCKETS: usize = FIGURES * LEVELS * 2;
-const LISTS: u64 = 8192;
+const LISTS: u64 = 16384;
 const SHADOW_SIZE: u32 = 2048;
 const WOOD_SIZE: u32 = 2048;
 const WOOD_LEVELS: u32 = 12;
@@ -35,6 +35,7 @@ mod slot {
     pub const BLOOM: u32 = 9;
     pub const BLOOM_LEVELS: u32 = 5;
     pub const FONT: u32 = 14;
+    pub const PICTURES: u32 = 15;
 }
 
 #[repr(C)]
@@ -183,6 +184,7 @@ pub struct Renderer {
     template: Vec<vk::DrawIndexedIndirectCommand>,
     pub stats: Stats,
     letters: [f32; 4],
+    pictures: (Arena, [u32; 2]),
     gpu: Gpu,
 }
 
@@ -587,9 +589,54 @@ impl Renderer {
                 template,
                 stats: Stats { passes: [0.0; 7], gpu: 0.0, triangles: 0, units: 0, video_memory: 0 },
                 letters: [font.size[0] as f32, font.size[1] as f32, font.em, font.reach],
+                pictures: (Arena::default(), [1; 2]),
                 gpu,
             })
         }
+    }
+
+    pub fn dress(&mut self, atlas: &ui::picture::Atlas) -> Result<()> {
+        let mut arena = Arena::default();
+        let mut staging = Arena::default();
+        let made = self.hang(atlas, &mut arena, &mut staging);
+        staging.free(&self.gpu);
+        match made {
+            Ok(view) => {
+                write_slot(&self.gpu, self.set, 0, slot::PICTURES, view, Layout::SHADER_READ_ONLY_OPTIMAL);
+                self.pictures.0.free(&self.gpu);
+                self.pictures = (arena, atlas.size);
+                Ok(())
+            }
+            Err(e) => {
+                arena.free(&self.gpu);
+                Err(e)
+            }
+        }
+    }
+
+    fn hang(&self, atlas: &ui::picture::Atlas, arena: &mut Arena, staging: &mut Arena) -> Result<vk::ImageView> {
+        let (gpu, d) = (&self.gpu, &self.gpu.device);
+        let [width, height] = atlas.size;
+        let info = target(width, height, Format::R8G8B8A8_UNORM, Usage::SAMPLED | Usage::TRANSFER_DST, vk::SampleCountFlags::TYPE_1);
+        let image = gpu.image(arena, &info)?;
+        let buffer = gpu.buffer(staging, atlas.pixels.len() as u64, vk::BufferUsageFlags::TRANSFER_SRC, true)?;
+        unsafe {
+            d.device_wait_idle().map_err(vk_error)?;
+            std::ptr::copy_nonoverlapping(atlas.pixels.as_ptr(), buffer.mapped, atlas.pixels.len());
+            let frame = &self.frames[self.frame];
+            d.reset_command_pool(frame.pool, vk::CommandPoolResetFlags::empty()).map_err(vk_error)?;
+            d.begin_command_buffer(frame.cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)).map_err(vk_error)?;
+            let to_copy = Layout::TRANSFER_DST_OPTIMAL;
+            gpu.barrier(frame.cmd, &[(image, Layout::UNDEFINED, to_copy)]);
+            let region = vk::BufferImageCopy { image_subresource: layers(0, 1), image_extent: vk::Extent3D { width, height, depth: 1 }, ..Default::default() };
+            d.cmd_copy_buffer_to_image(frame.cmd, buffer.raw, image.raw, to_copy, &[region]);
+            gpu.barrier(frame.cmd, &[(image, to_copy, Layout::SHADER_READ_ONLY_OPTIMAL)]);
+            d.end_command_buffer(frame.cmd).map_err(vk_error)?;
+            let buffers = [frame.cmd];
+            d.queue_submit(gpu.queue, &[vk::SubmitInfo::default().command_buffers(&buffers)], vk::Fence::null()).map_err(vk_error)?;
+            d.queue_wait_idle(gpu.queue).map_err(vk_error)?;
+        }
+        Ok(image.view)
     }
 
     pub fn name(&self) -> &str {
@@ -689,7 +736,7 @@ impl Renderer {
             }
             self.targets = Some(targets);
             self.stale = false;
-            self.stats.video_memory = self.fixed.total() + self.sized.total();
+            self.stats.video_memory = self.fixed.total() + self.sized.total() + self.pictures.0.total();
             Ok(())
         }
     }
@@ -951,7 +998,7 @@ impl Renderer {
             if quads > 0 {
                 let [wide, high, em, reach] = self.letters;
                 bind(self.pipelines.ui);
-                send(&Push { instances: frame.quads.address, extent: em, center: vec3(reach, 0.0, 0.0), size: [wide, high], ..base });
+                send(&Push { instances: frame.quads.address, extent: em, center: vec3(reach, 0.0, 0.0), size: [wide, high], source: self.pictures.1[0], target: self.pictures.1[1], ..base });
                 d.cmd_draw(cmd, quads as u32 * 6, 1, 0, 0);
             }
             d.cmd_end_rendering(cmd);
@@ -1097,6 +1144,7 @@ impl Drop for Renderer {
             for s in self.samplers {
                 d.destroy_sampler(s, None);
             }
+            self.pictures.0.free(&self.gpu);
             self.fixed.free(&self.gpu);
         }
     }

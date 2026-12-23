@@ -23,6 +23,7 @@ pub struct Element {
     pub repeat: Option<String>,
     pub action: Vec<Piece>,
     pub width: Vec<Piece>,
+    pub more: Vec<(&'static str, Vec<Piece>)>,
     pub parent: Option<usize>,
     pub children: Vec<Child>,
 }
@@ -32,7 +33,30 @@ pub struct Document {
     pub elements: Vec<Element>,
 }
 
-const EMPTY: [&str; 2] = ["br", "map"];
+const EMPTY: [&str; 4] = ["br", "map", "img", "input"];
+pub(crate) const SHAPES: [&str; 8] = ["line", "arrow", "circle", "rect", "polyline", "polygon", "image", "text"];
+
+fn extra(tag: &str, shape: bool, key: &str) -> Option<&'static str> {
+    let known: &[&'static str] = match tag {
+        "img" => &["src", "frame"],
+        "input" => &["type", "name", "value", "min", "max", "step", "maxlength", "placeholder"],
+        "canvas" => &["name", "over"],
+        "line" | "arrow" if shape => &["x1", "y1", "x2", "y2", "lift"],
+        "circle" if shape => &["cx", "cy", "r", "lift"],
+        "rect" if shape => &["x", "y", "width", "height", "lift"],
+        "polyline" | "polygon" if shape => &["points", "lift"],
+        "image" if shape => &["src", "frame", "x", "y", "width", "height", "lift"],
+        "text" if shape => &["x", "y", "lift"],
+        _ => &[],
+    };
+    known.iter().find(|k| **k == key).copied()
+}
+
+impl Element {
+    pub fn extra(&self, name: &str) -> Option<&[Piece]> {
+        self.more.iter().find(|m| m.0 == name).map(|m| m.1.as_slice())
+    }
+}
 const DEEPEST: usize = 40;
 const MOST: usize = 4000;
 
@@ -72,6 +96,11 @@ fn squeeze(text: &str) -> String {
         }
     }
     out
+}
+
+fn void(doc: &Document, n: usize) -> bool {
+    let e = &doc.elements[n];
+    EMPTY.contains(&e.tag.as_str()) || e.tag != "text" && SHAPES.contains(&e.tag.as_str()) && e.parent.is_some_and(|p| doc.elements[p].tag == "canvas")
 }
 
 struct Reader<'a> {
@@ -130,6 +159,10 @@ pub fn parse(text: &str, problems: &mut Vec<Problem>) -> Result<Document, Proble
             if !r.eat(">") {
                 return r.fail(format!("</{name} needs a >"));
             }
+            let last = doc.elements[here].children.last();
+            if last.is_some_and(|c| matches!(c, Child::Element(n) if doc.elements[*n].tag == name && void(&doc, *n))) {
+                continue;
+            }
             if open.len() == 1 {
                 return r.fail(format!("</{name}> closes something that was never opened"));
             }
@@ -144,7 +177,8 @@ pub fn parse(text: &str, problems: &mut Vec<Problem>) -> Result<Document, Proble
                 return r.fail("a tag needs a name straight after the <");
             }
             let mut e = Element { tag: name, line: r.line(), parent: Some(here), ..Default::default() };
-            let mut closed = EMPTY.contains(&e.tag.as_str());
+            let shape = SHAPES.contains(&e.tag.as_str()) && doc.elements[here].tag == "canvas";
+            let mut closed = EMPTY.contains(&e.tag.as_str()) || shape && e.tag != "text";
             loop {
                 r.space();
                 if r.eat("/>") {
@@ -170,6 +204,10 @@ pub fn parse(text: &str, problems: &mut Vec<Problem>) -> Result<Document, Proble
                     r.at = text.len();
                     return r.fail(format!("the value of {key} never ends"));
                 }
+                if let Some(name) = extra(&e.tag, shape, key) {
+                    e.more.push((name, pieces(value)));
+                    continue;
+                }
                 match key {
                     "id" => e.id = value.to_string(),
                     "class" => e.classes = pieces(value),
@@ -180,6 +218,9 @@ pub fn parse(text: &str, problems: &mut Vec<Problem>) -> Result<Document, Proble
                     "width" => e.width = pieces(value),
                     _ => problems.push(Problem { line: r.line(), says: format!("<{}> has no setting called {key}", e.tag) }),
                 }
+            }
+            if e.extra("over").is_some_and(|v| *v != [Piece::Text("table".into())]) {
+                problems.push(Problem { line: e.line, says: "over only understands \"table\"".into() });
             }
             let n = doc.elements.len();
             if n >= MOST || open.len() >= DEEPEST {

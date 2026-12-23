@@ -28,6 +28,19 @@ pub enum Align {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fit {
+    Fill,
+    Contain,
+    Cover,
+    Own,
+    Sized([Size; 2]),
+}
+
+pub const HIDDEN: u8 = 1;
+pub const SCROLL: u8 = 2;
+pub const AUTO: u8 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
     pub shown: bool,
     pub floating: bool,
@@ -62,6 +75,21 @@ pub struct Style {
     pub finish: u32,
     pub text: Align,
     pub wrap: bool,
+    pub face: u8,
+    pub clip: [u8; 2],
+    pub bar: f32,
+    pub bar_color: [Color; 2],
+    pub accent: Color,
+    pub picture: u16,
+    pub cell: [f32; 2],
+    pub frame: [i32; 2],
+    pub fit: Fit,
+    pub tile: bool,
+    pub whole: bool,
+    pub stroke: Color,
+    pub thick: f32,
+    pub dash: [f32; 2],
+    pub fill: Color,
 }
 
 pub const PLAIN: Style = Style {
@@ -98,6 +126,21 @@ pub const PLAIN: Style = Style {
     finish: 0,
     text: Align::Start,
     wrap: true,
+    face: 0,
+    clip: [0; 2],
+    bar: 12.0,
+    bar_color: [[0.35, 0.4, 0.3, 1.0], [0.1, 0.12, 0.09, 1.0]],
+    accent: [0.5, 0.5, 0.3, 1.0],
+    picture: 0,
+    cell: [0.0; 2],
+    frame: [0, -1],
+    fit: Fit::Own,
+    tile: true,
+    whole: false,
+    stroke: [0.0; 4],
+    thick: 1.0,
+    dash: [0.0; 2],
+    fill: [0.0; 4],
 };
 
 impl Style {
@@ -116,6 +159,15 @@ impl Style {
             stencil: from.stencil,
             text: from.text,
             wrap: from.wrap,
+            face: from.face,
+            bar: from.bar,
+            bar_color: from.bar_color,
+            accent: from.accent,
+            whole: from.whole,
+            stroke: from.stroke,
+            thick: from.thick,
+            dash: from.dash,
+            fill: from.fill,
             ..PLAIN
         }
     }
@@ -129,6 +181,23 @@ pub struct Simple {
     pub hover: bool,
     pub active: bool,
     pub disabled: bool,
+    pub focus: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub name: String,
+    pub line: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Face {
+    pub name: String,
+    pub line: usize,
+    pub source: String,
+    pub cell: [f32; 2],
+    pub letters: String,
+    pub even: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -173,6 +242,21 @@ pub enum Setting {
     Finish(u32),
     Text(Align),
     Wrap(bool),
+    Face(u8),
+    Clip(usize, u8),
+    Bar(f32),
+    BarColor([Color; 2]),
+    Accent(Color),
+    Picture(u16),
+    Cell([f32; 2]),
+    Frame([i32; 2]),
+    Fit(Fit),
+    Tile(bool),
+    Whole(bool),
+    Stroke(Color),
+    Thick(f32),
+    Dash([f32; 2]),
+    Fill(Color),
 }
 
 impl Setting {
@@ -211,6 +295,21 @@ impl Setting {
             Setting::Finish(v) => s.finish = v,
             Setting::Text(v) => s.text = v,
             Setting::Wrap(v) => s.wrap = v,
+            Setting::Face(v) => s.face = v,
+            Setting::Clip(i, v) => s.clip[i] = v,
+            Setting::Bar(v) => s.bar = v,
+            Setting::BarColor(v) => s.bar_color = v,
+            Setting::Accent(v) => s.accent = v,
+            Setting::Picture(v) => s.picture = v,
+            Setting::Cell(v) => s.cell = v,
+            Setting::Frame(v) => s.frame = v,
+            Setting::Fit(v) => s.fit = v,
+            Setting::Tile(v) => s.tile = v,
+            Setting::Whole(v) => s.whole = v,
+            Setting::Stroke(v) => s.stroke = v,
+            Setting::Thick(v) => s.thick = v,
+            Setting::Dash(v) => s.dash = v,
+            Setting::Fill(v) => s.fill = v,
         }
     }
 }
@@ -219,6 +318,8 @@ impl Setting {
 pub struct Sheet {
     pub rules: Vec<Rule>,
     pub names: Vec<(String, String)>,
+    pub links: Vec<Link>,
+    pub faces: Vec<Face>,
 }
 
 const NAMED: [(&str, u32); 14] = [
@@ -325,7 +426,76 @@ fn sides(value: &str, make: impl Fn(usize, f32) -> Setting) -> Option<Vec<Settin
 
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
 
-fn setting(name: &str, value: &str) -> Result<Vec<Setting>, bool> {
+fn quoted(text: &str) -> String {
+    let inside = ['"', '\''].iter().find_map(|q| text.strip_prefix(*q)?.strip_suffix(*q)).unwrap_or(text);
+    inside.chars().map(|c| match c as u32 {
+        v @ 0xf000..=0xf07f => char::from_u32(v - 0xf000).unwrap_or(c),
+        _ => c,
+    }).collect()
+}
+
+fn address(value: &str) -> Option<String> {
+    let inside = value.strip_prefix("url(")?.strip_suffix(')')?.trim();
+    Some(quoted(inside)).filter(|n| !n.is_empty() && n.len() < 200)
+}
+
+fn pair(value: &str) -> Option<[f32; 2]> {
+    let v: Vec<f32> = value.split_whitespace().map(length).collect::<Option<_>>()?;
+    match v[..] {
+        [a] => Some([a, a]),
+        [a, b] => Some([a, b]),
+        _ => None,
+    }
+}
+
+fn flow(value: &str) -> Option<u8> {
+    ["visible", "hidden", "scroll", "auto"].iter().position(|n| *n == value).map(|n| n as u8)
+}
+
+fn picture(value: &str, line: usize, links: &mut Vec<Link>) -> Option<Setting> {
+    let name = address(value)?;
+    let n = links.iter().position(|l| l.name == name).unwrap_or(links.len());
+    if n == links.len() {
+        links.push(Link { name, line });
+    }
+    (n < 1000).then_some(Setting::Picture(n as u16 + 1))
+}
+
+fn face(settings: &[(usize, &str)], problems: &mut Vec<Problem>, line: impl Fn(usize) -> usize, start: usize) -> Option<Face> {
+    let mut out = Face { line: line(start), ..Default::default() };
+    for (at, part) in settings {
+        let (name, value) = part.split_once(':').unwrap_or((part, ""));
+        let (name, value) = (name.trim(), value.trim());
+        let good = match name {
+            "font-family" => {
+                out.name = quoted(value);
+                !out.name.is_empty()
+            }
+            "src" => address(value).map(|v| out.source = v).is_some(),
+            "sprite-cell" => pair(value).filter(|c| c.iter().all(|v| *v >= 1.0 && v.fract() == 0.0)).map(|v| out.cell = v).is_some(),
+            "letters" => {
+                out.letters = quoted(value).replace("\\\"", "\"").replace("\\\\", "\\");
+                !out.letters.is_empty() && out.letters.chars().count() <= 2000
+            }
+            "letter-width" => {
+                out.even = value == "even";
+                matches!(value, "even" | "own")
+            }
+            _ => {
+                problems.push(Problem { line: line(*at), says: format!("a font has no setting called {name}") });
+                continue;
+            }
+        };
+        if !good {
+            problems.push(Problem { line: line(*at), says: format!("{name} doesn't understand \"{}\"", quoted(value)) });
+        }
+    }
+    let lacks = if out.name.is_empty() { "font-family" } else if out.source.is_empty() { "src: url(...)" } else { return Some(out) };
+    problems.push(Problem { line: line(start), says: format!("this font needs a {lacks}") });
+    None
+}
+
+fn setting(name: &str, value: &str, line: usize, links: &mut Vec<Link>, faces: &[Face]) -> Result<Vec<Setting>, bool> {
     let one = |s: Option<Setting>| s.map(|s| vec![s]).ok_or(true);
     if let Some(i) = SIDES.iter().position(|s| *s == name) {
         return one(size(value).map(|v| Setting::Place(i, v)));
@@ -410,8 +580,58 @@ fn setting(name: &str, value: &str) -> Result<Vec<Setting>, bool> {
                     _ => Err(true),
                 };
             }
+            if value.starts_with("url(") {
+                return one(picture(value, line, links));
+            }
             one(color(value).map(|c| Setting::Back([c; 2])))
         }
+        "background-image" => if value == "none" { Ok(vec![Setting::Picture(0)]) } else { one(picture(value, line, links)) },
+        "background-size" | "object-fit" => one(match value {
+            "fill" | "stretch" => Some(Fit::Fill),
+            "contain" => Some(Fit::Contain),
+            "cover" => Some(Fit::Cover),
+            "none" | "auto" => Some(Fit::Own),
+            _ => {
+                let v: Vec<&str> = value.split_whitespace().collect();
+                match v[..] {
+                    [a] => size(a).map(|a| Fit::Sized([a, Size::Auto])),
+                    [a, b] => size(a).zip(size(b)).map(|(a, b)| Fit::Sized([a, b])),
+                    _ => None,
+                }
+            }
+        }.map(Setting::Fit)),
+        "background-repeat" => match value {
+            "repeat" => Ok(vec![Setting::Tile(true)]),
+            "no-repeat" => Ok(vec![Setting::Tile(false)]),
+            _ => Err(true),
+        },
+        "image-rendering" => match value {
+            "auto" | "pixelated" => Ok(vec![Setting::Whole(false)]),
+            "crisp-edges" => Ok(vec![Setting::Whole(true)]),
+            _ => Err(true),
+        },
+        "sprite-cell" => one(pair(value).filter(|c| c.iter().all(|v| *v >= 1.0)).map(Setting::Cell)),
+        "sprite-frame" => {
+            let v: Option<Vec<i32>> = value.split_whitespace().map(|v| v.parse().ok().filter(|v| (0..=99999).contains(v))).collect();
+            one(match v.ok_or(true)?[..] {
+                [n] => Some([n, -1]),
+                [x, y] => Some([x, y]),
+                _ => None,
+            }.map(Setting::Frame))
+        }
+        "overflow" => flow(value).map(|v| vec![Setting::Clip(0, v), Setting::Clip(1, v)]).ok_or(true),
+        "overflow-x" => one(flow(value).map(|v| Setting::Clip(0, v))),
+        "overflow-y" => one(flow(value).map(|v| Setting::Clip(1, v))),
+        "scrollbar-width" => one(if value == "none" { Some(0.0) } else { length(value) }.map(|v| Setting::Bar(v.clamp(0.0, 60.0)))),
+        "scrollbar-color" => match split(value, char::is_whitespace)[..] {
+            [a, b] => one(color(a).zip(color(b)).map(|(a, b)| Setting::BarColor([a, b]))),
+            _ => Err(true),
+        },
+        "accent-color" => one(color(value).map(Setting::Accent)),
+        "stroke" => one(if value == "none" { Some([0.0; 4]) } else { color(value) }.map(Setting::Stroke)),
+        "stroke-width" => one(length(value).or(number(value)).map(|v| Setting::Thick(v.clamp(0.0, 200.0)))),
+        "stroke-dasharray" => one(if value == "none" { Some([0.0; 2]) } else { pair(&value.replace(',', " ")) }.map(|v| Setting::Dash(v.map(|v| v.max(0.0))))),
+        "fill" => one(if value == "none" { Some([0.0; 4]) } else { color(value) }.map(Setting::Fill)),
         "box-shadow" => {
             if value == "none" {
                 return Ok(vec![Setting::Shadow([0.0; 2], 0.0, [0.0; 4])]);
@@ -446,9 +666,15 @@ fn setting(name: &str, value: &str) -> Result<Vec<Setting>, bool> {
             _ => Err(true),
         },
         "font-family" => match value {
-            "stencil" => Ok(vec![Setting::Stencil(true)]),
-            "plain" => Ok(vec![Setting::Stencil(false)]),
-            _ => Err(true),
+            "stencil" => Ok(vec![Setting::Stencil(true), Setting::Face(0)]),
+            "plain" => Ok(vec![Setting::Stencil(false), Setting::Face(0)]),
+            _ => {
+                let name = quoted(value);
+                one(faces.iter().rposition(|f| f.name == name).map(|n| Setting::Face(n as u8 + 1))).map(|mut s| {
+                    s.push(Setting::Stencil(false));
+                    s
+                })
+            }
         },
         "appearance" => one(["none", "casing", "plate", "crate", "stripes"].iter().position(|n| *n == value).map(|n| Setting::Finish(if n == 0 { 0 } else { n as u32 + 2 }))),
         "text-align" => one(align(value).map(Setting::Text)),
@@ -479,6 +705,7 @@ fn simple(text: &str) -> Option<Simple> {
                 "hover" => out.hover = true,
                 "active" => out.active = true,
                 "disabled" => out.disabled = true,
+                "focus" => out.focus = true,
                 _ => return None,
             },
             '*' => {}
@@ -507,16 +734,47 @@ fn selector(text: &str) -> Option<Vec<(bool, Simple)>> {
     (!out.is_empty() && !direct).then_some(out)
 }
 
-pub fn parse(text: &str, problems: &mut Vec<Problem>) -> Sheet {
+fn string_end(text: &str, quote: char) -> Option<usize> {
+    let mut skip = false;
+    for (i, c) in text.char_indices() {
+        match c {
+            _ if skip => skip = false,
+            '\\' => skip = true,
+            '\n' => return None,
+            _ if c == quote => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn tidy(text: &str) -> String {
     let mut clean = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find("/*") {
+    while let Some(at) = rest.find(['/', '"', '\'']) {
         clean.push_str(&rest[..at]);
-        let end = rest[at..].find("*/").map_or(rest.len(), |e| at + e + 2);
-        clean.extend(rest[at..end].chars().filter(|c| *c == '\n'));
-        rest = &rest[end..];
+        rest = &rest[at..];
+        let first = rest.chars().next().unwrap();
+        if rest.starts_with("/*") {
+            let end = rest.find("*/").map_or(rest.len(), |e| e + 2);
+            clean.extend(rest[..end].chars().filter(|c| *c == '\n'));
+            rest = &rest[end..];
+        } else if let Some(end) = Some(first).filter(|c| *c != '/').and_then(|c| string_end(&rest[1..], c)) {
+            clean.push(first);
+            clean.extend(rest[1..end + 1].chars().map(|c| if matches!(c, '{' | '}' | ';' | ':' | '(' | ')' | ',') { char::from_u32(0xf000 + c as u32).unwrap_or(c) } else { c }));
+            clean.push(first);
+            rest = &rest[end + 2..];
+        } else {
+            clean.push(first);
+            rest = &rest[1..];
+        }
     }
     clean.push_str(rest);
+    clean
+}
+
+pub fn parse(text: &str, problems: &mut Vec<Problem>) -> Sheet {
+    let clean = tidy(text);
 
     let line = |at: usize| clean[..at].matches('\n').count() + 1;
     let first = |from: usize| from + clean[from..].len() - clean[from..].trim_start().len();
@@ -555,7 +813,18 @@ pub fn parse(text: &str, problems: &mut Vec<Problem>) -> Sheet {
             }
         }
     }
+    for &(start, open, close) in blocks.iter().filter(|b| clean[b.0..b.1].trim() == "@font-face") {
+        if sheet.faces.len() >= 32 {
+            problems.push(Problem { line: line(first(start)), says: "there are too many fonts. The most is 32".into() });
+            break;
+        }
+        sheet.faces.extend(face(&pairs(open, close), problems, line, first(start)));
+    }
+    let mut links = Vec::new();
     for (order, &(start, open, close)) in blocks.iter().enumerate() {
+        if clean[start..open].trim() == "@font-face" {
+            continue;
+        }
         let mut settings = Vec::new();
         for (at, pair) in pairs(open, close) {
             let Some((name, value)) = pair.split_once(':') else {
@@ -570,9 +839,9 @@ pub fn parse(text: &str, problems: &mut Vec<Problem>) -> Sheet {
                 problems.push(Problem { line: line(at), says: format!("{name} uses a var() that isn't set anywhere") });
                 continue;
             };
-            match setting(name, &value) {
+            match setting(name, &value, line(at), &mut links, &sheet.faces) {
                 Ok(s) => settings.extend(s),
-                Err(true) => problems.push(Problem { line: line(at), says: format!("{name} doesn't understand \"{value}\"") }),
+                Err(true) => problems.push(Problem { line: line(at), says: format!("{name} doesn't understand \"{}\"", quoted(&value)) }),
                 Err(false) => problems.push(Problem { line: line(at), says: format!("{name} isn't supported") }),
             }
         }
@@ -586,12 +855,13 @@ pub fn parse(text: &str, problems: &mut Vec<Problem>) -> Sheet {
             };
             let mut rank = (0, 0, order);
             for (_, s) in &parts {
-                rank.0 += s.id.is_some() as usize * 100 + s.classes.len() + (s.hover as usize) + (s.active as usize) + (s.disabled as usize);
+                rank.0 += s.id.is_some() as usize * 100 + s.classes.len() + (s.hover as usize) + (s.active as usize) + (s.disabled as usize) + (s.focus as usize);
                 rank.1 += s.tag.is_some() as usize;
             }
             sheet.rules.push(Rule { parts, rank, settings: settings.clone() });
         }
     }
+    sheet.links = links;
     sheet.rules.sort_by_key(|r| r.rank);
     sheet
 }

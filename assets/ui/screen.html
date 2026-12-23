@@ -4,6 +4,7 @@
       <span class="name">{name}</span>
       <span>{value}</span>
     </div>
+    <canvas name="speed"></canvas>
   </div>
   <div id="notice" class="panel" show="notice">
     <div repeat="notice">{text}</div>
@@ -35,12 +36,23 @@
 <div id="bottom" show="playing">
   <div id="frame" show="match"><map/></div>
   <div id="work">
+    <div id="line">
     <div id="chosen" class="panel" show="site">
       <div class="stamp">{site.name}</div>
       <div class="meter"><div class="health {site.state}" width="{site.part}"></div></div>
       <span class="small">{site.health} of {site.most}</span>
     </div>
     <div id="says" class="panel">{message}</div>
+    </div>
+    <div id="builds" show="match">
+      <button repeat="builds" class="crate {state}" action="{action}" enabled="able">
+        <span class="key" show="key">{key}</span>
+        <div>
+          <div class="stamp">{name}</div>
+          <div class="small">{detail}</div>
+        </div>
+      </button>
+    </div>
     <div id="commands" show="match">
       <button repeat="commands" class="crate {state}" action="{action}" enabled="able">
         <span class="key" show="key">{key}</span>

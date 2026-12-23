@@ -6,6 +6,7 @@ mod benchmark;
 mod camera;
 mod command;
 mod effects;
+mod extras;
 mod gpu;
 mod hoses;
 mod keys;
@@ -18,6 +19,7 @@ mod png;
 mod renderer;
 mod scene;
 mod settings;
+mod sound;
 mod window;
 
 use battle::Battle;
@@ -26,13 +28,14 @@ use camera::{Camera, Pose, START};
 use command::Command;
 use keys::{Deed, Keys};
 use kit::math::vec3;
+use sound::{Noise, Sound};
 use menu::{Choice, Menu, Page};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const HELP: [(&str, Deed, bool, bool); 8] = [
+const HELP: [(&str, Deed, bool, bool); 9] = [
     ("stats", Deed::Stats, true, true), ("benchmark", Deed::Benchmark, false, true), ("big battle", Deed::Army(0), true, false), ("army size", Deed::Army(0), false, true),
-    ("host", Deed::Host, true, true), ("join", Deed::Join, true, true), ("screenshot", Deed::Screenshot, true, true), ("bases", Deed::Again, false, true),
+    ("host", Deed::Host, true, true), ("join", Deed::Join, true, true), ("screenshot", Deed::Screenshot, true, true), ("hide screen", Deed::Hide, true, true), ("bases", Deed::Again, false, true),
 ];
 
 const GAME: sim::Rules = sim::Rules { roam: [false, true], fight: true };
@@ -62,12 +65,15 @@ struct Options {
     benchmark: bool,
     play: Vec<(u32, String, f32, f32)>,
     skip: u32,
+    both: bool,
     host: Option<bool>,
     join: Option<String>,
     keys: Option<String>,
     folder: Option<String>,
     menu: Option<bool>,
     mods: bool,
+    sound: Option<bool>,
+    record: Option<String>,
 }
 
 fn options() -> Options {
@@ -85,12 +91,15 @@ fn options() -> Options {
         benchmark: false,
         play: Vec::new(),
         skip: 0,
+        both: false,
         host: None,
         join: None,
         keys: None,
         folder: None,
         menu: None,
         mods: true,
+        sound: None,
+        record: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -108,6 +117,8 @@ fn options() -> Options {
             "--stats" => o.stats = true,
             "--capture" => o.capture = Some(next()),
             "--benchmark" => o.benchmark = true,
+            "--rich" => {}
+            "--both" => o.both = true,
             "--skip" => o.skip = next().parse().unwrap_or(0),
             "--host" => o.host = Some(false),
             "--host-private" => o.host = Some(true),
@@ -115,6 +126,9 @@ fn options() -> Options {
             "--folder" => o.folder = Some(next()),
             "--menu" => o.menu = Some(true),
             "--skirmish" => o.menu = Some(false),
+            "--no-sound" => o.sound = Some(false),
+            "--sound" => o.sound = Some(true),
+            "--record" => o.record = Some(next()),
             "--no-mods" => o.mods = false,
             "--keys" => o.keys = Some(next()),
             "--play" => {
@@ -169,14 +183,18 @@ fn run() -> Result<(), String> {
     if menu.open() {
         scene = &scenes[1];
     }
-    let mut battle = if menu.open() { Battle::new(CROWD, &scene.obstacles, 0, BACKDROP, battle::SEED, None) } else { Battle::new(o.crowd, &scene.obstacles, 0, GAME, battle::SEED, None) };
+    let mut battle = if menu.open() { Battle::new(CROWD, &scene.obstacles, 0, BACKDROP, battle::SEED, None) } else { Battle::new(o.crowd, &scene.obstacles, 0, if o.both { BACKDROP } else { GAME }, battle::SEED, None) };
     battle.skip(o.skip);
     let mut armies = o.crowd;
     let mut benchmark: Option<(Benchmark, Pose, bool, usize)> = None;
     let place = o.folder.as_ref().map(std::path::PathBuf::from).or_else(keys::place);
     let (mut keys, mut problems) = Keys::load(o.keys.as_ref().map(std::path::PathBuf::from).or_else(|| place.as_ref().map(|p| p.join("keys.txt"))));
+    let kept = place.clone().filter(|_| o.capture.is_none() || o.folder.is_some());
     let mut mods = mods::Mods::load(place.filter(|_| o.mods && (o.capture.is_none() || o.folder.is_some())), &mut screen);
     problems.extend(mods.news().filter(|n| !n.is_empty()));
+    let loud = o.sound.unwrap_or(o.capture.is_none() && o.bench.is_none() && !o.benchmark && o.record.is_none());
+    let mut sound = Sound::new(loud, o.record.clone(), kept);
+    let mut begun = 1u64;
     let mut settings = settings::Settings::default();
     let mut notice = (problems.iter().take(8).cloned().collect::<Vec<_>>().join("\n"), if problems.is_empty() { 0.0f32 } else { 20.0 });
     let mut lobby = Lobby::Idle;
@@ -197,6 +215,8 @@ fn run() -> Result<(), String> {
     let mut told = f32::MAX;
     let mut banner: Vec<(&str, String)> = Vec::new();
     let mut stats = o.stats;
+    let mut hidden = false;
+    let mut paces = [0.0f32; extras::TIMES];
     let mut pace = pace::Pace::new(o.max_fps);
     let mut free = pace::Pace::new(0);
     let mut last = Instant::now();
@@ -213,20 +233,50 @@ fn run() -> Result<(), String> {
         if let Some(at) = input.press.map(|p| p.0).or(input.release).or(input.mouse) {
             pointer = Some(at);
         }
+        screen.touch(&mut input, window.pixels(), pointer);
+        window.write(screen.ui.typing());
         down = (down || input.press.is_some()) && input.release.is_none();
+        if let Some((at, _)) = input.press
+            && let ui::Hit::Action(_) = screen.ui.hit([at[0] * window.pixels().0 as f32, at[1] * window.pixels().1 as f32])
+        {
+            sound.play(Noise::Click);
+        }
         settings.update(&mut input, &mut screen, window.pixels(), &mut keys, benchmark.is_none() && !busy);
         if std::mem::take(&mut input.plain) && mods.worn() {
             mods.pick(0, &mut screen);
         }
+        let mut wanted = None;
+        for (name, value) in std::mem::take(&mut screen.asked) {
+            let Ok(value) = value.parse::<f32>() else { continue };
+            match name.as_str() {
+                "sound:volume" => {
+                    sound.volume = value.clamp(0.0, 100.0) as i32;
+                    sound.change(0);
+                }
+                _ if menu.playing && !menu.open() && !settings.open => wanted = Some(value.clamp(100.0, 5000.0) as usize),
+                _ => {}
+            }
+        }
+        if input.mute || input.volume != 0 {
+            if input.mute { sound.silence() } else { sound.change(input.volume) }
+            notice = (sound.says(), 2.0);
+        }
         let choice = if busy || settings.open || benchmark.is_some() { None } else { menu.update(&mut input, &mut screen, window.pixels(), &mut mods) };
         if input.quit || choice == Some(Choice::Quit) {
             break;
+        }
+        match choice {
+            Some(Choice::Volume(steps)) => sound.change(steps),
+            Some(Choice::Mute) => sound.silence(),
+            _ => {}
         }
         let stop = benchmark.is_some() && input.cancel;
         if input.cancel && !busy && !stop && !command.escape() {
             menu.page = Page::Main;
         }
         stats ^= input.stats;
+        hidden = (hidden != input.hide) && !settings.open && !menu.open() && matches!(lobby, Lobby::Idle) && benchmark.is_none();
+        screen.ui.hidden = hidden;
         if input.vsync {
             renderer.set_vsync(!renderer.vsync());
         }
@@ -236,6 +286,7 @@ fn run() -> Result<(), String> {
         let dt = last.elapsed().as_secs_f32();
         last = Instant::now();
         smooth += (dt - smooth) * 0.05;
+        paces[frames as usize % extras::TIMES] = dt * 1000.0;
         let size = window.pixels();
         if size.0 == 0 || size.1 == 0 {
             window.rest();
@@ -243,9 +294,9 @@ fn run() -> Result<(), String> {
             battle.events.clear();
             continue;
         }
-        mods.watch(&mut screen, menu.page == Page::Mods, dt);
+        mods.watch(&mut screen, menu.page == Page::Settings, dt);
         if let Some(news) = mods.news() {
-            notice = (news, if menu.page == Page::Mods { 0.0 } else { 20.0 });
+            notice = (news, if menu.page == Page::Settings { 0.0 } else { 20.0 });
         }
         let mut found = None;
         if input.cancel && busy {
@@ -297,6 +348,7 @@ fn run() -> Result<(), String> {
         if battle.link.is_some() {
             input.benchmark = false;
             input.army = None;
+            wanted = None;
             input.again &= over;
         }
         let seed = battle::SEED ^ started.elapsed().as_nanos() as u64;
@@ -304,8 +356,8 @@ fn run() -> Result<(), String> {
             if choice == Some(Choice::Skirmish) {
                 armies = 0;
                 change = Some((0, GAME, seed, None));
-            } else if input.army.is_some() || input.again {
-                armies = input.army.map_or(if battle.winner().is_none() { 0 } else { armies }, |n| ARMIES[n]);
+            } else if input.army.is_some() || input.again || wanted.is_some() {
+                armies = input.army.map(|n| ARMIES[n]).or(wanted).unwrap_or(if battle.winner().is_none() { 0 } else { armies });
                 change = Some((armies, GAME, seed, None));
             } else if choice == Some(Choice::Leave) || (!menu.playing && battle.winner().is_some()) {
                 menu.playing = false;
@@ -318,6 +370,7 @@ fn run() -> Result<(), String> {
                 (menu.playing, menu.page) = (true, Page::Shut);
             }
             scene = &scenes[(count > 0) as usize];
+            begun += 1;
             command.forget();
             effects.clear(&scene.obstacles);
             battle = Battle::new(count, &scene.obstacles, battle.version + 1, rules, seed, link);
@@ -376,6 +429,9 @@ fn run() -> Result<(), String> {
         effects.update(flow);
         let ghost = command.ghost(&camera, size.0 as f32 / size.1 as f32, &battle, &scene.obstacles);
         effects.stand(&battle, command.picked_site(), ghost);
+        sound.watch(&battle, begun, menu.playing && benchmark.is_none());
+        sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.4 }, flow > 0.0 && battle.winner().is_none());
+        sound.record(dt);
         let alive = [battle.living(0), battle.living(1)];
         notice.1 -= dt;
         let clock = Instant::now();
@@ -458,10 +514,20 @@ fn run() -> Result<(), String> {
         }
         values.flag("banner", !banner.is_empty());
         panel::show(values, &battle, &command, &keys, alive);
+        values.set("sound.volume", format_args!("{}", sound.volume));
+        values.set("sound.state", format_args!("{}", if sound.mute { "off" } else { "" }));
+        values.set("sound.button", format_args!("{}", if sound.mute { "Sound on" } else { "Mute" }));
+        values.set("battle.size", format_args!("{}", if battle.based { extras::SIZE } else { armies }));
+        screen.lists(&battle, &command);
         let (w, h) = (size.0 as f32, size.1 as f32);
         let scale = (h / 1080.0).min(w / 1700.0).max(0.8);
         screen.ui.update([w, h], scale, pointer.map(|p: [f32; 2]| [p[0] * w, p[1] * h]), down);
+        let choosing = menu.page == Page::Settings;
+        if stats && !choosing {
+            screen.graph(&paces, (frames as usize + 1) % extras::TIMES);
+        }
         if benchmark.is_none() {
+            screen.table(size, &camera);
             if battle.based {
                 screen.bars(size, &battle, &command, &camera);
                 if !covered {
@@ -472,16 +538,29 @@ fn run() -> Result<(), String> {
                 screen.drag([low[0] * w, low[1] * h], [high[0] * w, high[1] * h]);
             }
         }
+        if choosing {
+            screen.under.truncate(panel::MAX_QUADS / 4);
+        }
+        screen.over.extend(screen.ui.caret(started.elapsed().as_secs_f32()));
         screen.cost += (clock.elapsed().as_secs_f32() * 1000.0 - screen.cost) * 0.05;
         frames += 1;
         let mut capture = None;
         if o.capture.is_some() && frames == o.frames {
             capture = o.capture.clone();
         } else if input.screenshot {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let name = format!("plastic-battalion-{now}.png");
-            notice = (format!("Screenshot saved as {name}"), 4.0);
-            capture = Some(name);
+            match window::picture() {
+                Ok(path) => {
+                    notice = (format!("Saved in screenshots: {}", path.file_name().unwrap_or_default().to_string_lossy()), 4.0);
+                    capture = Some(path.to_string_lossy().into_owned());
+                }
+                Err(e) => notice = (format!("The screenshot could not be saved: {e}"), 6.0),
+            }
+        }
+        if let Some(atlas) = screen.ui.atlas()
+            && let Err(e) = renderer.dress(&atlas)
+        {
+            screen.ui.undress();
+            notice = (format!("The pictures could not be used: {e}"), 10.0);
         }
         renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), capture.as_deref())?;
         if o.capture.is_some() && frames >= o.frames {

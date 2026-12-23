@@ -20,8 +20,14 @@ fn boxes(ui: &Ui) -> Vec<&Quad> {
 
 #[test]
 fn the_games_own_screen_has_no_mistakes() {
-    new(LAYOUT, STYLE);
-    new(include_str!("../../../assets/ui/menu.html"), STYLE);
+    for layout in [LAYOUT, include_str!("../../../assets/ui/menu.html"), include_str!("../../../assets/ui/settings.html")] {
+        let mut ui = Ui::new(Font::read(include_bytes!("../../../assets/ui/font.bin")));
+        let mut store = ui::picture::Store::default();
+        store.add("icons.png", include_bytes!("../../../assets/ui/icons.png")).unwrap();
+        store.add("pixel.png", include_bytes!("../../../assets/ui/pixel.png")).unwrap();
+        assert!(ui.dress(store).is_empty());
+        assert_eq!(ui.load(layout, STYLE).unwrap(), []);
+    }
 }
 
 #[test]
