@@ -254,6 +254,15 @@ fn build(n: usize) -> Vec<Piece> {
 }
 
 impl Bricks {
+    pub fn near(&self, n: usize, left: f32, from: Vec3) -> [Option<(Vec3, Vec3)>; 3] {
+        let Some(pile) = self.piles.get(n) else { return [None; 3] };
+        let count = (pile.len() as f32 * left.clamp(0.0, 1.0)).ceil() as usize;
+        let mut top: Vec<&Piece> = pile[count.saturating_sub(16)..count].iter().collect();
+        let far = |p: &Piece| (vec3(p.at.x, 0.0, p.at.z) - vec3(from.x, 0.0, from.z)).length();
+        top.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        [0, 1, 2].map(|k| top.get(k).map(|p| (p.at, p.tint)))
+    }
+
     pub fn draw(&mut self, n: usize, at: Vec3, left: f32, out: &mut Vec<Instance>) {
         while self.piles.len() <= n {
             self.piles.push(build(self.piles.len()));

@@ -8,13 +8,14 @@ use kit::math::{Quat, Vec3, vec3};
 use sim::{ARMIES, Event, Kind, HALF_X, HALF_Z, ONE, Obstacle, Pile, SITE};
 
 pub const MAX_PIECES: usize = 12288;
-pub const FIXTURES: usize = 6144;
+pub const FIXTURES: usize = 8192;
 pub const MAX_SPARKS: usize = 4096;
 const PARTS: usize = 3;
 const GRAVITY: f32 = 620.0;
 const STEP: f32 = 1.0 / 120.0;
 const SPEED: f32 = 260.0;
 const FLASH: f32 = 0.07;
+const TOUCH: f32 = 1.5;
 const MELT: f32 = 1.7;
 const RUN: f32 = 1.3;
 const SPILLS: usize = 500;
@@ -268,10 +269,11 @@ impl Effects {
         self.fixtures.clear();
         self.chosen = [0.0; 3];
         let dt = std::mem::take(&mut self.pace);
-        self.fly();
         self.turrets(battle);
         if !battle.based {
             self.puddles(battle, dt);
+            self.fly();
+            self.fixtures.truncate(FIXTURES);
             return;
         }
         let real = |v: i32| v as f32 / ONE as f32;
@@ -282,8 +284,10 @@ impl Effects {
             let plan = s.make.plan();
             let make = s.make as usize;
             self.obstacles.push(Obstacle::Rect { x: s.at[0], z: s.at[1], half_x: plan.half[0], half_z: plan.half[1], cos: ONE, sin: 0 });
-            let height = if s.built < plan.ticks { ((TALL[make] * s.built as f32 / plan.ticks as f32 + 0.45) * 100.0) as u32 } else { 0 };
-            let taller = if s.rising { ((ANNEX_TALL * s.extra as f32 / sim::UPGRADE as f32 + 0.45) * 100.0) as u32 } else { 0 };
+            let left = 1.0 - s.melted as f32 / s.most() as f32;
+            let sunk = |tall: f32| ((tall * left.max(0.0) + 0.1) * 100.0) as u32;
+            let height = if s.melted > 0 { sunk(TALL[make]) } else if s.built < plan.ticks { ((TALL[make] * s.built as f32 / plan.ticks as f32 + 0.45) * 100.0) as u32 } else { 0 };
+            let taller = if s.melted > 0 { sunk(ANNEX_TALL) } else if s.rising { ((ANNEX_TALL * s.extra as f32 / sim::UPGRADE as f32 + 0.45) * 100.0) as u32 } else { 0 };
             if picked == Some(n as u16) {
                 self.chosen = [real(s.at[0]), real(s.at[1]), real(plan.half[0]).hypot(real(plan.half[1])) + 0.9];
             }
@@ -299,6 +303,17 @@ impl Effects {
                 let house = *self.fixtures.last().unwrap();
                 self.fixtures.push(Instance { kind: BUILDING + ANNEX | mark << 8 | taller << 16, ..house });
             }
+        }
+        for s in board.sites.iter().filter(|s| s.alive() && s.melted > 0) {
+            let gone = s.melted as f32 / s.most() as f32;
+            let half = s.make.plan().half.map(real);
+            self.fixtures.push(Instance {
+                position: vec3(real(s.at[0]), 0.0, real(s.at[1])),
+                scale: half[0].hypot(half[1]) * (0.8 + 0.35 * gone),
+                rotation: Quat::axis_angle(Vec3::UP, s.at[0] as f32),
+                tint: battle.tints[s.army as usize] * 1.25,
+                kind: POOL,
+            });
         }
         for (n, p) in board.piles.iter().enumerate().filter(|(_, p)| !p.scrap && p.amount > 0) {
             self.obstacles.push(Obstacle::Circle { x: p.at[0], z: p.at[1], radius: Pile::RADIUS });
@@ -337,8 +352,9 @@ impl Effects {
                 kind: BUILDING + make as u32 | 3 << 8,
             });
         }
-        self.hoses.draw(battle, battle.tints, dt, &mut self.fixtures);
         self.puddles(battle, dt);
+        self.hoses.draw(battle, battle.tints, dt, &self.bricks, &mut self.fixtures);
+        self.fly();
         self.fixtures.truncate(FIXTURES);
     }
 
@@ -464,16 +480,19 @@ impl Effects {
     fn puddles(&mut self, battle: &Battle, dt: f32) {
         let piles = if battle.based { &battle.board.piles } else { &self.spills };
         let real = |p: [i32; 2]| vec3(p[0] as f32 / ONE as f32, 0.0, p[1] as f32 / ONE as f32);
+        let wide = |p: &Pile| (0.6 * (p.amount as f32).sqrt()).min(7.5);
         self.pools.resize_with(piles.len(), Pool::default);
         for (n, (pool, pile)) in self.pools.iter_mut().zip(piles).enumerate().filter(|(_, (_, p))| p.scrap) {
             if pool.at != pile.at || pile.amount == 0 {
-                *pool = Pool { at: pile.at, size: 0.0, wait: 1.8 };
+                let melted = battle.board.sites.iter().rev().find(|s| s.at == pile.at && !s.alive() && s.melted > 0 && pile.amount > 0);
+                let size = melted.map_or(0.0, |s| real(s.make.plan().half).length() * 1.1);
+                *pool = Pool { at: pile.at, size, wait: if melted.is_some() { 0.0 } else { 1.8 } };
             }
             pool.wait -= dt;
             if pool.wait > 0.0 || pile.amount == 0 {
                 continue;
             }
-            let goal = (0.6 * (pile.amount as f32).sqrt()).min(7.5);
+            let goal = wide(pile);
             pool.size += (goal - pool.size) * (1.0 - (-dt * 1.6).exp());
             self.fixtures.push(Instance {
                 position: real(pile.at),
@@ -484,15 +503,16 @@ impl Effects {
             });
         }
         for m in self.melts.iter().filter(|m| m.age > 0.0) {
-            let near = piles.iter().filter(|p| p.scrap && p.amount > 0).map(|p| real(p.at)).min_by(|a, b| (*a - m.heart).length().total_cmp(&(*b - m.heart).length()));
-            let goal = near.filter(|p| (*p - m.heart).length() < 45.0).unwrap_or(m.heart);
+            let gap = |p: &Pile| (real(p.at) - m.heart).length() - wide(p);
+            let near = piles.iter().filter(|p| p.scrap && p.amount > 0 && gap(p) < TOUCH).min_by(|a, b| gap(a).total_cmp(&gap(b)));
+            let goal = near.map_or(m.heart, |p| real(p.at));
             let run = ((m.age - MELT) / RUN).clamp(0.0, 1.0);
             let run = run * run * (3.0 - 2.0 * run);
             let grown = (m.age / MELT).min(1.0).sqrt();
             let at = m.heart.lerp(goal, run);
             self.fixtures.push(Instance {
                 position: vec3(at.x, 0.0, at.z),
-                scale: m.size * 1.35 * grown * (1.0 - 0.75 * run),
+                scale: m.size * 1.35 * grown * (1.0 - if near.is_some() { 0.75 } else { 1.0 } * run),
                 rotation: Quat::axis_angle(Vec3::UP, m.slot as f32),
                 tint: self.pieces[m.slot].tint * 1.25,
                 kind: POOL,
@@ -512,7 +532,7 @@ impl Effects {
             p.mix[army] += worth;
             return;
         }
-        let new = Pile { at, amount: worth, full: worth, scrap: true, mix };
+        let new = Pile { at, amount: worth, full: worth, scrap: true, mix, ripe: 0 };
         if self.spills.len() < SPILLS {
             self.spills.push(new);
         } else {
@@ -718,6 +738,10 @@ impl Effects {
                 let half = s.make.plan().half.map(|v| v as f32 / ONE as f32);
                 let at = spot(site | SITE).0;
                 let push = (at - spot(by).0).normalize();
+                if s.melted > 0 && by & SITE == 0 && battle.units[by as usize].army & 127 == s.army {
+                    self.drops(at + vec3(0.0, 1.0, 0.0), 40.0, 26, self.tints[(s.army & 127) as usize] * 1.7);
+                    return;
+                }
                 let count = (half[0] * half[1] * 3.4) as usize;
                 self.noises.push((Noise::Crash, at, 1.0));
                 for _ in 0..3 {

@@ -1,8 +1,9 @@
 use crate::battle::Battle;
+use crate::bricks::Bricks;
 use crate::colors::blend;
-use crate::scene::{ARM, BLOB, BRICK, GOO, HATCH, HOSE, Instance, MIXED, NOZZLE, POOL, PUFF, TALL, TORCH};
+use crate::scene::{ARM, BLOB, GOO, HATCH, HOSE, Instance, MIXED, NOZZLE, POOL, PUFF, TALL, TORCH};
 use kit::math::{Quat, Vec3, vec3};
-use sim::{ARMIES, Flow, LOAD, ONE, Pile, Site, TANK};
+use sim::{ARMIES, Flow, LOAD, ONE, SITE, Site, TANK};
 use std::f32::consts::PI;
 
 const MOUNT: Vec3 = vec3(0.0, 3.25, 0.75);
@@ -82,7 +83,7 @@ impl Hoses {
         self.list.iter().find(|h| h.unit == unit).map(|h| h.tip)
     }
 
-    pub fn draw(&mut self, battle: &Battle, tints: [Vec3; ARMIES], dt: f32, out: &mut Vec<Instance>) {
+    pub fn draw(&mut self, battle: &Battle, tints: [Vec3; ARMIES], dt: f32, bricks: &Bricks, out: &mut Vec<Instance>) {
         self.clock = (self.clock + dt) % 600.0;
         let clock = self.clock;
         let board = &battle.board;
@@ -106,19 +107,43 @@ impl Hoses {
             let mut goal = (base + turn.rotate(REST), turn.rotate(vec3(0.0, -0.45, -0.9)).normalize());
             let mut target = None;
             let mut suck = false;
+            let mut flame: Option<Vec3> = None;
+            let mut melting = [None; 3];
+            let mut puddle = None;
             match state.flow {
+                Some(Flow::Pile(n)) if board.piles.get(n as usize).is_some_and(|p| p.scrap) => {
+                    let pile = &board.piles[n as usize];
+                    let way = along(real(pile.at));
+                    let at = real(pile.at) - way * ((pile.amount as f32).sqrt() * 0.35).min(4.5);
+                    let out = ((at - base).length() - 1.8).clamp(2.2, 5.0);
+                    let side = vec3(way.z, 0.0, -way.x);
+                    goal = (base + way * out + side * (sway * 0.9) + vec3(0.0, 0.9, 0.0), (way + vec3(0.0, -1.2, 0.0)).normalize());
+                    target = Some(at + side * (sway * 1.2));
+                    suck = true;
+                }
                 Some(Flow::Pile(n)) if (n as usize) < board.piles.len() => {
                     let pile = &board.piles[n as usize];
                     let at = real(pile.at);
-                    let way = along(at);
-                    let far = (at - base).length();
-                    let edge = if pile.scrap { 0.5 } else { Pile::RADIUS as f32 / ONE as f32 * 0.72 };
-                    let out = (far - edge - 1.3).clamp(2.2, if pile.scrap { 5.0 } else { 3.0 });
-                    let side = vec3(way.z, 0.0, -way.x);
-                    let height = if pile.scrap { 0.9 } else { 4.6 + sway * 0.3 };
-                    goal = (base + way * out + side * (sway * 0.9) + vec3(0.0, height, 0.0), (way + vec3(0.0, if pile.scrap { -1.2 } else { -0.75 }, 0.0)).normalize());
-                    target = Some(at + side * (sway * 1.2));
-                    suck = true;
+                    melting = bricks.near(n as usize, pile.amount as f32 / pile.full as f32, base - at).map(|b| b.map(|(p, tint)| (p + at, tint)));
+                    if let Some((brick, tint)) = melting[0] {
+                        let way = along(brick);
+                        let side = vec3(way.z, 0.0, -way.x);
+                        let out = ((brick - base).length() - 3.0).clamp(2.2, 5.0);
+                        let height = (brick.y + 2.6).clamp(3.2, 5.0) + sway * 0.2;
+                        goal = (base + way * out + side * (sway * 0.5) + vec3(0.0, height, 0.0), (way + vec3(0.0, -0.75, 0.0)).normalize());
+                        (target, flame, suck) = (Some(brick), Some(brick), true);
+                        puddle = Some(tint);
+                    }
+                }
+                Some(Flow::Burn(prey)) if prey & SITE == 0 && (prey as usize) < battle.units.len() => {
+                    let [x, z] = battle.place(prey as usize);
+                    flame = Some(vec3(x, 2.4, z));
+                }
+                Some(Flow::Burn(prey)) if site(prey & !SITE).is_some() => {
+                    let s = site(prey & !SITE).unwrap();
+                    let left = 1.0 - s.melted as f32 / s.most() as f32;
+                    flame = Some(wall(s, base, 0.4) + vec3(0.0, (TALL[s.make as usize] * left * 0.6).clamp(0.4, 2.6), 0.0));
+                    puddle = Some(tints[s.army as usize]);
                 }
                 Some(Flow::Fill(n)) if site(n).is_some() => {
                     let point = wall(site(n).unwrap(), base, 0.4);
@@ -214,7 +239,7 @@ impl Hoses {
             let throb = 1.0 + (h.pull + h.push) * 0.12 * (clock * 22.0).sin();
             out.push(Instance { position: tip, scale: throb, rotation: toward(h.way), tint, kind: NOZZLE });
 
-            let burning = suck && target.is_some() && matches!(state.flow, Some(Flow::Pile(_)));
+            let burning = flame.is_some();
             h.open = (h.open + if burning { dt * 2.2 } else { -dt * 1.5 }).clamp(0.0, 1.0);
             h.heat += (if burning && h.open >= 1.0 { 1.0 } else { 0.0 } - h.heat) * (1.0 - (-dt * 10.0).exp());
             let soft = |a: f32, b: f32| {
@@ -225,7 +250,7 @@ impl Hoses {
             out.push(Instance { position: base + turn.rotate(HINGE), scale: 1.0, rotation: turn * side(-1.35 * soft(0.0, 0.45)), tint, kind: HATCH });
             if h.open > 0.02 {
                 let ahead = turn.rotate(vec3(0.0, 0.0, 1.0));
-                if let Some(t) = target.filter(|_| burning) {
+                if let Some(t) = flame {
                     h.aim = h.aim.lerp(along(t), ease).normalize();
                 }
                 let way = ahead.lerp(h.aim, soft(0.4, 1.0)).normalize();
@@ -238,14 +263,13 @@ impl Hoses {
                 let metal = tint * 0.7;
                 out.push(Instance { position: root, scale: 1.0, rotation: low, tint: metal, kind: ARM });
                 out.push(Instance { position: elbow, scale: 1.0, rotation: high, tint: metal, kind: ARM });
-                let pool = matches!(state.flow, Some(Flow::Pile(n)) if board.piles[n as usize].scrap);
                 let rest = high.rotate(Vec3::UP);
-                let hit = target.map_or(wrist + rest * 2.0, |t| t - h.aim * if pool { 0.2 } else { 3.7 } + vec3(0.0, if pool { 0.1 } else { 1.1 + 0.5 * sway }, 0.0));
+                let hit = flame.map_or(wrist + rest * 2.0, |t| t - h.aim * 0.3 + vec3(0.0, 0.2 * sway, 0.0));
                 let point = rest.lerp((hit - wrist).normalize(), soft(0.7, 1.0)).normalize();
                 out.push(Instance { position: wrist, scale: 1.0, rotation: toward(point), tint: metal, kind: TORCH });
                 if h.heat > 0.05 {
                     let mouth = wrist + point * 0.55;
-                    let long = (hit - mouth).length().clamp(0.8, 3.4) * 1.1;
+                    let long = (hit - mouth).length().clamp(0.8, 9.0) * 1.1;
                     for k in 0..FLAMES as u32 {
                         let run = clock * 4.6 + k as f32 / FLAMES as f32;
                         let (turned, part) = (run.floor() as u32, run.fract());
@@ -274,10 +298,10 @@ impl Hoses {
                         let scale = (0.35 + 0.5 * part) * (part * 6.0).min(1.0) * (1.0 - part * part) * h.heat;
                         out.push(Instance { position: hit + drift, scale, rotation: Quat::axis_angle(Vec3::UP, run * 2.0), tint: vec3(0.32, 0.3, 0.28), kind: PUFF });
                     }
-                    if !pool {
+                    if let Some(tint) = puddle {
                         for k in 0..3u32 {
                             let place = vec3(hit.x, 0.0, hit.z) - h.aim * (k as f32 * 0.35) + vec3(odd(id + k * 7) - 0.5, 0.0, odd(id + k * 13) - 0.5) * 1.8;
-                            out.push(Instance { position: place, scale: (0.75 + 0.12 * (clock * 2.0 + k as f32).sin()) * h.heat, rotation: Quat::axis_angle(Vec3::UP, k as f32 * 2.0), tint: COLORS[(id + k) as usize % 5] * 1.3, kind: POOL });
+                            out.push(Instance { position: place, scale: (0.75 + 0.12 * (clock * 2.0 + k as f32).sin()) * h.heat, rotation: Quat::axis_angle(Vec3::UP, k as f32 * 2.0), tint: tint * 1.3, kind: POOL });
                         }
                     }
                 }
@@ -298,23 +322,19 @@ impl Hoses {
                     let (turned, part) = (run.floor() as u32, run.fract());
                     let seed = id * 977 + k * 131 + turned * 17;
                     let (r, s, v) = (odd(seed) - 0.5, odd(seed + 1), odd(seed + 2) - 0.5);
-                    let spread = if goo { 1.1 } else { 3.4 };
+                    let spread = if goo { 1.1 } else { 0.7 };
                     let flat = vec3(mouth.x - target.x, 0.0, mouth.z - target.z).normalize();
-                    let from = target + vec3(r * spread, if pool.is_some() { 0.15 } else if goo { 0.5 + s * 2.6 } else { 3.6 - s * 2.6 }, v * spread) + flat * if goo { 0.2 } else { 1.8 + s * 2.2 };
+                    let brick = melting[k as usize % 3].or(melting[0]);
+                    let from = brick.map_or(target, |b| b.0) + vec3(r * spread, if pool.is_some() { 0.15 } else if goo { 0.5 + s * 2.6 } else { 0.3 * s }, v * spread) + flat * if goo { 0.2 } else { 0.3 };
                     let pull = part * part * (3.0 - 2.0 * part);
                     let swirl = vec3((run * 9.0).sin(), (run * 9.0).cos(), 0.0) * (0.35 * part * (1.0 - part));
                     let position = from.lerp(mouth, pull * part.sqrt()) + swirl + vec3(0.0, 1.6 * part * (1.0 - part), 0.0);
                     let shrink = 1.0 - 0.55 * pull;
-                    let soft = !goo && part > 0.34;
-                    out.push(if soft {
-                        let hot = 1.0 + 1.6 * (1.0 - (part - 0.34) * 3.0).max(0.0);
-                        Instance { position, scale: (0.3 + 0.16 * s) * shrink, rotation: Quat::axis_angle(Vec3::UP, 0.0), tint: COLORS[seed as usize % 5] * hot, kind: BLOB }
-                    } else if goo {
-                        Instance { position, scale: (0.2 + 0.16 * s) * shrink * (part * 8.0).min(1.0), rotation: Quat::axis_angle(Vec3::UP, 0.0), tint: goo_tint, kind: BLOB }
-                    } else {
-                        let spin = Quat::axis_angle(vec3(r, 0.6, v).normalize(), run * 7.0 + s * 6.0);
-                        Instance { position, scale: shrink * (part * 8.0).min(1.0), rotation: spin, tint: COLORS[seed as usize % 5], kind: BRICK + [1, 0, 1, 1][seed as usize / 5 % 4] }
-                    });
+                    let (size, tint) = match brick {
+                        Some((_, tint)) => (0.28 + 0.16 * s, tint * (1.0 + 1.6 * (1.0 - part * 2.0).max(0.0))),
+                        None => (0.2 + 0.16 * s, goo_tint),
+                    };
+                    out.push(Instance { position, scale: size * shrink * (part * 8.0).min(1.0), rotation: Quat::axis_angle(Vec3::UP, 0.0), tint, kind: BLOB });
                 }
             }
             if !suck && h.push > 0.25 {

@@ -10,6 +10,7 @@ pub fn vk_error(e: vk::Result) -> String {
 
 pub struct Gpu {
     pub weak: bool,
+    pub fine: vk::SampleCountFlags,
     _entry: ash::Entry,
     pub instance: ash::Instance,
     pub surfaces: khr::surface::Instance,
@@ -131,6 +132,11 @@ impl Gpu {
             Ok(Gpu {
                 name: CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy().into_owned(),
                 weak: properties.device_type != vk::PhysicalDeviceType::DISCRETE_GPU,
+                fine: if (properties.limits.framebuffer_color_sample_counts & properties.limits.framebuffer_depth_sample_counts).contains(vk::SampleCountFlags::TYPE_8) {
+                    vk::SampleCountFlags::TYPE_8
+                } else {
+                    vk::SampleCountFlags::TYPE_4
+                },
                 tick: properties.limits.timestamp_period,
                 granularity: properties.limits.buffer_image_granularity.max(256),
                 memory: instance.get_physical_device_memory_properties(physical),

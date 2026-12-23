@@ -1,659 +1,406 @@
-use sim::{Act, Order};
+use crate::table::{LONGEST_NAME, Table, tidy};
+use crate::wire::{Message, decode, encode};
 use std::collections::VecDeque;
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
-use std::ops::RangeInclusive;
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel, sync_channel};
+use std::io::{ErrorKind, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 24680;
-const DELAYS: RangeInclusive<u32> = 2..=8;
-const HELLO: &[u8; 8] = b"PLASTIC7";
+pub const GONE: Duration = Duration::from_secs(20);
+const HELLO: &[u8; 8] = b"PLASTIC9";
+const CALL: &[u8; 8] = b"PLASTIC?";
+const VERSION: usize = 24;
+const NAME: usize = LONGEST_NAME * 4 + 1;
+const CARD: usize = 8 + VERSION + NAME;
+const REPLY: usize = CARD + 10;
 const LARGEST: usize = 1 << 18;
-const MOST_ORDERS: usize = 64;
 const AHEAD: usize = 64;
-const PINGS: usize = 6;
-const SLACK: u128 = 35;
+const TRIPS: usize = 6;
+const BEAT: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(8);
-const LATE: Duration = Duration::from_millis(700);
-const GONE: Duration = Duration::from_secs(20);
-const ASK: Duration = Duration::from_secs(30);
-const REMIND: Duration = Duration::from_secs(1);
+const GREETS: usize = 4;
+const FORGET: Duration = Duration::from_secs(4);
+const MOST_FOUND: usize = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Match {
-    pub seed: u64,
-    pub plastic: i32,
-    pub most: u32,
-}
+pub const FULL: u8 = 0;
+pub const STARTED: u8 = 1;
+pub const REMOVED: u8 = 2;
+pub const DIFFERS: u8 = 3;
 
-impl Match {
-    fn fair(&self) -> bool {
-        (0..=20000).contains(&self.plastic) && (10..=sim::CAP as u32).contains(&self.most)
+pub fn sorry(why: u8) -> &'static str {
+    match why {
+        FULL => "That battle is full",
+        STARTED => "That battle has already started",
+        REMOVED => "The host has taken you out of the battle",
+        DIFFERS => "Your game stopped matching the others, so your battle has ended",
+        _ => "That game can't be joined",
     }
 }
 
-#[derive(Default)]
-pub struct Turn {
-    pub tick: u32,
-    pub check: Option<(u32, u64)>,
-    pub orders: Vec<Order>,
-}
-
-fn number(out: &mut Vec<u8>, mut v: u32) {
-    while v > 127 {
-        out.push(v as u8 | 128);
-        v >>= 7;
-    }
-    out.push(v as u8);
-}
-
-fn signed(out: &mut Vec<u8>, v: i32) {
-    number(out, (v << 1 ^ v >> 31) as u32);
-}
-
-pub fn encode(turn: &Turn) -> Vec<u8> {
-    let mut out = vec![0; 4];
-    number(&mut out, turn.tick);
-    number(&mut out, turn.orders.len() as u32 * 2 + turn.check.is_some() as u32);
-    if let Some((at, sum)) = turn.check {
-        number(&mut out, at);
-        out.extend(sum.to_le_bytes());
-    }
-    for order in &turn.orders {
-        let (kind, x, z, what) = match order.act {
-            Act::Halt => (0, 0, 0, 0),
-            Act::March { x, z } => (1, x, z, 0),
-            Act::Hunt { x, z } => (2, x, z, 0),
-            Act::Build { make, x, z } => (3, x, z, make as u16),
-            Act::Train { site, pick } => (4, pick as i32, 0, site),
-            Act::Cancel { site } => (5, 0, 0, site),
-            Act::Rally { site, x, z } => (6, x, z, site),
-            Act::Gather { pile } => (7, 0, 0, pile),
-            Act::Work { site } => (8, 0, 0, site),
-            Act::Upgrade { site } => (9, 0, 0, site),
-            Act::Duty { what } => (10, 0, 0, what as u16),
-        };
-        out.push(kind);
-        signed(&mut out, x);
-        signed(&mut out, z);
-        number(&mut out, what as u32);
-        let mut units = order.units.clone();
-        units.sort_unstable();
-        units.dedup();
-        number(&mut out, units.len() as u32);
-        let mut next = 0;
-        for u in units {
-            number(&mut out, u as u32 - next);
-            next = u as u32 + 1;
-        }
-    }
-    let size = out.len() as u32 - 4;
-    out[..4].copy_from_slice(&size.to_le_bytes());
-    out
-}
-
-struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
-        let (head, rest) = self.0.split_first_chunk::<N>()?;
-        self.0 = rest;
-        Some(*head)
-    }
-
-    fn number(&mut self) -> Option<u32> {
-        let mut v = 0u64;
-        for shift in (0..35).step_by(7) {
-            let [byte] = self.take()?;
-            v |= ((byte & 127) as u64) << shift;
-            if byte < 128 {
-                return v.try_into().ok();
-            }
-        }
-        None
-    }
-
-    fn signed(&mut self) -> Option<i32> {
-        self.number().map(|v| (v >> 1) as i32 ^ -((v & 1) as i32))
-    }
-}
-
-pub fn decode(data: &[u8], army: u8) -> Option<Turn> {
-    let mut r = Reader(data);
-    let tick = r.number()?;
-    let head = r.number()?;
-    let count = head as usize / 2;
-    let check = if head & 1 == 1 { Some((r.number()?, u64::from_le_bytes(r.take()?))) } else { None };
-    if count > MOST_ORDERS {
-        return None;
-    }
-    let mut orders = Vec::with_capacity(count);
-    for _ in 0..count {
-        let [kind] = r.take()?;
-        let (x, z) = (r.signed()?, r.signed()?);
-        let what = u16::try_from(r.number()?).ok()?;
-        let act = match kind {
-            0 => Act::Halt,
-            1 => Act::March { x, z },
-            2 => Act::Hunt { x, z },
-            3 => Act::Build { make: u8::try_from(what).ok()?, x, z },
-            4 => Act::Train { site: what, pick: u8::try_from(x).ok()? },
-            5 => Act::Cancel { site: what },
-            6 => Act::Rally { site: what, x, z },
-            7 => Act::Gather { pile: what },
-            8 => Act::Work { site: what },
-            9 => Act::Upgrade { site: what },
-            10 => Act::Duty { what: u8::try_from(what).ok()? },
-            _ => return None,
-        };
-        let size = r.number()? as usize;
-        if size > sim::MAX_UNITS {
-            return None;
-        }
-        let mut units = Vec::with_capacity(size);
-        let mut next = 0;
-        for _ in 0..size {
-            let u = r.number()?.checked_add(next)?;
-            units.push(u16::try_from(u).ok()?);
-            next = u + 1;
-        }
-        orders.push(Order { army, units, act });
-    }
-    r.0.is_empty().then_some(Turn { tick, check, orders })
-}
-
-enum Message {
-    Turn(Turn),
-    Pause(bool),
-}
-
-pub struct Link {
-    pub side: u8,
-    delay: u32,
-    heard: Instant,
+pub struct Line {
     send: Sender<Vec<u8>>,
     receive: Receiver<Message>,
-    votes: [bool; 2],
-    told: Instant,
-    mine: VecDeque<Turn>,
-    theirs: VecDeque<Turn>,
-    sums: VecDeque<(u32, u64)>,
-    checks: Vec<(u32, u64)>,
-    pub trouble: Option<&'static str>,
+    begun: Instant,
+    pub heard: Instant,
+    beat: Option<Instant>,
+    trips: VecDeque<u32>,
 }
 
-fn start(stream: TcpStream, side: u8, delay: u32) -> std::io::Result<Link> {
-    stream.set_read_timeout(None)?;
-    let (send, outgoing) = channel::<Vec<u8>>();
-    let (deliver, receive) = sync_channel(AHEAD);
-    let mut writer = stream.try_clone()?;
-    let mut reader = stream;
-    std::thread::spawn(move || {
-        while let Ok(data) = outgoing.recv() {
-            if writer.write_all(&data).is_err() {
-                break;
+impl Line {
+    pub fn new(stream: TcpStream) -> std::io::Result<Line> {
+        stream.set_nodelay(true)?;
+        stream.set_read_timeout(None)?;
+        stream.set_write_timeout(Some(GONE))?;
+        let (send, outgoing) = channel::<Vec<u8>>();
+        let (deliver, receive) = sync_channel(AHEAD);
+        let begun = Instant::now();
+        let mut writer = stream.try_clone()?;
+        let mut reader = stream;
+        std::thread::spawn(move || {
+            while let Ok(data) = outgoing.recv() {
+                if writer.write_all(&data).is_err() {
+                    break;
+                }
             }
+            let _ = writer.shutdown(std::net::Shutdown::Both);
+        });
+        std::thread::spawn(move || {
+            while let Some(message) = hear(&mut reader) {
+                let message = match message {
+                    Message::Pong(stamp) => Message::Pong((begun.elapsed().as_millis() as u32).wrapping_sub(stamp)),
+                    other => other,
+                };
+                if deliver.send(message).is_err() {
+                    break;
+                }
+            }
+            let _ = reader.shutdown(std::net::Shutdown::Both);
+        });
+        Ok(Line { send, receive, begun, heard: Instant::now(), beat: None, trips: VecDeque::new() })
+    }
+
+    pub fn send(&self, message: &Message) {
+        let _ = self.send.send(encode(message));
+    }
+
+    pub fn beat(&mut self) {
+        if self.beat.is_none_or(|b| b.elapsed() > BEAT) {
+            self.beat = Some(Instant::now());
+            self.send(&Message::Ping(self.begun.elapsed().as_millis() as u32));
         }
-        let _ = writer.shutdown(std::net::Shutdown::Both);
-    });
-    std::thread::spawn(move || {
-        let mut size = [0; 4];
-        let mut data = Vec::new();
-        while reader.read_exact(&mut size).is_ok() {
-            let size = u32::from_le_bytes(size) as usize;
-            if size > LARGEST {
-                break;
-            }
-            data.resize(size, 0);
-            if reader.read_exact(&mut data).is_err() {
-                break;
-            }
-            let message = match data[..] {
-                [vote] => Some(Message::Pause(vote == 1)),
-                _ => decode(&data, 1 - side).map(Message::Turn),
-            };
-            let Some(message) = message else { break };
-            if deliver.send(message).is_err() {
-                break;
-            }
-        }
-        let _ = reader.shutdown(std::net::Shutdown::Both);
-    });
-    let empty = || (0..delay).map(|tick| Turn { tick, ..Default::default() }).collect();
-    Ok(Link { side, delay, heard: Instant::now(), send, receive, votes: [false; 2], told: Instant::now(), mine: empty(), theirs: empty(), sums: VecDeque::new(), checks: Vec::new(), trouble: None })
-}
-
-impl Link {
-    pub fn plan(&mut self, tick: u32, mut orders: Vec<Order>, check: Option<(u32, u64)>) {
-        orders.truncate(MOST_ORDERS);
-        if let Some(sum) = check {
-            self.sums.push_back(sum);
-            if self.sums.len() > 64 {
-                self.sums.pop_front();
-            }
-        }
-        let turn = Turn { tick: tick + self.delay, check, orders };
-        if self.send.send(encode(&turn)).is_err() {
-            self.trouble = Some("Your friend has left the battle");
-        }
-        self.mine.push_back(turn);
     }
 
-    pub fn late(&self) -> bool {
-        !self.paused() && self.theirs.is_empty() && self.heard.elapsed() > LATE
-    }
-
-    pub fn votes(&self) -> [bool; 2] {
-        self.votes
-    }
-
-    pub fn paused(&self) -> bool {
-        self.votes == [true; 2] && self.trouble.is_none()
-    }
-
-    pub fn vote(&mut self) {
-        self.votes = if self.paused() { [false; 2] } else { [!self.votes[0], self.votes[1]] };
-        self.tell();
-    }
-
-    fn tell(&mut self) {
-        self.told = Instant::now();
-        let _ = self.send.send(vec![1, 0, 0, 0, self.votes[0] as u8]);
-    }
-
-    pub fn listen(&mut self) {
+    pub fn next(&mut self) -> Result<Option<Message>, ()> {
         loop {
             match self.receive.try_recv() {
+                Ok(Message::Pong(trip)) => {
+                    self.trips.push_back(trip);
+                    if self.trips.len() > TRIPS {
+                        self.trips.pop_front();
+                    }
+                }
                 Ok(message) => {
                     self.heard = Instant::now();
-                    match message {
-                        Message::Turn(turn) => {
-                            self.checks.extend(turn.check);
-                            self.theirs.push_back(turn);
-                        }
-                        Message::Pause(false) if self.paused() => {
-                            self.votes = [false; 2];
-                            self.tell();
-                        }
-                        Message::Pause(vote) => self.votes[1] = vote,
+                    if let Message::Ping(stamp) = message {
+                        self.send(&Message::Pong(stamp));
+                        continue;
                     }
+                    return Ok(Some(message));
                 }
-                Err(TryRecvError::Empty) => {
-                    if self.theirs.is_empty() && self.heard.elapsed() > GONE {
-                        self.trouble = Some("Your friend's game stopped answering, so the battle has ended");
-                    }
-                    break;
-                }
-                Err(TryRecvError::Disconnected) => {
-                    if self.theirs.is_empty() {
-                        self.trouble = Some("Your friend has left the battle");
-                    }
-                    break;
-                }
+                Err(TryRecvError::Empty) if self.heard.elapsed() < GONE => return Ok(None),
+                Err(_) => return Err(()),
             }
-        }
-        if self.paused() && self.told.elapsed() > REMIND {
-            self.tell();
-        } else if self.votes == [true, false] && self.told.elapsed() > ASK {
-            self.vote();
         }
     }
 
-    pub fn orders(&mut self, tick: u32) -> Option<Vec<Order>> {
-        self.listen();
-        if self.paused() {
-            return None;
-        }
-        let sums = &self.sums;
-        let mut differ = false;
-        self.checks.retain(|(at, sum)| match sums.iter().find(|s| s.0 == *at) {
-            Some(own) => {
-                differ |= own.1 != *sum;
-                false
-            }
-            None => true,
-        });
-        if differ || self.checks.len() > AHEAD {
-            self.trouble = Some("The two games stopped matching, so the battle has ended");
-        }
-        if self.theirs.front()?.tick != tick || self.mine.front()?.tick != tick {
-            self.trouble = Some("The two games lost step, so the battle has ended");
-            return None;
-        }
-        let (mine, theirs) = (self.mine.pop_front()?, self.theirs.pop_front()?);
-        let (mut first, second) = if self.side == 0 { (mine.orders, theirs.orders) } else { (theirs.orders, mine.orders) };
-        first.extend(second);
-        Some(first)
+    pub fn trip(&self) -> u32 {
+        self.trips.iter().copied().max().unwrap_or(0)
     }
 }
 
-fn greeting(version: &str, game: Match) -> Vec<u8> {
+fn hear(stream: &mut TcpStream) -> Option<Message> {
+    let mut size = [0; 4];
+    stream.read_exact(&mut size).ok()?;
+    let size = u32::from_le_bytes(size) as usize;
+    if size > LARGEST {
+        return None;
+    }
+    let mut data = vec![0; size];
+    stream.read_exact(&mut data).ok()?;
+    decode(&data)
+}
+
+fn card(version: &str, name: &str) -> Vec<u8> {
     let mut out = HELLO.to_vec();
-    let mut name = [0; 24];
-    let size = version.len().min(24);
-    name[..size].copy_from_slice(&version.as_bytes()[..size]);
-    out.extend(name);
-    out.extend(game.seed.to_le_bytes());
-    out.extend(game.plastic.to_le_bytes());
-    out.extend(game.most.to_le_bytes());
+    let short = version.len().min(VERSION);
+    out.extend(&version.as_bytes()[..short]);
+    out.resize(8 + VERSION, 0);
+    let name = tidy(name);
+    out.push(name.len() as u8);
+    out.extend(name.as_bytes());
+    out.resize(CARD, 0);
     out
 }
 
-fn pace(stream: &mut TcpStream, host: bool) -> std::io::Result<u32> {
-    let mut byte = [0];
-    if !host {
-        for _ in 0..PINGS {
-            stream.read_exact(&mut byte)?;
-            stream.write_all(&byte)?;
-        }
-        stream.read_exact(&mut byte)?;
-        return Ok(byte[0] as u32);
-    }
-    let mut slowest = 0;
-    for _ in 0..PINGS {
-        let sent = Instant::now();
-        stream.write_all(&byte)?;
-        stream.read_exact(&mut byte)?;
-        slowest = slowest.max(sent.elapsed().as_millis());
-    }
-    let delay = delay(slowest);
-    stream.write_all(&[delay as u8])?;
-    Ok(delay)
+fn name_on(card: &[u8]) -> String {
+    let name = &card[8 + VERSION..];
+    let size = (name[0] as usize).min(NAME - 1);
+    tidy(&String::from_utf8_lossy(&name[1..1 + size]))
 }
 
-fn delay(there_and_back: u128) -> u32 {
-    let ticks = (there_and_back / 2 + SLACK).div_ceil(1000 / sim::TICKS_PER_SECOND as u128);
-    (ticks as u32 + 1).clamp(*DELAYS.start(), *DELAYS.end())
-}
-
-fn meet(stream: &mut TcpStream, version: &str, game: Match) -> Result<Match, String> {
+fn meet(stream: &mut TcpStream, version: &str, name: &str) -> Result<String, String> {
     let lost = |_| "The connection was lost".to_string();
     stream.set_nonblocking(false).map_err(lost)?;
     stream.set_nodelay(true).map_err(lost)?;
     stream.set_read_timeout(Some(PATIENCE)).map_err(lost)?;
-    stream.write_all(&greeting(version, game)).map_err(lost)?;
-    let mut theirs = [0; 48];
-    stream.read_exact(&mut theirs).map_err(lost)?;
-    if theirs[..8] != HELLO[..] {
+    let own = card(version, name);
+    stream.write_all(&own).map_err(lost)?;
+    let mut theirs = [0; CARD];
+    stream.read_exact(&mut theirs[..8]).map_err(lost)?;
+    if theirs[..7] != HELLO[..7] {
         return Err("That isn't a Plastic Battalion game".into());
     }
-    if theirs[8..32] != greeting(version, game)[8..32] {
+    if theirs[..8] == HELLO[..] {
+        stream.read_exact(&mut theirs[8..]).map_err(lost)?;
+    }
+    if theirs[..8 + VERSION] != own[..8 + VERSION] {
         return Err("You both need the same version of the game".into());
     }
-    let seed = u64::from_le_bytes(theirs[32..40].try_into().unwrap());
-    let plastic = i32::from_le_bytes(theirs[40..44].try_into().unwrap());
-    let most = u32::from_le_bytes(theirs[44..].try_into().unwrap());
-    Ok(Match { seed, plastic, most })
+    Ok(name_on(&theirs))
 }
 
-pub struct Host {
+pub struct Door {
     listener: TcpListener,
-    pub game: Match,
-    greet: Option<Receiver<Option<Link>>>,
+    ear: Option<UdpSocket>,
+    greets: Vec<(Instant, Receiver<Option<(Line, String)>>)>,
+    stamp: u64,
 }
 
-impl Host {
-    pub fn new(game: Match, private: bool) -> Result<Host, String> {
-        let listener = TcpListener::bind((if private { "127.0.0.1" } else { "0.0.0.0" }, PORT)).map_err(|e| format!("Could not host: {e}"))?;
+impl Door {
+    pub fn new(stamp: u64, private: bool) -> Result<Door, String> {
+        Self::at(PORT, stamp, private)
+    }
+
+    pub fn at(port: u16, stamp: u64, private: bool) -> Result<Door, String> {
+        let place = (if private { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED }, port);
+        let listener = TcpListener::bind(place).map_err(|e| match e.kind() {
+            ErrorKind::AddrInUse => "Another copy of the game is already hosting on this computer".to_string(),
+            _ => format!("Could not host: {e}"),
+        })?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        Ok(Host { listener, game, greet: None })
+        let ear = UdpSocket::bind(place).ok().filter(|e| e.set_nonblocking(true).is_ok());
+        Ok(Door { listener, ear, greets: Vec::new(), stamp })
     }
 
-    pub fn poll(&mut self, version: &'static str) -> Option<(Link, Match)> {
-        if let Some(greet) = &self.greet {
-            match greet.try_recv() {
-                Ok(Some(link)) => return Some((link, self.game)),
-                Err(TryRecvError::Empty) => return None,
-                _ => self.greet = None,
+    #[cfg(test)]
+    pub fn port(&self) -> u16 {
+        self.listener.local_addr().unwrap().port()
+    }
+
+    pub fn knock(&mut self, version: &'static str, name: &str) -> Option<(Line, String)> {
+        while self.greets.len() < GREETS
+            && let Ok((mut stream, _)) = self.listener.accept()
+        {
+            let (tell, greet) = channel();
+            let name = name.to_string();
+            std::thread::spawn(move || {
+                let met = meet(&mut stream, version, &name).ok().and_then(|name| Some((Line::new(stream).ok()?, name)));
+                let _ = tell.send(met);
+            });
+            self.greets.push((Instant::now(), greet));
+        }
+        let mut found = None;
+        self.greets.retain(|(since, greet)| match greet.try_recv() {
+            _ if found.is_some() => true,
+            Ok(met) => {
+                found = met;
+                false
+            }
+            Err(TryRecvError::Empty) => since.elapsed() < PATIENCE * 2,
+            Err(_) => false,
+        });
+        found
+    }
+
+    pub fn answer(&self, version: &str, name: &str, people: usize, places: usize) {
+        let Some(ear) = &self.ear else { return };
+        let mut call = [0; REPLY + 2];
+        for _ in 0..16 {
+            match ear.recv_from(&mut call) {
+                Ok((size, from)) if size == REPLY + 1 && call[..8] == CALL[..] => {
+                    let mut reply = card(version, name);
+                    reply.extend([people as u8, places as u8]);
+                    reply.extend(self.stamp.to_le_bytes());
+                    let _ = ear.send_to(&reply, from);
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return,
+                _ => {}
             }
         }
-        if let Ok((mut stream, _)) = self.listener.accept() {
-            let (tell, greet) = channel();
-            let game = self.game;
-            std::thread::spawn(move || {
-                let link = meet(&mut stream, version, game).ok().and_then(|_| pace(&mut stream, true).ok()).and_then(|delay| start(stream, 0, delay).ok());
-                let _ = tell.send(link);
-            });
-            self.greet = Some(greet);
-        }
-        None
     }
 }
 
-pub fn join(address: &str, version: &'static str) -> Receiver<Result<(Link, Match), String>> {
+#[derive(Clone, PartialEq, Debug)]
+pub struct Found {
+    pub address: String,
+    pub name: String,
+    pub people: u8,
+    pub places: u8,
+    pub same: bool,
+    stamp: u64,
+    seen: Instant,
+}
+
+pub struct Search {
+    socket: Option<UdpSocket>,
+    asked: Option<Instant>,
+    pub found: Vec<Found>,
+}
+
+impl Search {
+    pub fn new() -> Search {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok().filter(|s| s.set_nonblocking(true).is_ok());
+        if let Some(s) = &socket {
+            let _ = s.set_broadcast(true);
+        }
+        Search { socket, asked: None, found: Vec::new() }
+    }
+
+    pub fn look(&mut self, version: &str) {
+        self.look_at(version, PORT);
+    }
+
+    fn look_at(&mut self, version: &str, port: u16) {
+        let Some(socket) = &self.socket else { return };
+        if self.asked.is_none_or(|a| a.elapsed() > BEAT) {
+            self.asked = Some(Instant::now());
+            let mut call = CALL.to_vec();
+            call.resize(REPLY + 1, 0);
+            let near = own_ip().map(|ip| Ipv4Addr::from(u32::from(ip) | 255));
+            for to in [Some(Ipv4Addr::BROADCAST), near, Some(Ipv4Addr::LOCALHOST)].into_iter().flatten() {
+                let _ = socket.send_to(&call, (to, port));
+            }
+        }
+        let mut data = [0; REPLY + 1];
+        for _ in 0..32 {
+            match socket.recv_from(&mut data) {
+                Ok((REPLY, from)) if data[..7] == HELLO[..7] => {
+                    let stamp = u64::from_le_bytes(data[CARD + 2..REPLY].try_into().unwrap());
+                    let own = card(version, "");
+                    let new = Found {
+                        address: from.ip().to_string(),
+                        name: name_on(&data[..CARD]),
+                        people: data[CARD],
+                        places: data[CARD + 1],
+                        same: data[..8 + VERSION] == own[..8 + VERSION],
+                        stamp,
+                        seen: Instant::now(),
+                    };
+                    if let Some(old) = self.found.iter_mut().find(|f| f.stamp == stamp) {
+                        *old = Found { address: std::mem::take(&mut old.address), ..new };
+                    } else if self.found.len() < MOST_FOUND {
+                        self.found.push(new);
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                _ => {}
+            }
+        }
+        self.found.retain(|f| f.seen.elapsed() < FORGET);
+    }
+}
+
+pub type Joined = Result<(Line, Table, u8), String>;
+
+pub fn join(address: &str, version: &'static str, name: &str) -> Receiver<Joined> {
     let (tell, answer) = channel();
-    let address = address.trim().to_string();
+    let (address, name) = (address.trim().to_string(), name.to_string());
     std::thread::spawn(move || {
-        let attempt = || {
-            let full = if address.contains(':') { address.clone() } else { format!("{address}:{PORT}") };
-            let to: SocketAddr = full.to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or("That address doesn't look right")?;
-            let mut stream = TcpStream::connect_timeout(&to, PATIENCE).map_err(|_| "No game found at that address")?;
-            let game = meet(&mut stream, version, Match { seed: 0, plastic: 0, most: 0 })?;
-            if !game.fair() {
-                return Err("That game can't be joined".to_string());
-            }
-            let delay = pace(&mut stream, false).map_err(|_| "The connection was lost")?;
-            if !DELAYS.contains(&delay) {
-                return Err("That game can't be joined".to_string());
-            }
-            let link = start(stream, 1, delay).map_err(|_| "The connection was lost")?;
-            Ok((link, game))
-        };
-        let _ = tell.send(attempt());
+        let _ = tell.send(enter(&address, version, &name));
     });
     answer
 }
 
+pub fn enter(address: &str, version: &str, name: &str) -> Joined {
+    let full = if address.contains(':') { address.to_string() } else { format!("{address}:{PORT}") };
+    let to: SocketAddr = full.to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or("That address doesn't look right")?;
+    let mut stream = TcpStream::connect_timeout(&to, PATIENCE).map_err(|_| "No game found at that address")?;
+    meet(&mut stream, version, name)?;
+    let line = Line::new(stream).map_err(|_| "The connection was lost")?;
+    let start = Instant::now();
+    while start.elapsed() < PATIENCE {
+        match line.receive.recv_timeout(PATIENCE) {
+            Ok(Message::Table(table, seat)) if seat > 0 && table.person(seat as usize) => return Ok((line, table, seat)),
+            Ok(Message::Sorry(why)) => return Err(sorry(why).into()),
+            Ok(Message::Ping(_)) => {}
+            Ok(_) => return Err("That game can't be joined".into()),
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    Err("The connection was lost".into())
+}
+
+fn own_ip() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect(("192.0.2.1", 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(_) => None,
+    }
+}
+
 pub fn own_address() -> String {
-    let find = || {
-        let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-        socket.connect(("192.0.2.1", 9)).ok()?;
-        Some(socket.local_addr().ok()?.ip().to_string())
-    };
-    find().unwrap_or("this computer's address".into())
+    own_ip().map_or("this computer's address".into(), |ip| ip.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample() -> Turn {
-        let orders = vec![
-            Order { army: 1, units: vec![1, 2, 700], act: Act::March { x: -5000, z: 77 } },
-            Order { army: 1, units: vec![], act: Act::Halt },
-            Order { army: 1, units: vec![], act: Act::Build { make: 2, x: -9, z: 8 } },
-            Order { army: 1, units: vec![], act: Act::Train { site: 4, pick: 2 } },
-            Order { army: 1, units: vec![], act: Act::Upgrade { site: 3 } },
-            Order { army: 1, units: vec![5], act: Act::Duty { what: 2 } },
-            Order { army: 1, units: vec![], act: Act::Cancel { site: 5 } },
-            Order { army: 1, units: vec![], act: Act::Rally { site: 6, x: 1, z: -2 } },
-            Order { army: 1, units: vec![3], act: Act::Gather { pile: 7 } },
-            Order { army: 1, units: vec![3, 4], act: Act::Work { site: 8 } },
-        ];
-        Turn { tick: 9, check: Some((6, 0xDEAD_BEEF_0123)), orders }
+    #[test]
+    fn a_game_on_the_network_is_found() {
+        let door = Door::at(0, 77, true).unwrap();
+        let port = door.ear.as_ref().unwrap().local_addr().unwrap().port();
+        let mut search = Search::new();
+        for _ in 0..50 {
+            search.look_at("1.0", port);
+            door.answer("1.0", "Sam", 2, 4);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(search.found.len(), 1);
+        let f = &search.found[0];
+        assert_eq!((f.name.as_str(), f.address.as_str(), f.people, f.places, f.same), ("Sam", "127.0.0.1", 2, 4, true));
+        search.look_at("1.1", port);
+        search.asked = None;
+        for _ in 0..20 {
+            search.look_at("1.1", port);
+            door.answer("1.0", "Sam", 2, 4);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!search.found[0].same);
+        search.found[0].seen -= FORGET * 2;
+        search.look_at("1.1", port);
+        assert!(search.found.is_empty());
     }
 
     #[test]
-    fn turns_survive_the_trip() {
-        let data = encode(&sample());
-        let turn = decode(&data[4..], 1).unwrap();
-        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 10));
-        assert_eq!(encode(&turn), data);
-    }
-
-    fn pair() -> (Link, Link) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let guest = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        (start(listener.accept().unwrap().0, 0, 3).unwrap(), start(guest, 1, 3).unwrap())
-    }
-
-    fn wait(link: &mut Link, tick: u32) -> Option<Vec<Order>> {
-        for _ in 0..200 {
-            if let Some(orders) = link.orders(tick) {
-                return Some(orders);
-            }
-            if link.trouble.is_some() {
-                return None;
-            }
+    fn other_versions_are_told_why() {
+        let mut door = Door::at(0, 1, true).unwrap();
+        let to = format!("127.0.0.1:{}", door.port());
+        let guest = std::thread::spawn(move || enter(&to, "1.1", "Sam").err());
+        while !guest.is_finished() {
+            assert!(door.knock("1.0", "Host").is_none());
             std::thread::sleep(Duration::from_millis(5));
         }
-        None
-    }
-
-    fn play(wrong: bool) -> (Link, Link) {
-        let (mut a, mut b) = pair();
-        for tick in 0..30 {
-            let check = (tick % 10 == 5).then_some((tick - 5, tick as u64));
-            let other = check.map(|(t, s)| (t, s + (wrong && tick == 15) as u64));
-            let order = |army| vec![Order { army, units: vec![tick as u16], act: Act::Halt }];
-            a.plan(tick, order(0), check);
-            b.plan(tick, order(1), other);
-            let (one, two) = (wait(&mut a, tick), wait(&mut b, tick));
-            if a.trouble.is_some() || b.trouble.is_some() {
-                break;
-            }
-            let armies = |o: Option<Vec<Order>>| o.unwrap().iter().map(|o| (o.army, o.units.clone())).collect::<Vec<_>>();
-            let one = armies(one);
-            assert_eq!(one, armies(two));
-            assert_eq!(one.len(), if tick < 3 { 0 } else { 2 });
-        }
-        (a, b)
+        assert!(guest.join().unwrap().unwrap().contains("same version"));
     }
 
     #[test]
-    fn both_sides_get_the_same_orders() {
-        let (a, b) = play(false);
-        assert!(a.trouble.is_none() && b.trouble.is_none());
-    }
-
-    #[test]
-    fn a_mismatch_is_noticed() {
-        let (a, b) = play(true);
-        assert!(a.trouble.or(b.trouble).unwrap().contains("stopped matching"));
-    }
-
-    #[test]
-    fn leaving_is_noticed() {
-        let (mut a, b) = play(false);
-        drop(b);
-        for tick in 30..40 {
-            a.plan(tick, Vec::new(), None);
-            wait(&mut a, tick);
-        }
-        assert!(a.trouble.unwrap().contains("left"));
-    }
-
-    #[test]
-    fn a_silent_friend_is_not_waited_for_forever() {
-        let (mut a, _b) = pair();
-        assert!((0..3).all(|tick| a.orders(tick).is_none() || !a.late()));
-        a.heard -= LATE * 2;
-        assert!(a.late() && a.orders(3).is_none() && a.trouble.is_none());
-        a.heard -= GONE;
-        assert!(a.orders(3).is_none() && a.trouble.unwrap().contains("stopped answering"));
-    }
-
-    fn settle(a: &mut Link, b: &mut Link) {
-        for _ in 0..4 {
-            std::thread::sleep(Duration::from_millis(20));
-            a.listen();
-            b.listen();
-        }
-    }
-
-    #[test]
-    fn both_have_to_agree_to_a_pause() {
-        let (mut a, mut b) = pair();
-        a.vote();
-        settle(&mut a, &mut b);
-        assert!(!a.paused() && !b.paused() && b.votes() == [false, true]);
-        assert!(a.orders(0).is_some() && b.orders(0).is_some());
-        b.vote();
-        settle(&mut a, &mut b);
-        assert!(a.paused() && b.paused() && a.orders(1).is_none() && b.orders(1).is_none());
-        a.heard -= LATE * 2;
-        assert!(!a.late());
-        b.vote();
-        settle(&mut a, &mut b);
-        assert!(a.votes() == [false; 2] && b.votes() == [false; 2]);
-        assert!(a.orders(1).is_some() && b.orders(1).is_some());
-    }
-
-    #[test]
-    fn a_pause_nobody_answers_is_dropped() {
-        let (mut a, mut b) = pair();
-        a.vote();
-        settle(&mut a, &mut b);
-        a.told -= ASK * 2;
-        settle(&mut a, &mut b);
-        assert!(a.votes() == [false; 2] && b.votes() == [false; 2]);
-    }
-
-    #[test]
-    fn a_frozen_friend_is_noticed_in_a_pause() {
-        let (mut a, mut b) = pair();
-        a.vote();
-        b.vote();
-        settle(&mut a, &mut b);
-        assert!(a.paused());
-        a.theirs.clear();
-        a.heard -= GONE * 2;
-        a.listen();
-        assert!(!a.paused() && a.trouble.is_some());
-    }
-
-    #[test]
-    fn slow_connections_get_more_time() {
-        assert_eq!([0, 20, 100, 300, 5000].map(delay), [2, 2, 3, 5, 8]);
-    }
-
-    #[test]
-    fn a_big_order_is_small_to_send() {
-        let order = |units: Vec<u16>| Turn { tick: 90000, check: None, orders: vec![Order { army: 0, units, act: Act::March { x: -120000, z: 90000 } }] };
-        assert!(encode(&order((3000..3500).collect())).len() < 530);
-        assert!(encode(&Turn { tick: 90000, ..Default::default() }).len() < 10);
-        let mixed = encode(&order(vec![9, 2, 16383, 2]));
-        assert_eq!(decode(&mixed[4..], 0).unwrap().orders[0].units, [2, 9, 16383]);
-    }
-
-    #[test]
-    fn broken_turns_are_refused() {
-        let data = encode(&sample());
-        for size in 0..data.len() - 4 {
-            assert!(decode(&data[4..4 + size], 1).is_none());
-        }
-        let mut random = 7u32;
-        for _ in 0..20000 {
-            let junk: Vec<u8> = (0..random % 90).map(|i| {
-                random = random.wrapping_mul(1664525).wrapping_add(1013904223 + i);
-                (random >> 24) as u8
-            }).collect();
-            decode(&junk, 0);
-            random = random.wrapping_add(1);
-        }
-    }
-
-    #[test]
-    fn the_army_is_never_taken_from_the_message() {
-        let data = encode(&sample());
-        assert!(decode(&data[4..], 0).unwrap().orders.iter().all(|o| o.army == 0));
-    }
-
-    #[test]
-    fn the_match_reaches_the_guest_and_odd_ones_are_refused() {
-        for (game, fair) in [(Match { seed: 9, plastic: 1000, most: 200 }, true), (Match { seed: 9, plastic: -5, most: 200 }, false), (Match { seed: 9, plastic: 400, most: 90000 }, false)] {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let answer = join(&listener.local_addr().unwrap().to_string(), "1");
-            let mut stream = listener.accept().unwrap().0;
-            meet(&mut stream, "1", game).unwrap();
-            if fair {
-                assert_eq!(pace(&mut stream, true).unwrap(), 2);
-            }
-            match answer.recv().unwrap() {
-                Ok((_, got)) => assert!(fair && got == game),
-                Err(e) => assert!(!fair && e.contains("can't be joined")),
-            }
+    fn names_fit_on_the_card() {
+        for name in ["", "Sam", "\u{4e16}\u{754c}\u{4e16}\u{754c}\u{4e16}\u{754c}\u{4e16}\u{754c}\u{4e16}\u{754c}\u{4e16}\u{754c}\u{4e16}\u{754c}\u{4e16}\u{754c}"] {
+            let card = card("0.7.0-pre-alpha", name);
+            assert_eq!((card.len(), name_on(&card).as_str()), (CARD, name));
         }
     }
 }

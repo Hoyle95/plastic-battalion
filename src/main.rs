@@ -11,6 +11,7 @@ mod extras;
 mod gpu;
 mod hoses;
 mod keys;
+mod link;
 mod menu;
 mod mods;
 mod net;
@@ -21,7 +22,9 @@ mod renderer;
 mod scene;
 mod settings;
 mod sound;
+mod table;
 mod window;
+mod wire;
 
 use battle::Battle;
 use benchmark::{ARMIES, Benchmark, Step};
@@ -32,7 +35,7 @@ use kit::math::vec3;
 use sound::{Noise, Sound};
 use battle::Setup;
 use menu::{Choice, Menu, Page};
-use sim::{Skill, Start};
+use sim::{Skill};
 use std::time::Instant;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -46,8 +49,8 @@ const SHOW: sim::Rules = sim::Rules { roam: [true, true], fight: false };
 
 enum Lobby {
     Idle,
-    Host(net::Host),
-    Joining(std::sync::mpsc::Receiver<Result<(net::Link, net::Match), String>>),
+    Joining(std::sync::mpsc::Receiver<net::Joined>),
+    Open(link::Link),
 }
 
 struct Options {
@@ -215,16 +218,18 @@ fn run() -> Result<(), String> {
     let mut settings = settings::Settings::default();
     let mut notice = (problems.iter().take(8).cloned().collect::<Vec<_>>().join("\n"), if problems.is_empty() { 0.0f32 } else { 20.0 });
     let mut lobby = Lobby::Idle;
-    let duel = |menu: &Menu, seed: u64| net::Match { seed, plastic: menu.start().plastic, most: menu.start().most as u32 };
+    let mut search: Option<net::Search> = None;
+    let known = kept.as_ref().and_then(|p| std::fs::read_to_string(p.join("settings.txt")).ok());
+    menu.table.seats[0].name = known.and_then(|t| mods::setting(&t, "name").map(table::tidy)).unwrap_or_default();
     if let Some(private) = o.host {
         menu.invite();
         menu.address = net::own_address();
-        lobby = Lobby::Host(net::Host::new(duel(&menu, battle::SEED), private)?);
+        lobby = Lobby::Open(link::Link::host(net::Door::new(battle::SEED ^ std::process::id() as u64, private)?, &menu.table, VERSION));
     }
     if let Some(to) = &o.join {
         (menu.page, menu.waiting) = (Page::Join, true);
         menu.message = "Joining...".into();
-        lobby = Lobby::Joining(net::join(to, VERSION));
+        lobby = Lobby::Joining(net::join(to, VERSION, &menu.table.seats[0].name));
     }
     let mut effects = effects::Effects::new(&scene.obstacles);
     let mut command = Command::default();
@@ -234,6 +239,7 @@ fn run() -> Result<(), String> {
     }
     let (mut pointer, mut down) = (None, false);
     let mut told = f32::MAX;
+    let (mut chat_again, mut read) = (false, 0);
     let mut banner: Vec<(&str, String)> = Vec::new();
     let mut stats = o.stats;
     let mut hidden = false;
@@ -253,7 +259,9 @@ fn run() -> Result<(), String> {
         if let Some(at) = input.press.map(|p| p.0).or(input.release).or(input.mouse) {
             pointer = Some(at);
         }
+        let chatting = screen.ui.typing_in("words");
         screen.touch(&mut input, window.pixels(), pointer);
+        let speaking = chatting && input.enter;
         window.write(screen.ui.typing());
         down = (down || input.press.is_some()) && input.release.is_none();
         if let Some((at, _)) = input.press
@@ -267,6 +275,22 @@ fn run() -> Result<(), String> {
         }
         let mut wanted = None;
         for (name, value) in std::mem::take(&mut screen.asked) {
+            if name == "lobby:chat" {
+                menu.write(&value);
+                continue;
+            }
+            if name == "lobby:name" {
+                let new = table::tidy(&value);
+                if let Some(path) = &kept {
+                    let _ = mods::remember(&path.join("settings.txt"), "name", &new);
+                }
+                if menu.side == 0 {
+                    menu.table.seats[0].name = new;
+                } else if let Lobby::Open(link) = &mut lobby {
+                    link.ask(table::Ask::Name(new));
+                }
+                continue;
+            }
             let Ok(value) = value.parse::<f32>() else { continue };
             match name.as_str() {
                 "sound:volume" => {
@@ -285,15 +309,26 @@ fn run() -> Result<(), String> {
         if input.quit || choice == Some(Choice::Quit) {
             break;
         }
+        if (speaking || choice == Some(Choice::Say))
+            && let Lobby::Open(link) = &mut lobby
+        {
+            link.say(&std::mem::take(&mut menu.draft));
+            chat_again = true;
+        }
         match &choice {
             Some(Choice::Host) => {
                 menu.address = net::own_address();
-                match net::Host::new(duel(&menu, battle::SEED ^ started.elapsed().as_nanos() as u64), false) {
-                    Ok(host) => lobby = Lobby::Host(host),
+                match net::Door::new(battle::SEED ^ started.elapsed().as_nanos() as u64 ^ std::process::id() as u64, false) {
+                    Ok(door) => lobby = Lobby::Open(link::Link::host(door, &menu.table, VERSION)),
                     Err(e) => (menu.address, menu.message) = ("-".into(), e),
                 }
             }
-            Some(Choice::Join(to)) => lobby = Lobby::Joining(net::join(to, VERSION)),
+            Some(Choice::Join(to)) => lobby = Lobby::Joining(net::join(to, VERSION, &menu.table.seats[0].name)),
+            Some(Choice::Ask(ask)) => {
+                if let Lobby::Open(link) = &mut lobby {
+                    link.ask(ask.clone());
+                }
+            }
             Some(Choice::Volume(steps)) => sound.change(*steps),
             Some(Choice::Mute) => sound.silence(),
             Some(Choice::Music) => sound.quieten(),
@@ -333,22 +368,39 @@ fn run() -> Result<(), String> {
         if let Some(news) = mods.news() {
             notice = (news, if menu.page == Page::Settings { 0.0 } else { 20.0 });
         }
-        let mut found = None;
+        let mut change: Option<(Setup, Option<link::Link>)> = None;
         if !match &lobby {
             Lobby::Idle => true,
-            Lobby::Host(_) => menu.hosting(),
+            Lobby::Open(link) => if link.hosting() { menu.hosting() } else { menu.visiting() },
             Lobby::Joining(_) => menu.page == Page::Join,
         } {
             lobby = Lobby::Idle;
         }
+        let seed = battle::SEED ^ started.elapsed().as_nanos() as u64;
+        let mut fight = None;
         match &mut lobby {
             Lobby::Idle => {}
-            Lobby::Host(host) => {
-                host.game = duel(&menu, host.game.seed);
-                found = host.poll(VERSION);
+            Lobby::Open(link) => {
+                fight = link.lobby(&mut menu.table);
+                menu.side = link.side as usize;
+                if let Some(trouble) = link.trouble.take() {
+                    menu.return_home();
+                    (menu.page, menu.message) = (Page::Join, trouble);
+                    lobby = Lobby::Idle;
+                } else if choice == Some(Choice::Start) && link.hosting() && menu.table.agreed() && menu.table.opposed() {
+                    if link.shared() {
+                        link.begin(seed);
+                        fight = Some(seed);
+                    } else {
+                        lobby = Lobby::Idle;
+                    }
+                }
             }
             Lobby::Joining(answer) => match answer.try_recv() {
-                Ok(Ok(met)) => found = Some(met),
+                Ok(Ok((line, table, seat))) => {
+                    menu.visit(table.clone(), seat);
+                    lobby = Lobby::Open(link::Link::guest(line, table, seat, VERSION));
+                }
                 Ok(Err(e)) => {
                     menu.message = e;
                     lobby = Lobby::Idle;
@@ -358,27 +410,55 @@ fn run() -> Result<(), String> {
             },
         }
         menu.waiting = matches!(lobby, Lobby::Joining(_));
-        let mut change: Option<(Setup, Option<net::Link>)> = None;
-        if let Some((link, met)) = found {
-            lobby = Lobby::Idle;
-            let mut setup = Setup { seed: met.seed, ..Setup::new(0, GAME) };
-            setup.start = Start { plastic: met.plastic, most: met.most as usize, ..setup.start };
-            setup.start.ai[1] = Skill::Person;
-            change = Some((setup, Some(link)));
+        if menu.page == Page::Join && benchmark.is_none() {
+            let search = search.get_or_insert_with(net::Search::new);
+            search.look(VERSION);
+            if menu.found != search.found {
+                menu.found.clone_from(&search.found);
+            }
+        } else {
+            search = None;
+            menu.found.clear();
+        }
+        if let Some(seed) = fight
+            && let Lobby::Open(link) = std::mem::replace(&mut lobby, Lobby::Idle)
+        {
+            change = Some((Setup { start: menu.start(), colors: menu.colors(), seed, ..Setup::new(0, GAME) }, Some(link)));
+        }
+        if battle.link.as_ref().is_some_and(|l| !l.playing())
+            && let Some(link) = battle.link.take()
+        {
+            menu.playing = false;
+            menu.visit(link.table.clone(), link.side);
+            lobby = Lobby::Open(link);
+            change = Some((Setup { seed, ..Setup::new(CROWD, BACKDROP) }, None));
         }
         let over = battle.trouble().is_some() || battle.won().is_some();
         input.again &= over && menu.playing;
         menu.pause = "";
-        if let Some(link) = battle.link.as_mut().filter(|_| !over) {
+        menu.linked = battle.shared();
+        if let Some(link) = battle.link.as_mut().filter(|l| !over && l.shared()) {
             if input.pause || choice == Some(Choice::Pause) {
                 link.vote();
             }
-            menu.pause = match link.votes() {
-                [false, false] => "Ask to pause",
-                [true, false] => "Stop asking",
-                [false, true] => "Agree to pause",
-                [true, true] => "End the pause",
+            menu.pause = match (link.paused(), link.wants(), link.asking()) {
+                (true, ..) => "End the pause",
+                (_, true, _) => "Stop asking",
+                (.., Some(_)) => "Agree to pause",
+                _ => "Ask to pause",
             };
+        }
+        if let Some(link) = &mut battle.link {
+            if !link.news.is_empty() {
+                notice = (link.news.join("\n"), 8.0);
+                link.news.clear();
+            }
+            if input.again && battle.board.over.is_some() && link.shared() {
+                if link.hosting() {
+                    link.regroup();
+                }
+                input.again = false;
+            }
         }
         if battle.link.is_some() {
             wanted = None;
@@ -387,10 +467,9 @@ fn run() -> Result<(), String> {
             input.benchmark = false;
             notice = ("The benchmark is in the main menu. Leave the battle first".into(), 6.0);
         }
-        let seed = battle::SEED ^ started.elapsed().as_nanos() as u64;
         if change.is_none() && benchmark.is_none() {
             let next = match choice {
-                Some(Choice::Start) => Some(Setup { start: menu.start(), colors: menu.colors, ..Setup::new(0, GAME) }),
+                Some(Choice::Start) => Some(Setup { start: menu.start(), colors: menu.colors(), ..Setup::new(0, GAME) }),
                 Some(Choice::Crowd(n)) => Some(Setup::new(n, GAME)),
                 Some(Choice::Restart) => Some(game),
                 _ if wanted.is_some() => wanted.map(|n| Setup::new(n, GAME)),
@@ -398,9 +477,7 @@ fn run() -> Result<(), String> {
                 _ => None,
             };
             if let Some(mut setup) = next {
-                if setup.start.ai[1] == Skill::Person {
-                    setup.start.ai[1] = Skill::Normal;
-                }
+                setup.start.ai[1..].iter_mut().filter(|a| **a == Skill::Person).for_each(|a| *a = Skill::Normal);
                 change = Some((Setup { seed, ..setup }, None));
             } else if choice == Some(Choice::Leave) || (!menu.playing && battle.winner().is_some()) {
                 menu.playing = false;
@@ -411,8 +488,13 @@ fn run() -> Result<(), String> {
             if setup.rules.roam != BACKDROP.roam {
                 (menu.playing, menu.page) = (true, Page::Shut);
                 game = setup;
+                if let Some(link) = &link {
+                    let own = link.side as usize;
+                    game.start.ai.swap(0, own);
+                    game.start.team.swap(0, own);
+                    game.colors.swap(0, own);
+                }
             }
-            menu.linked = link.is_some();
             scene = setup.stage(&scenes);
             begun += 1;
             command.forget();
@@ -468,7 +550,7 @@ fn run() -> Result<(), String> {
             battle = Battle::new(Setup::new(CROWD, BACKDROP), scene, battle.version + 1, None);
         }
         let covered = settings.open || menu.open();
-        let flow = if (settings.open || menu.open() && menu.playing) && battle.link.is_none() || battle.paused() { 0.0 } else { dt };
+        let flow = if (settings.open || menu.open() && menu.playing) && !battle.shared() || battle.paused() { 0.0 } else { dt };
         battle.update(flow);
         for event in std::mem::take(&mut battle.events) {
             effects.take(event, &battle);
@@ -545,15 +627,22 @@ fn run() -> Result<(), String> {
                 key => format!("Press {key} to {to}"),
             };
             let army = colors::NAMES[battle.colors[battle.side as usize] as usize];
+            let friend = |ask: fn(&link::Link) -> Option<String>| battle.link.as_ref().and_then(ask).unwrap_or_default();
+            let after = match &battle.link {
+                Some(link) if battle.shared() && battle.board.over.is_none() => format!("{} still fighting", if link.table.people() > 2 { "The others are" } else { "Your friend is" }),
+                Some(link) if battle.shared() && !link.hosting() => format!("Waiting for {} to go back to the lobby", link.table.title(0)),
+                Some(_) if battle.shared() => press("go back to the lobby together"),
+                _ => press("play again"),
+            };
             match battle.trouble() {
                 _ if !menu.playing => {}
-                _ if won == Some(true) => banner.extend([("big", "You won!".into()), ("", press("play again"))]),
-                _ if won.is_some() => banner.extend([("big", "You lost".into()), ("", press("play again"))]),
-                Some(trouble) => banner.extend([("", trouble.to_string()), ("", press("carry on alone"))]),
-                _ if battle.paused() => banner.extend([("big", "Paused".into()), ("", "Either of you can end the pause".into())]),
-                _ if menu.pause == "Agree to pause" => banner.push(("", "Your friend wants to pause".into())),
-                _ if menu.pause == "Stop asking" => banner.push(("", "You asked to pause. Waiting for your friend to agree".into())),
-                _ if battle.link.as_ref().is_some_and(|l| l.late()) => banner.push(("", "Waiting for your friend".into())),
+                _ if won == Some(true) => banner.extend([("big", "You won!".into()), ("", after)]),
+                _ if won.is_some() => banner.extend([("big", "You lost".into()), ("", after)]),
+                Some(trouble) => banner.extend([("", trouble.to_string()), ("", press("start again with computers"))]),
+                _ if battle.paused() => banner.extend([("big", "Paused".into()), ("", "Any of you can end the pause".into())]),
+                _ if menu.pause == "Agree to pause" => banner.push(("", format!("{} wants to pause", friend(|l| l.asking())))),
+                _ if menu.pause == "Stop asking" => banner.push(("", "You asked to pause. Waiting for the others to agree".into())),
+                _ if !friend(|l| l.late()).is_empty() => banner.push(("", format!("Waiting for {}", friend(|l| l.late())))),
                 _ if battle.based && !battle.board.stands(battle.side) => banner.push(("", "Your base is gone, but your team fights on".into())),
                 _ if battle.link.is_some() => banner.push(("", format!("You are the {army} army"))),
                 _ => {}
@@ -579,10 +668,20 @@ fn run() -> Result<(), String> {
             values.put("graphics", n, "state", format_args!("{}", if n as u32 == renderer.quality { "on" } else { "" }));
         }
         values.set("battle.size", format_args!("{}", if battle.based { extras::SIZE } else { game.count }));
+        if let Lobby::Open(link) = &lobby {
+            Menu::talk(values, &link.chat);
+        }
         screen.lists(&battle, &command);
         let (w, h) = (size.0 as f32, size.1 as f32);
         let scale = (h / 1080.0).min(w / 1700.0).max(0.8);
+        let lines = if let Lobby::Open(link) = &lobby { link.heard } else { 0 };
+        if lines != std::mem::replace(&mut read, lines) && lines > 0 {
+            screen.ui.show_row("chat", screen.ui.values.list("chat").map_or(0, |l| l.1.saturating_sub(1)));
+        }
         screen.ui.update([w, h], scale, pointer.map(|p: [f32; 2]| [p[0] * w, p[1] * h]), down);
+        if std::mem::take(&mut chat_again) {
+            screen.ui.begin_in("words");
+        }
         let choosing = menu.page == Page::Settings;
         if stats && !choosing {
             screen.graph(&paces, (frames as usize + 1) % extras::TIMES);

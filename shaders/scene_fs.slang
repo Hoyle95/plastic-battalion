@@ -21,20 +21,13 @@ float window_light(float3 p)
     return open;
 }
 
-float2 spiral(uint i, float count, float turn)
+float2 spiral(uint i, float count)
 {
-    float a = i * 2.39996323 + turn;
+    float a = i * 2.39996323;
     return sqrt((i + 0.5) / count) * float2(cos(a), sin(a));
 }
 
-float quad_mean(float v, float2 pixel)
-{
-    float2 side = 0.5 - float2(uint2(pixel) & 1);
-    v += ddx_fine(v) * side.x;
-    return v + ddy_fine(v) * side.y;
-}
-
-float3 sun_shadow(float3 p, float3 n, float turn)
+float3 sun_shadow(float3 p, float3 n)
 {
     float texel = push.globals.sun_texel;
     float slope = 1.0 - saturate(dot(n, push.globals.sun_direction));
@@ -56,7 +49,7 @@ float3 sun_shadow(float3 p, float3 n, float turn)
     float sum = center * hits;
     for (uint i = 0; i < looks; i++)
     {
-        float d = textures[SHADOW].SampleLevel(point_clamp, (uv + spiral(i, looks, turn) * search) * part, 0).r;
+        float d = textures[SHADOW].SampleLevel(point_clamp, (uv + spiral(i, looks) * search) * part, 0).r;
         if (d < s.z - (bias + 0.014) / range)
         {
             sum += d;
@@ -69,38 +62,8 @@ float3 sun_shadow(float3 p, float3 n, float turn)
     float radius = clamp(gap * 0.035, texel * 0.85, 0.6) * world_to_uv;
     float lit = 0.0;
     for (uint i = 0; i < taps; i++)
-        lit += textures[SHADOW].SampleCmpLevelZero(shadow_compare, (uv + spiral(i, taps, turn) * radius) * part, s.z - bias / range);
+        lit += textures[SHADOW].SampleCmpLevelZero(shadow_compare, (uv + spiral(i, taps) * radius) * part, s.z - bias / range);
     return float3(lit / taps, gap, hits / (looks + 1.0));
-}
-
-float contact_visibility(float3 p, float3 n, float jitter)
-{
-    Globals* g = push.globals;
-    float4 start = mul(g.view_projection, float4(p, 1.0));
-    if (start.w <= 1.0) return 1.0;
-    float footprint = 2.0 * start.w * g.up_slope / g.resolution.y;
-    float reach = clamp(g.sun_texel * 5.0, 0.16, 1.1);
-    float4 ray = mul(g.view_projection, float4(g.sun_direction * reach, 0.0));
-    float thickness = min(0.45, 0.09 + footprint * 2.0);
-    float occlusion = 0.0;
-    for (int i = 0; i < 8; i++)
-    {
-        float t = (i + 0.3 + 0.7 * jitter) / 8.0;
-        float4 at = start + t * ray;
-        float2 uv = at.xy * (0.5 / at.w) + 0.5;
-        if (any(uv <= 0.0) || any(uv >= 1.0)) break;
-        int2 pixel = int2(uv * g.resolution);
-        float z = view_depth(textures[DEPTH].Load(int3(pixel, 0)).r);
-        float gap = at.w - z;
-        if (gap <= 0.0 || gap >= thickness) continue;
-        float2 ndc = (float2(pixel) + 0.5) * 2.0 / g.resolution - 1.0;
-        float3 hit = (g.forward + g.right * ndc.x - g.up * ndc.y) * z;
-        float height = dot(hit - (p - g.eye), n);
-        float strength = smoothstep(0.32, 0.85, height / footprint);
-        strength *= 1.0 - smoothstep(0.55, 1.0, gap / thickness);
-        occlusion = max(occlusion, strength * (1.0 - t * t));
-    }
-    return 1.0 - 0.82 * occlusion;
 }
 
 float screen_ao(float2 pixel, float depth)
@@ -229,13 +192,8 @@ float4 fragment_main(Varying v) : SV_Target
 
     float nv = max(dot(n, view), 1e-3);
     float nl = dot(n, sun);
-    float turn = grain(v.clip.xy) * 2.0 * PI;
     float pane = window_light(v.world);
-    float3 shade = pane > 0.001 ? sun_shadow(v.world, normalize(v.normal), turn) : float3(0.0, 1.0, 1.0);
-    float even = saturate(quad_mean(shade.x, v.clip.xy));
-    shade.x = lerp(shade.x, even, saturate(shade.y * 0.6 - 0.2));
-    if (push.globals.quality > 1 && shade.x > 0.01 && nl > 0.0)
-        shade.x = min(shade.x, contact_visibility(v.world, normalize(v.normal), turn / (2.0 * PI)));
+    float3 shade = pane > 0.001 ? sun_shadow(v.world, normalize(v.normal)) : float3(0.0, 1.0, 1.0);
     float3 light = push.globals.sun_color * pane;
 
     float3 half_way = normalize(view + sun);
@@ -282,5 +240,5 @@ float4 fragment_main(Varying v) : SV_Target
     if (item.kind >> 16 != 0 && v.local.y > float(item.kind >> 16) * 0.01 - 0.22)
         ambient += float3(0.3, 0.17, 0.06);
 
-    return float4(clamp(direct * light + ambient, 0.0, 200.0), 1.0);
+    return float4(squeeze(clamp(direct * light + ambient, 0.0, 200.0)), 1.0);
 }

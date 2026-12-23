@@ -7,7 +7,7 @@ A real-time strategy game about plastic toy soldiers, fought across bedrooms, ki
 Built from scratch for Windows and Linux, with its own engine.
 
 > [!NOTE]
-> This is a pre-alpha. Gather plastic, build a base, make soldiers and destroy every enemy building, against the computer or a friend on the same network.
+> This is a pre-alpha. Gather plastic, build a base, make soldiers and destroy every enemy building, against the computer or up to three friends on the same network.
 
 ## Trying it
 
@@ -27,14 +27,15 @@ The game is being tested on as many different computers as possible, so your res
 
 Then [open an issue](https://github.com/Hoyle95/plastic-battalion/issues) with the results, any screenshots, and what you saw. If the game doesn't start, say which graphics card you have and what the message said.
 
-## Playing with a friend
+## Playing with friends
 
-You both need the same version of the game, on the same network.
+Up to four of you can play, on the same network and with the same version of the game.
 
-1. One of you chooses **Play**, then **Friend**. The game shows an address. If Windows asks, let the game use private networks.
-2. The other chooses **Join a friend**, types that address and presses Enter. The battle starts straight away.
+1. One of you chooses **Play**, then **Friend** in each place a friend will take. If Windows asks, let the game use private networks.
+2. The others choose **Join a friend** and pick the battle from the list. If it isn't there, type the address the host sees.
+3. Everyone picks a colour and a team, then presses **Ready**. The host starts the battle.
 
-The host is the green army, and chooses the starting plastic and the size of the armies. To play over the internet, the host has to forward TCP port 24680 on their router, and the friend types the host's internet address.
+The host chooses the starting plastic and the size of the armies, and can fill other places with computers. If a friend leaves during a battle, a computer takes over their army. To play over the internet, the host has to forward TCP port 24680 on their router, and friends type the host's internet address.
 
 Only play with people you trust: the game connects you directly, so you can see each other's address, and nothing you send is encrypted.
 
@@ -52,7 +53,7 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 
 - Choose **Play** in the menu, then one against one, two against two or everyone for themselves, with easy, normal or hard computers, how much plastic you both start with, and how big the armies can get. The computer plays by the same rules as you, at every level
 - Trucks collect plastic from the piles of toy bricks by themselves, and from the pools that broken soldiers melt into
-- Trucks build too: place a building and they come by themselves, fill up with plastic at your base, then squirt it onto the building until it is finished. Several buildings are built in the order you placed them
+- Trucks build too, once they are set to Build: they fill up with plastic at your base, then squirt it onto the building until it is finished. If you have run out, they fetch some and use it straight away. Several buildings are built in the order you placed them. If no truck is set to Build when you place something, the nearest one switches over
 - Build a barracks first, then make soldiers there. Grenadiers are best against crowds
 - Upgrade your headquarters to open the garage, for tanks, and four more soldiers. Bazookas stop tanks, machine gunners and snipers stop soldiers, and mortars reach furthest
 - A depot near a pile makes the trucks' trip shorter. Towers guard your base
@@ -71,11 +72,13 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 - Attack: right click an enemy, or hold Ctrl and right click the table. They stop to fight whoever they meet on the way
 - Build: click a button at the bottom or press Z, X, C, V or B, then click near your base. Hold Shift to place more than one
 - Upgrade: click your headquarters, then press J
-- Choose what a truck does first: click it, then press N to collect or L to build. Press it again to let the truck choose
+- Switch what a truck does: click it, then press N to collect or L to build. Trucks start on Collect. Trucks on Build collect when there is nothing to build
 - Send trucks to a building site yourself: choose them, then right click it. Click the site and press G to cancel it and get the plastic back
+- Melt down a building of yours: click it, then press Delete, or choose trucks, hold Ctrl and right click it. It becomes a pool worth half its price, and trucks collect it. Your last building can't be melted
+- Trucks run from danger by themselves, but burn a soldier who comes close. To attack with them, choose them and right click an enemy or an enemy building
 - Make soldiers, trucks or tanks: click the building, then press T. At a barracks, Y makes a grenadier, U a bazooka, I a machine gunner, O a sniper and P a mortar. G cancels one. Hold Shift for five
 - Choose where new soldiers gather: click the barracks, then right click the table. A flag marks the place, and a trail shows the way
-- Send trucks to a pile: choose them, then right click it. Right click your headquarters to let them choose for themselves
+- Send trucks to a pile: choose them, then right click it. Right click your headquarters to send them home with what they carry
 - Look somewhere else: click the small map
 - Play again, once the battle is over: Enter
 - Stop: H
@@ -85,7 +88,7 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 - Sound: - and = change the volume, and M turns it off or on. It is in Settings too
 - Change the keys: press K, or click "Change keys" on the right or in Settings. These are the keys the game starts with
 - Hide everything on the screen, for a clear view: Alt and Z. Press it again, or Esc, to bring it back
-- F1 all the keys, F2 screenshot, F3 stats, F11 full screen, Ctrl and F2 vsync, Ctrl and F3 benchmark (from the menu), Home resets the view, F4 goes back to the built-in look, Esc opens the menu, Pause asks a friend for a pause
+- F1 all the keys, F2 screenshot, F3 stats, F11 full screen, Ctrl and F2 vsync, Ctrl and F3 benchmark (from the menu), Home resets the view, F4 goes back to the built-in look, Esc opens the menu, Pause asks your friends for a pause
 
 Keys you change are saved in `keys.txt`, in `%APPDATA%\Plastic Battalion` on Windows and `~/.local/share/Plastic Battalion` on Linux. It is plain text, so you can edit it (then start the game again) or give it to a friend. Delete it to go back to the usual keys.
 

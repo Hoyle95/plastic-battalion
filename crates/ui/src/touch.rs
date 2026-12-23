@@ -131,6 +131,17 @@ impl Ui {
         self.edit.is_some()
     }
 
+    pub fn typing_in(&self, id: &str) -> bool {
+        self.edit.as_ref().is_some_and(|e| self.doc.elements.get(e.key.0).is_some_and(|el| el.id == id))
+    }
+
+    pub fn begin_in(&mut self, id: &str) {
+        let found = self.slots.iter().map(|s| s.node).find(|n| self.doc.elements[self.nodes[*n].element].id == id);
+        if let Some(n) = found {
+            self.focus(n);
+        }
+    }
+
     pub fn begin(&mut self) -> bool {
         let first = self.slots.iter().map(|s| s.node).find(|&n| {
             let node = &self.nodes[n];

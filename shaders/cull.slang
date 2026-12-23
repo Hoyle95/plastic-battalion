@@ -56,7 +56,10 @@ void sort(uint slot, uint figure, float3 middle, float radius)
     float margin = 1.0 + radius / g.shadow_reach;
     if (abs(s.x) < margin && abs(s.y) < margin)
     {
-        uint bucket = (figure + FIGURES) * LEVELS + min(level + 1, 3);
+        float fine = radius / g.sun_texel;
+        if (figure > SHARD && figure < HOSE)
+            fine *= 0.5;
+        uint bucket = (figure + FIGURES) * LEVELS + (fine > 160.0 ? 0 : fine > 60.0 ? 1 : fine > 20.0 ? 2 : 3);
         uint spot;
         InterlockedAdd(draws[bucket].instance_count, 1, spot);
         lists[bucket * BUCKET + spot] = slot;

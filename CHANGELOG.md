@@ -6,13 +6,33 @@ What changed in each version of Plastic Battalion, newest first.
 
 ### Added
 
-- Pause a battle with a friend: ask with the button on the screen, in the Esc menu or with the Pause key. It stops for both once your friend agrees, and either of you can end it.
+- A proper lobby for friends on the same network: up to four players, with computers in any other places. Everyone types a name and picks their own colour and team, there is a chat, and the battle starts when everyone is ready.
+- Battles on your network show up by themselves under Join a friend. You can still type an address.
+- Melt down a building you no longer want: click it, then Melt down (Delete). A truck burns it into a pool worth half its price, then trucks collect the pool. Press it again to stop. You can't melt your last building.
+- Trucks can fight with their burner. By themselves they only go for a soldier or two close by, and drive home from anything else: tanks, crowds, or shots from far away. Right click an enemy with trucks to attack anything, buildings too.
+- After a battle, everyone goes back to the lobby together for another.
+- If a friend leaves in the middle of a battle, a computer takes over their army and the battle goes on.
+- Pause a battle with friends: ask with the button on the screen, in the Esc menu or with the Pause key. It stops once more than half of you agree, and anyone can end it.
 
 ### Changed
 
+- Trucks have a switch: Collect or Build. They start on Collect. Trucks on Build work through what you have placed, and collect when there is nothing to build. If you place something and no truck is on Build, the nearest one switches over.
+- When you run out of plastic, trucks on Build fetch some themselves and put it straight into the building, without taking it home first.
+- Trucks only use the burner on solid things. They just suck pools up.
+- Everything that breaks leaves half the plastic it cost, up from about a third.
+- Pools of melted plastic only join when they almost touch, and stray bits melt where they fall instead of sliding across the table.
 - Soldiers stop and shoot when they meet an enemy on their way, instead of running into them. Send them away and they still run.
 - Soldiers look ahead and step around each other, and swap places instead of pushing when they line up.
+- Smoother edges on everything when Shadows is set to High.
+- The small extra shadows where things touch the table are gone: they flickered, and the main shadows now do that job.
 - It is easy to see when the sound is off: the Mute buttons for sound and music stay pressed in, red and marked Muted, and the menu shows one too until you turn the sound on.
+
+### Fixed
+
+- Trucks no longer seem to collect from nothing. At a pile that is nearly gone they work on the last bricks, not the empty middle, and they wait for a new pool to appear before they suck it up.
+- Pools of plastic no longer vanish from view in very big battles.
+- Far less flicker: shadows no longer crawl or jump when you zoom, and the dotted, cross-hatched pattern on soldiers and their stands is gone.
+- Bright edges sparkle less when the camera moves.
 
 ## 0.6.0-pre-alpha (2026-12-23)
 

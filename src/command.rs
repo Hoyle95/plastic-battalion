@@ -3,7 +3,7 @@ use crate::camera::Camera;
 use crate::panel::{MENU, Press, Screen};
 use crate::window::Input;
 use kit::math::vec3;
-use sim::{Act, FALLEN, Make, ONE, Obstacle, Order, Pile, Site};
+use sim::{Act, FALLEN, Make, ONE, Obstacle, Order, Pile, SITE, Site};
 
 const DRAG: f32 = 0.008;
 const REACH: f32 = 2.6;
@@ -102,12 +102,14 @@ impl Command {
         if let Some(what) = input.duty {
             let units = Self::trucks(battle);
             if !units.is_empty() {
-                let same = Self::duty(battle).is_some_and(|d| d as usize == what);
-                battle.order(Order { army: battle.side, units, act: Act::Duty { what: if same { 0 } else { what as u8 } } });
+                battle.order(Order { army: battle.side, units, act: Act::Duty { what: what as u8 } });
             }
         }
         if let Some(site) = self.site.filter(|_| input.upgrade) {
             battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Upgrade { site } });
+        }
+        if let Some(site) = self.site.filter(|&s| input.melt && battle.board.meltable(s as usize, battle.side)) {
+            battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Burn { target: site | SITE } });
         }
         for _ in 0..if input.shift { 5 } else { 1 } {
             let Some(site) = self.site else { break };
@@ -270,6 +272,10 @@ impl Command {
             let hunt = foe.is_some() || fort.is_some() || input.hunt;
             let (mut trucks, mut soldiers): (Vec<u16>, Vec<u16>) = battle.picked().into_iter().partition(|&u| battle.truck(u as usize));
             let army = battle.side;
+            let own = self.building(at, camera, aspect, battle).filter(|&n| table && input.hunt && battle.board.meltable(n as usize, army));
+            if let Some(target) = foe.or(fort.or(own).map(|n| n | SITE)).filter(|_| !trucks.is_empty()) {
+                battle.order(Order { army, units: std::mem::take(&mut trucks), act: Act::Burn { target } });
+            }
             let half = self.building(at, camera, aspect, battle).filter(|&n| {
                 let s = &battle.board.sites[n as usize];
                 table && s.army == army && s.needy()
