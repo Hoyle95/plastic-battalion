@@ -9,14 +9,16 @@ Varying vertex_main(uint id : SV_VulkanVertexID, uint index : SV_VulkanInstanceI
     Instance i = push.instances[index];
     Varying o;
     o.local = mould(i, vertex_local(v));
-    precise float3 world = place(i, o.local);
+    precise float3 world = stand(index, i, v);
     o.world = world;
     o.clip = mul(push.globals.view_projection, float4(world, 1.0));
     o.local_normal = vertex_normal(v);
-    o.normal = rotate(i.rotation, o.local_normal);
+    o.normal = rotate(i.rotation, posed(i) ? normalize(pull(index, v, o.local_normal, true)) : o.local_normal);
     o.color = unorm8(v.words[3]);
     o.color.rgb = pow(o.color.rgb, 2.2);
     o.surface = unorm8(v.words[4]);
+    if (posed(i))
+        o.surface = float4(o.surface.r, 0.0, 1.0, 1.0);
     o.thickness = float(v.words[1] >> 16) / 32767.0;
     o.index = index;
     return o;

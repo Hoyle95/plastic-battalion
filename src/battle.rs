@@ -2,7 +2,7 @@ use crate::link::Link;
 use crate::colors::{Colors, USUAL, tints};
 use crate::scene::Scene;
 use kit::math::Vec3;
-use sim::{ARMIES, Board, Event, FALLEN, Order, Rules, Start, TICKS_PER_SECOND, UnitView, World};
+use sim::{ARMIES, Board, Event, FALLEN, MOUNTED, ONE, Order, Rules, Start, TICKS_PER_SECOND, UnitView, World};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 const TICK: f32 = 1.0 / TICKS_PER_SECOND as f32;
@@ -203,6 +203,9 @@ impl Battle {
 
     fn mark(&mut self) {
         self.chosen.resize(self.units.len(), false);
+        for u in self.board.sites.iter().filter_map(|s| s.guard) {
+            self.chosen[u as usize] = false;
+        }
         for (u, chosen) in self.units.iter_mut().zip(&mut self.chosen) {
             *chosen &= u.figure != FALLEN;
             u.army = u.army & 127 | (*chosen as u8) << 7;
@@ -227,6 +230,15 @@ impl Battle {
 
     pub fn truck(&self, i: usize) -> bool {
         self.units[i].figure & 15 == crate::scene::TRUCK && self.units[i].figure != FALLEN
+    }
+
+    pub fn posted(&self, i: usize) -> bool {
+        self.board.sites.iter().any(|s| s.guard == Some(i as u16))
+    }
+
+    pub fn lift(&self, i: usize) -> f32 {
+        let [a, b] = self.units[i].lift.map(|l| (l & !MOUNTED) as f32 / ONE as f32);
+        a + (b - a) * self.blend()
     }
 
     pub fn melting(&self, site: u16) -> usize {

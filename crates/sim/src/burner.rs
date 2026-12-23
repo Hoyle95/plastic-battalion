@@ -54,14 +54,14 @@ impl World {
         let (mut close, mut nearest) = ((NEAR_BY, ALONE), (ALARM, None));
         let (mut count, mut strong) = (0, false);
         self.threats(here, army, ALARM, &mut |u, away| {
-            if !self.ground.sees(here, self.position[u]) {
+            if !self.ground.sees(here, self.outlook(u, here)) {
                 return;
             }
             count += 1;
             if away < nearest.0 {
                 nearest = (away, Some(self.position[u]));
             }
-            if self.kind[u].class() != Class::Soldier {
+            if self.kind[u].class() != Class::Soldier || self.inside(u).is_some() {
                 strong = true;
             } else if away < close.0 {
                 close = (away, u as u16);
@@ -85,6 +85,9 @@ impl World {
         }
         let n = (target & !SITE) as usize;
         let own = self.base.board.sites[n].army == self.army_of[i];
+        if own && self.base.board.sites[n].guard.is_some() {
+            return self.dismiss(n);
+        }
         let harm = if own { 100 } else { 20 };
         if own {
             self.base.board.sites[n].melted += harm;

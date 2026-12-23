@@ -38,9 +38,13 @@ mod slot {
     pub const PICTURES: u32 = 15;
 }
 
+const BONES: usize = 10;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Globals {
+    bones: u64,
+    poses: u64,
     view_projection: Mat4,
     sun_projection: Mat4,
     eye: Vec3,
@@ -185,6 +189,8 @@ pub struct Renderer {
     reach: f32,
     stale: bool,
     instances: Buffer,
+    bones: Buffer,
+    poses: u64,
     draws: Buffer,
     template: Vec<vk::DrawIndexedIndirectCommand>,
     pub stats: Stats,
@@ -505,6 +511,9 @@ impl Renderer {
                 }
                 meshes.push(Mesh { center: mesh.center, extent: mesh.extent, lods });
             }
+            data.resize(data.len().next_multiple_of(16), 0);
+            let poses_at = data.len() as u64;
+            data.extend(include_bytes!("../assets/poses.bin"));
             let geometry_size = data.len() as u64;
             let light: &[u8] = include_bytes!("../assets/room.bin");
             let mut irradiance = [[0f32; 4]; 9];
@@ -520,6 +529,7 @@ impl Renderer {
                 lod.vertices += geometry.address;
             }
             let instances = gpu.buffer(&mut fixed, ((MAX_PROPS + MAX_UNITS + FIXTURES + MAX_PIECES) * size_of::<Instance>()) as u64, B::STORAGE_BUFFER | B::TRANSFER_DST, false)?;
+            let bones = gpu.buffer(&mut fixed, (MAX_UNITS * BONES * 32) as u64, B::STORAGE_BUFFER, false)?;
             let draws_use = B::STORAGE_BUFFER | B::INDIRECT_BUFFER | B::TRANSFER_DST | B::TRANSFER_SRC;
             let draws = gpu.buffer(&mut fixed, LISTS + (BUCKETS * MAX_UNITS * 4) as u64, draws_use, false)?;
             let template = (0..BUCKETS).map(|b| {
@@ -594,6 +604,8 @@ impl Renderer {
                 reach: 0.0,
                 stale: true,
                 instances,
+                bones,
+                poses: geometry.address + poses_at,
                 draws,
                 template,
                 stats: Stats { passes: [0.0; 7], gpu: 0.0, triangles: 0, units: 0, video_memory: 0 },
@@ -819,6 +831,8 @@ impl Renderer {
             let center = sun_right * snap(center.dot(sun_right)) + sun_up * snap(center.dot(sun_up));
             let range = 520.0;
             let globals = Globals {
+                bones: self.bones.address,
+                poses: self.poses,
                 view_projection: Mat4::perspective(FOV, aspect, NEAR) * Mat4::view(eye, forward, Vec3::UP),
                 sun_projection: Mat4::ortho(reach, range) * Mat4::view(center + sun * (range * 0.5), -sun, Vec3::UP),
                 eye,

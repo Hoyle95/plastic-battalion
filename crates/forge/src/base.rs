@@ -648,13 +648,13 @@ pub struct Brick {
 }
 
 impl Brick {
-    fn size(&self) -> Vec3 {
+    pub fn size(&self) -> Vec3 {
         vec3(self.long as f32 * 0.45 - 0.02, self.half, self.wide as f32 * 0.45 - 0.02)
     }
 
     fn shell(&self, p: Vec3, trim: f32) -> f32 {
         let half = self.size() - vec3(trim, trim, trim);
-        let round = 0.05;
+        let round = 0.02;
         match self.cut {
             Cut::Plain => cuboid(p, half, round),
             Cut::Round => cylinder_y(p, half.x, half.y, round),
@@ -671,7 +671,7 @@ impl Model for Brick {
             v - (((v + edge) / 0.9).round().clamp(0.0, n as f32 - 1.0) * 0.9 - edge)
         };
         let across = if matches!(self.cut, Cut::Roof) { p.x + 0.45 } else { near(p.x, self.long) };
-        d = smin(d, cylinder_y(vec3(across, p.y - self.half - 0.04, near(p.z, self.wide)), 0.27, 0.16, 0.05), 0.03);
+        d = smin(d, cylinder_y(vec3(across, p.y - self.half - 0.04, near(p.z, self.wide)), 0.27, 0.16, 0.02), 0.005);
         let hollow = self.shell(p, 0.13).max(p.y - self.half + 0.16);
         let below = p + vec3(0.0, 0.13, 0.0);
         let hollow = if matches!(self.cut, Cut::Roof) { hollow } else { hollow.min(self.shell(below, 0.13)) };
@@ -684,7 +684,7 @@ impl Model for Brick {
     }
 
     fn paint(&self, _: Vec3) -> (u32, Paint) {
-        moulded()
+        (0, Paint { color: [255, 255, 255], rough: 0.1, metal: 0.0, team: 1.0 })
     }
 
     fn bounds(&self) -> (Vec3, Vec3) {

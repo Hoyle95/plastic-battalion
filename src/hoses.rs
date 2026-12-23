@@ -1,7 +1,7 @@
 use crate::battle::Battle;
 use crate::bricks::Bricks;
 use crate::colors::blend;
-use crate::scene::{ARM, BLOB, GOO, HATCH, HOSE, Instance, MIXED, NOZZLE, POOL, PUFF, TALL, TORCH};
+use crate::scene::{ARM, BLOB, GOO, HATCH, HOSE, Instance, MIXED, NOZZLE, POOL, PUFF, TORCH, tall};
 use kit::math::{Quat, Vec3, vec3};
 use sim::{ARMIES, Flow, LOAD, ONE, SITE, Site, TANK};
 use std::f32::consts::PI;
@@ -142,7 +142,7 @@ impl Hoses {
                 Some(Flow::Burn(prey)) if site(prey & !SITE).is_some() => {
                     let s = site(prey & !SITE).unwrap();
                     let left = 1.0 - s.melted as f32 / s.most() as f32;
-                    flame = Some(wall(s, base, 0.4) + vec3(0.0, (TALL[s.make as usize] * left * 0.6).clamp(0.4, 2.6), 0.0));
+                    flame = Some(wall(s, base, 0.4) + vec3(0.0, (tall(s.make, s.level) * left * 0.6).clamp(0.4, 2.6), 0.0));
                     puddle = Some(tints[s.army as usize]);
                 }
                 Some(Flow::Fill(n)) if site(n).is_some() => {
@@ -155,7 +155,7 @@ impl Hoses {
                 Some(Flow::Build(n) | Flow::Empty(n)) if site(n).is_some() => {
                     let s = site(n).unwrap();
                     let ticks = s.make.plan().ticks;
-                    let top = if s.built < ticks { TALL[s.make as usize] * s.built as f32 / ticks as f32 } else { 2.0 };
+                    let top = if s.built < ticks { tall(s.make, s.level) * s.built as f32 / ticks as f32 } else { 2.0 };
                     let point = wall(s, base, 0.9);
                     let way = along(point);
                     let side = vec3(way.z, 0.0, -way.x);

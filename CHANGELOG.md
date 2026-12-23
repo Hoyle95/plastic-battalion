@@ -10,12 +10,22 @@ What changed in each version of Plastic Battalion, newest first.
 - Battles on your network show up by themselves under Join a friend. You can still type an address.
 - Melt down a building you no longer want: click it, then Melt down (Delete). A truck burns it into a pool worth half its price, then trucks collect the pool. Press it again to stop. You can't melt your last building.
 - Trucks can fight with their burner. By themselves they only go for a soldier or two close by, and drive home from anything else: tanks, crowds, or shots from far away. Right click an enemy with trucks to attack anything, buildings too.
+- Towers have three levels, and need a soldier inside to shoot. Choose a soldier and right click the tower to send them up. Click the tower to upgrade it, or to make the soldier leave (Space).
+  - **Level 1**, 80 plastic: a bare platform. The soldier has no cover, and the tower can only be damaged once it is empty.
+  - **Level 2**, 100 more: a roof and sandbags. The soldier is safe inside, and keeps fighting until the whole tower falls.
+  - **Level 3**, 150 more, once your headquarters is upgraded: armour and a mounted machine gun, deadly against soldiers.
+- Every kind of soldier fights their own way from a tower, and reaches further: grenadiers throw grenades, snipers snipe, mortars fire mortars. At level 3 they use the mounted gun instead.
 - After a battle, everyone goes back to the lobby together for another.
 - If a friend leaves in the middle of a battle, a computer takes over their army and the battle goes on.
 - Pause a battle with friends: ask with the button on the screen, in the Esc menu or with the Pause key. It stops once more than half of you agree, and anyone can end it.
 
 ### Changed
 
+- Towers are new models, with the real soldier standing in them, and cost 80 plastic instead of 120. The computer has to send soldiers up and pay for upgrades too.
+- All seven soldiers are new models, with proper faces, hands, uniforms and kit.
+- Soldiers move their arms, heads and weapons. They lower their weapons when no enemy is near, look around and stretch while they wait, and raise their weapons when a fight is close. The wobbly walk stays.
+- Grenadiers throw their grenade properly, and only hold it up in a fight. Mortar crews drop their bomb down the tube and cover their ears.
+- Toy bricks look hard and shiny, with sharp edges.
 - Trucks have a switch: Collect or Build. They start on Collect. Trucks on Build work through what you have placed, and collect when there is nothing to build. If you place something and no truck is on Build, the nearest one switches over.
 - When you run out of plastic, trucks on Build fetch some themselves and put it straight into the building, without taking it home first.
 - Trucks only use the burner on solid things. They just suck pools up.

@@ -44,6 +44,8 @@ fn turn_out(out: &mut Vec<u8>, turn: &Turn) {
             Act::Duty { what } => (10, 0, 0, what as u16),
             Act::Leave => (11, 0, 0, 0),
             Act::Burn { target } => (12, 0, 0, target),
+            Act::Enter { site } => (13, 0, 0, site),
+            Act::Out { site } => (14, 0, 0, site),
         };
         out.push(kind);
         signed(out, x);
@@ -113,6 +115,8 @@ fn turn_in(r: &mut Reader, army: u8) -> Option<Turn> {
             9 => Act::Upgrade { site: what },
             10 => Act::Duty { what: u8::try_from(what).ok()? },
             12 => Act::Burn { target: what },
+            13 => Act::Enter { site: what },
+            14 => Act::Out { site: what },
             _ => return None,
         };
         let size = r.number()? as usize;
@@ -292,6 +296,8 @@ mod tests {
             Order { army: 1, units: vec![3], act: Act::Gather { pile: 7 } },
             Order { army: 1, units: vec![3, 4], act: Act::Work { site: 8 } },
             Order { army: 1, units: vec![4], act: Act::Burn { target: 9 | sim::SITE } },
+            Order { army: 1, units: vec![2, 6], act: Act::Enter { site: 7 } },
+            Order { army: 1, units: vec![], act: Act::Out { site: 7 } },
         ];
         Turn { tick: 9, check: Some((6, 0xDEAD_BEEF_0123)), orders }
     }
@@ -311,7 +317,7 @@ mod tests {
     fn turns_survive_the_trip() {
         let data = body(&sample());
         let turn = turn(&data).unwrap();
-        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 11));
+        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 13));
         assert!(turn.orders.iter().all(|o| o.army == 1));
         assert_eq!(body(&turn), data);
     }

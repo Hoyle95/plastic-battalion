@@ -1,11 +1,14 @@
 mod base;
+mod brick;
 mod font;
 mod mesher;
 mod pixels;
 mod props;
+mod rig;
 mod room;
 mod sdf;
 mod soldier;
+mod solid;
 mod music;
 mod sound;
 
@@ -39,6 +42,60 @@ fn sculpt(name: &str, model: &dyn mesher::Model, cell: f32, targets: &[usize], f
 
 fn save(path: &str, data: &[u8]) {
     std::fs::write(Path::new("assets").join(path), data).unwrap();
+}
+
+const ARMY: [&str; 7] = ["rifleman", "charger", "grenadier", "bazooka", "gunner", "sniper", "mortar"];
+
+fn enlist(name: &str, folder: &str) {
+    let start = Instant::now();
+    let figure = solid::Figure::load(&format!("{folder}/{name}.obj"));
+    let frame = mesher::frame_of(&figure.solid(None, None));
+    let shares = [("body", 0.011, 0.52), ("head", 0.008, 0.2), ("right", 0.0075, 0.06), ("left", 0.0075, 0.06), ("weapon", 0.0085, 0.16)];
+    let mut lods: Vec<(Vec<kit::mesh::Vertex>, Vec<u16>)> = vec![Default::default(); 4];
+    for (group, cell, share) in shares {
+        let solid = figure.solid(Some(group), None);
+        let raw = mesher::surface_nets(&solid, cell);
+        let targets = [64000.0, 6000.0, 1700.0].map(|n| (n * share) as usize);
+        let pull = |p: Vec3| Some(solid.pull(p));
+        let mut done: Vec<_> = mesher::simplify(&solid, &raw, &targets).iter().map(|l| mesher::finish_in(&solid, l, cell * 0.35, 0.9, frame, &pull)).collect();
+        let bold = mesher::Bold { model: &solid, grow: 0.014 };
+        let raw = mesher::surface_nets(&bold, 0.04);
+        done.push(mesher::finish_in(&bold, &mesher::simplify(&bold, &raw, &[(760.0 * share) as usize])[0], 0.03, 0.9, frame, &pull));
+        for (lod, (vertices, indices)) in lods.iter_mut().zip(done) {
+            let first = lod.0.len() as u16;
+            lod.0.extend(vertices);
+            lod.1.extend(indices.iter().map(|i| i + first));
+        }
+    }
+    save(&format!("meshes/{name}.mesh"), &kit::mesh::write(frame.0, frame.1, &lods));
+    println!("{name}: {:?} in {:.1?}", lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>(), start.elapsed());
+}
+
+fn shatter(name: &str, folder: &str) {
+    let figure = solid::Figure::load(&format!("{folder}/{name}.obj"));
+    let rig = rig::Rig::new(name, &figure);
+    let bones = rig.ready();
+    for (piece, part) in [("legs", soldier::Part::Legs), ("chest", soldier::Part::Chest), ("head", soldier::Part::Head)] {
+        let wreck = soldier::Wreck { whole: figure.solid(None, Some(&bones)), part, skull: rig.skull(), down: rig.down() };
+        sculpt(&format!("{name}_{piece}"), &wreck, 0.024, &[7000, 1800, 600], Some(260), 0.9);
+    }
+}
+
+fn drill(folder: &str) {
+    let rigs: Vec<Vec<f32>> = std::thread::scope(|s| {
+        let jobs: Vec<_> = ARMY.map(|name| s.spawn(move || rig::Rig::new(name, &solid::Figure::load(&format!("{folder}/{name}.obj"))).pack())).into_iter().collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    let mut out = Vec::new();
+    let mut at = 2;
+    for r in &rigs {
+        out.push(at as f32);
+        at += r.len() / 4;
+    }
+    out.push(0.0);
+    out.extend(rigs.iter().flatten());
+    save("poses.bin", &out.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
+    println!("poses: {} KB", out.len() * 4 / 1024);
 }
 
 fn slab(name: &str, half: Vec3, bevel: f32, color: [u8; 3], rough: f32) {
@@ -96,6 +153,30 @@ fn shaders() {
 fn main() {
     let wanted: Vec<String> = std::env::args().skip(1).collect();
     let want = |n: &str| wanted.is_empty() || wanted.iter().any(|w| w == n);
+    if let Some(i) = wanted.iter().position(|w| w == "army") {
+        let folder = &wanted[i + 1];
+        let names = &wanted[i + 2..];
+        if names.is_empty() || names.iter().any(|n| n == "poses") {
+            drill(folder);
+        }
+        for name in ARMY.iter().filter(|n| names.is_empty() || names.iter().any(|w| w == *n) || names == ["broken"]) {
+            if names.iter().any(|n| n == "broken") {
+                shatter(name, folder);
+            } else {
+                enlist(name, folder);
+            }
+        }
+        return;
+    }
+    if let Some(i) = wanted.iter().position(|w| w == "post") {
+        let folder = &wanted[i + 1];
+        std::thread::scope(|s| {
+            for (name, cell, targets) in [("tower", 0.036, [16000, 6000, 2000]), ("tower_roof", 0.036, [26000, 9000, 3000]), ("tower_gun", 0.036, [30000, 10000, 3200]), ("mount", 0.018, [9000, 3000, 900])] {
+                s.spawn(move || sculpt(name, &solid::Figure::load(&format!("{folder}/{name}.obj")).solid(None, None), cell, &targets, Some(targets[2] / 3), 0.9));
+            }
+        });
+        return;
+    }
     if want("shaders") {
         shaders();
     }
@@ -122,13 +203,13 @@ fn main() {
     if want("soldier") {
         let targets = [24000, 6000, 1800];
         std::thread::scope(|s| {
-            s.spawn(|| sculpt("rifleman", &soldier::Soldier::rifleman(), 0.025, &targets, Some(700), 0.9));
-            s.spawn(|| sculpt("charger", &soldier::Soldier::charging(), 0.025, &targets, Some(700), 0.9));
-            s.spawn(|| sculpt("grenadier", &soldier::Soldier::throwing(), 0.025, &targets, Some(700), 0.9));
-            s.spawn(|| sculpt("bazooka", &soldier::Soldier::bazooka(), 0.025, &targets, Some(700), 0.9));
-            s.spawn(|| sculpt("gunner", &soldier::Soldier::gunner(), 0.025, &targets, Some(700), 0.9));
-            s.spawn(|| sculpt("sniper", &soldier::Soldier::sniper(), 0.025, &targets, Some(700), 0.9));
-            s.spawn(|| sculpt("mortar", &soldier::Soldier::mortar(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("../old/rifleman", &soldier::Soldier::rifleman(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("../old/charger", &soldier::Soldier::charging(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("../old/grenadier", &soldier::Soldier::throwing(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("../old/bazooka", &soldier::Soldier::bazooka(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("../old/gunner", &soldier::Soldier::gunner(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("../old/sniper", &soldier::Soldier::sniper(), 0.025, &targets, Some(700), 0.9));
+            s.spawn(|| sculpt("../old/mortar", &soldier::Soldier::mortar(), 0.025, &targets, Some(700), 0.9));
             s.spawn(|| sculpt("bomb", &soldier::Shell, 0.035, &[1600, 600, 240], Some(90), 0.5));
             s.spawn(|| sculpt("grenade", &soldier::Grenade, 0.035, &[1600, 600, 240], Some(90), 0.5));
             s.spawn(|| sculpt("puff", &soldier::Puff, 0.045, &[2400, 900, 320], Some(120), 0.6));
@@ -140,8 +221,30 @@ fn main() {
         std::thread::scope(|s| {
             for (name, pose) in [("rifleman", Soldier::rifleman as fn() -> Soldier), ("charger", Soldier::charging), ("grenadier", Soldier::throwing), ("bazooka", Soldier::bazooka), ("gunner", Soldier::gunner), ("sniper", Soldier::sniper), ("mortar", Soldier::mortar)] {
                 for (piece, part) in [("legs", Part::Legs), ("chest", Part::Chest), ("head", Part::Head)] {
-                    s.spawn(move || sculpt(&format!("{name}_{piece}"), &Broken { whole: pose(), part }, 0.032, &[5000, 1500, 600], Some(260), 0.9));
+                    s.spawn(move || sculpt(&format!("../old/{name}_{piece}"), &Broken { whole: pose(), part }, 0.032, &[5000, 1500, 600], Some(260), 0.9));
                 }
+            }
+        });
+    }
+    if want("base") || want("bricks") {
+        use base::{Brick, Cut};
+        std::thread::scope(|s| {
+            for (name, long, wide, half, cut) in [
+                ("brick", 2, 1, 0.54, Cut::Plain),
+                ("brick_single", 1, 1, 0.54, Cut::Plain),
+                ("brick_square", 2, 2, 0.54, Cut::Plain),
+                ("brick_long", 4, 2, 0.54, Cut::Plain),
+                ("brick_flat", 4, 2, 0.18, Cut::Plain),
+                ("brick_roof", 2, 2, 0.54, Cut::Roof),
+                ("brick_round", 2, 2, 0.54, Cut::Round),
+            ] {
+                s.spawn(move || {
+                    let model = Brick { long, wide, half, cut };
+                    let lods = brick::build(&model);
+                    let (center, extent) = mesher::frame_of(&model);
+                    save(&format!("meshes/{name}.mesh"), &kit::mesh::write(center, extent, &lods));
+                    println!("{name}: {:?}", lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>());
+                });
             }
         });
     }
@@ -152,7 +255,7 @@ fn main() {
             s.spawn(move || sculpt("quarters", &Quarters, 0.085, &big, Some(700), 0.9));
             s.spawn(move || sculpt("barracks", &Barracks, 0.07, &big, Some(700), 0.9));
             s.spawn(move || sculpt("depot", &Depot(Caps::new(34, 2.7, 2.4, 1.0)), 0.07, &big, Some(700), 0.9));
-            s.spawn(move || sculpt("tower", &Tower(soldier::Soldier::rifleman()), 0.055, &big, Some(800), 0.9));
+            s.spawn(move || sculpt("../old/tower", &Tower(soldier::Soldier::rifleman()), 0.055, &big, Some(800), 0.9));
             s.spawn(move || sculpt("garage", &Garage, 0.085, &big, Some(700), 0.9));
             s.spawn(move || sculpt("annex", &Annex, 0.075, &[9000, 3500, 1300], Some(500), 0.9));
             s.spawn(|| sculpt("tank", &Tank, 0.035, &[12000, 4500, 1600], Some(600), 0.9));
@@ -167,17 +270,6 @@ fn main() {
             s.spawn(|| sculpt("torch", &Torch, 0.022, &[1600, 700, 260], Some(110), 0.5));
             s.spawn(|| sculpt("hatch", &Hatch, 0.025, &[900, 400, 160], Some(70), 0.5));
             s.spawn(|| sculpt("nozzle", &Nozzle, 0.035, &[900, 400, 160], Some(80), 0.5));
-            for (name, long, wide, half, cut) in [
-                ("brick", 2, 1, 0.54, Cut::Plain),
-                ("brick_single", 1, 1, 0.54, Cut::Plain),
-                ("brick_square", 2, 2, 0.54, Cut::Plain),
-                ("brick_long", 4, 2, 0.54, Cut::Plain),
-                ("brick_flat", 4, 2, 0.18, Cut::Plain),
-                ("brick_roof", 2, 2, 0.54, Cut::Roof),
-                ("brick_round", 2, 2, 0.54, Cut::Round),
-            ] {
-                s.spawn(move || sculpt(name, &Brick { long, wide, half, cut }, 0.03, &[2600, 900, 320], Some(110), 0.6));
-            }
             s.spawn(|| sculpt("pool", &Pool, 0.025, &[1200, 500, 200], Some(90), 0.5));
             s.spawn(|| sculpt("blob", &Blob, 0.09, &[500, 200, 90], Some(50), 0.5));
             s.spawn(|| sculpt("shard", &Shard, 0.045, &[900, 400, 160], Some(80), 0.5));

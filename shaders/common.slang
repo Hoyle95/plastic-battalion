@@ -1,5 +1,14 @@
+struct Bone
+{
+    float4 turn;
+    float3 shift;
+    float size;
+};
+
 struct Globals
 {
+    Bone* bones;
+    float4* poses;
     float4x4 view_projection;
     float4x4 sun_projection;
     float3 eye;
@@ -55,6 +64,8 @@ struct Unit
     uint facing_to;
     uint stride;
     uint info;
+    uint mood;
+    uint lift;
 };
 
 struct Draw
@@ -162,6 +173,32 @@ float4 unorm8(uint v)
     return float4(v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24) / 255.0;
 }
 
+static const uint POSED = 32;
+static const uint BONES = 10;
+
+bool posed(Instance i)
+{
+    return (i.kind & POSED) != 0;
+}
+
+float3 pull(uint index, Vertex v, float3 p, bool way)
+{
+    uint word = v.words[4];
+    Bone* bones = push.globals.bones + (index - push.globals.prop_count) * BONES;
+    Bone a = bones[word >> 8 & 15];
+    Bone b = bones[word >> 12 & 15];
+    float share = float(word >> 16 & 255) / 255.0;
+    precise float3 q = rotate(a.turn, p);
+    precise float3 r = rotate(b.turn, p);
+    if (!way)
+    {
+        q = q * a.size + a.shift;
+        r = r * b.size + b.shift;
+    }
+    precise float3 o = q * share + r * (1.0 - share);
+    return o;
+}
+
 float3 mould(Instance i, float3 local)
 {
     if (i.kind >> 16 != 0)
@@ -173,6 +210,15 @@ float3 place(Instance i, float3 local)
 {
     local = mould(i, local);
     return i.position + rotate(i.rotation, local * i.scale);
+}
+
+float3 stand(uint index, Instance i, Vertex v)
+{
+    precise float3 local = vertex_local(v);
+    if (posed(i))
+        local = pull(index, v, local, false);
+    precise float3 world = place(i, local);
+    return world;
 }
 
 float grain(float2 pixel)

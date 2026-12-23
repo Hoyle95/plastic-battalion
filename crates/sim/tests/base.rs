@@ -199,7 +199,7 @@ fn trucks_keep_to_their_job() {
 
 #[test]
 fn builders_without_plastic_fetch_their_own() {
-    let mut world = begin([false; 2]);
+    let mut world = World::with_bases(&scenery(), &piles(), HOME, 5, Start { plastic: 240, ..computers([false; 2]) });
     let tower = |x: i32, z: i32| crew(&TRUCKS, Act::Build { make: Make::Tower as u8, x: x * ONE, z: z * ONE });
     world.step(&[tower(-96, 20), tower(-96, 34), tower(-96, 48), tower(-84, 34)]);
     assert_eq!(world.board().sites.len(), 6);
@@ -284,7 +284,7 @@ fn same_match_every_time() {
     let (a, b) = (play(6000), play(6000));
     println!("match {:#x}, {:?}", a.checksum(), a.board().count);
     assert_eq!(a.checksum(), b.checksum());
-    assert_eq!(a.checksum(), 0xe4a43ea929ddcd50);
+    assert_eq!(a.checksum(), 0x3026987d354b9df6);
 }
 
 #[test]

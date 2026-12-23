@@ -153,19 +153,20 @@ float4 fragment_main(Varying v) : SV_Target
     else if (item.kind != 0 && team > 0.5)
     {
         albedo = item.tint;
-        soft = 1.0;
+        float hard = v.surface.r < 0.2 ? 1.0 : 0.0;
+        soft = lerp(1.0, 0.22, hard);
         float3 p = v.local;
         float seam = p.x + 0.04 * sin(p.y * 2.3) + 0.05;
-        float ridge = exp(-seam * seam * 5200.0) * step(0.24, p.y) * detail * ((item.kind & 16) != 0 ? 0.0 : 1.0) * saturate(1.6 - fwidth(p.x) * 70.0);
+        float ridge = exp(-seam * seam * 5200.0) * step(0.24, p.y) * detail * ((item.kind & 16) != 0 || v.surface.a > 0.5 ? 0.0 : 1.0) * saturate(1.6 - fwidth(p.x) * 70.0);
         float3 own = float3(v.index % 61, v.index % 53, v.index % 47);
         float3 cell = p * 26.0 + own;
         float speckle = value_noise(cell);
         float smudge = value_noise(p * 2.1 + own * 3.0);
         float3 bend = float3(speckle, value_noise(cell + 17.3), value_noise(cell + 41.7)) - 0.5;
-        float3 local_bend = bend * 0.085 * detail + float3(sign(seam) * ridge * 0.35, 0.0, 0.0);
+        float3 local_bend = bend * lerp(0.085, 0.006, hard) * detail + float3(sign(seam) * ridge * 0.35, 0.0, 0.0);
         n = normalize(n + rotate(item.rotation, local_bend));
-        rough = clamp(0.33 + (smudge - 0.5) * 0.16 + (speckle - 0.5) * 0.06 * detail, 0.2, 0.6);
-        albedo *= 0.94 + 0.12 * smudge;
+        rough = clamp(lerp(0.33, 0.17, hard) + (smudge - 0.5) * lerp(0.16, 0.05, hard) + (speckle - 0.5) * lerp(0.06, 0.02, hard) * detail, 0.12, 0.6);
+        albedo *= 1.0 + 0.12 * (smudge - 0.5) * (1.0 - hard);
         albedo = lerp(albedo, albedo * 1.18 + 0.01, ridge * 0.6);
         float edge = saturate(baked * 1.6 - 0.75);
         albedo *= 0.86 + 0.2 * edge;
@@ -216,7 +217,7 @@ float4 fragment_main(Varying v) : SV_Target
         float3 through = lerp(exp(-v.thickness * absorb * 0.85), exp(-path * absorb * 0.85) * open, shade.z);
         float back = saturate(0.35 - nl * 0.75);
         float forward = 0.45 + 0.9 * pow(saturate(dot(-view, sun) * 0.5 + 0.5), 3.0);
-        direct += sqrt(albedo) * through * back * forward * 0.2;
+        direct += sqrt(albedo) * through * back * forward * 0.2 * soft;
     }
 
     float near_ao = screen_ao(v.clip.xy, view_depth(v.clip.z));

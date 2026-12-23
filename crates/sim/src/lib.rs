@@ -2,9 +2,11 @@ mod arms;
 mod base;
 mod burner;
 mod field;
+mod tower;
 
 pub use arms::Class;
-pub use base::{ARMIES, Board, CAP, Duty, Flow, Gun, Hose, Kind, LEVELS, LOAD, MERGE, Make, OPEN, Pile, QUEUE, SCRAP, SITE, Site, Skill, Start, TANK, UPGRADE, fits, walk, ways};
+pub use base::{ARMIES, Board, CAP, Duty, Flow, Gun, Hose, Kind, LOAD, MERGE, Make, OPEN, Pile, QUEUE, SCRAP, SITE, Site, Skill, Start, TANK, fits, walk, ways};
+pub use tower::{BEHIND, CLIMB, DECK};
 use base::Base;
 use arms::Blast;
 use field::{Field, Ground};
@@ -38,10 +40,14 @@ const CAMPS_X: i32 = 2 * HALF_X / 10 + 1;
 const CAMPS_Z: i32 = 2 * HALF_Z / 10 + 1;
 const HEALTH: i32 = 100;
 const SHOVE: i64 = 900;
+const WARY: u8 = 80;
+const DRILL: u8 = 68;
+const WINDUP: u8 = 8;
 const KICK: u8 = 7;
 
 pub const BULLET: i32 = 13 * ONE;
 pub const FALLEN: u8 = 15;
+pub const MOUNTED: u16 = 1 << 15;
 const WAYPOINTS: usize = 24;
 const ROOM: i32 = 9 * ONE;
 const APART: i64 = (25 * ONE) as i64;
@@ -101,6 +107,8 @@ pub enum Act {
     Work { site: u16 },
     Leave,
     Burn { target: u16 },
+    Enter { site: u16 },
+    Out { site: u16 },
 }
 
 #[derive(Clone)]
@@ -152,6 +160,9 @@ pub struct UnitView {
     pub gait: [u8; 2],
     pub army: u8,
     pub figure: u8,
+    pub ready: [u8; 2],
+    pub act: [u8; 2],
+    pub lift: [u16; 2],
 }
 
 struct Squad {
@@ -197,6 +208,12 @@ pub struct World {
     target: Vec<u16>,
     reload: Vec<u8>,
     kick: Vec<u8>,
+    wary: Vec<u8>,
+    ready: Vec<[u8; 2]>,
+    since: Vec<u8>,
+    act: Vec<[u8; 2]>,
+    post: Vec<u16>,
+    lift: Vec<[u16; 2]>,
     rank: Vec<u16>,
     kind: Vec<Kind>,
     based: bool,
@@ -260,6 +277,12 @@ impl World {
             target: vec![ALONE; count],
             reload: (0..count).map(|i| (i * 13 % 30) as u8).collect(),
             kick: vec![0; count],
+            wary: vec![0; count],
+            ready: vec![[0; 2]; count],
+            since: vec![255; count],
+            act: vec![[0; 2]; count],
+            post: vec![ALONE; count],
+            lift: vec![[0; 2]; count],
             rank: (0..count as u16).collect(),
             kind: vec![Kind::Soldier; count],
             based: false,
@@ -369,7 +392,7 @@ impl World {
     pub fn gift(&mut self, plastic: i32) {
         self.base.board.plastic = [plastic; ARMIES];
         for s in self.base.board.sites.iter_mut().filter(|s| s.make == Make::Quarters) {
-            s.level = LEVELS;
+            s.level = s.make.top();
             s.health = s.most();
         }
     }
@@ -478,7 +501,10 @@ impl World {
         let mut units = order.units.clone();
         units.sort_unstable();
         units.dedup();
-        units.retain(|&u| self.army_of.get(u as usize) == Some(&order.army) && self.alive[u as usize]);
+        units.retain(|&u| self.army_of.get(u as usize) == Some(&order.army) && self.alive[u as usize] && self.inside(u as usize).is_none());
+        if matches!(order.act, Act::March { .. } | Act::Hunt { .. } | Act::Halt) {
+            units.iter().for_each(|&u| self.post[u as usize] = ALONE);
+        }
         self.decree(order.army, order.act, &units);
         if units.is_empty() {
             return;
@@ -630,11 +656,12 @@ impl World {
     }
 
     fn wound(&mut self, i: usize, harm: i32, by: u16, blast: Option<[i32; 2]>) {
-        if !self.alive[i] {
+        if !self.alive[i] || self.covered(i) {
             return;
         }
         self.health[i] -= harm;
         self.kick[i] = KICK;
+        self.wary[i] = WARY;
         if self.health[i] <= 0 {
             self.alive[i] = false;
             self.release(i);
@@ -671,7 +698,7 @@ impl World {
         for n in 0..self.base.board.sites.len() {
             let site = &self.base.board.sites[n];
             let edge = site.edge(at, 0);
-            if site.alive() && self.foes(site.army, army) && length((edge[0] - at[0]) as i64, (edge[1] - at[1]) as i64) < reach {
+            if site.alive() && !site.exposed() && self.foes(site.army, army) && length((edge[0] - at[0]) as i64, (edge[1] - at[1]) as i64) < reach {
                 self.batter(n, wreck, from);
             }
         }
@@ -707,7 +734,7 @@ impl World {
     fn spot(&self, i: usize) -> u16 {
         let here = self.position[i];
         let (cx, cz) = ((here[0] + HALF_X * ONE) / CAMP, (here[1] + HALF_Z * ONE) / CAMP);
-        let arms = self.kind[i].arms();
+        let arms = self.arms(i);
         let (range, close) = (arms.range, arms.least);
         let wide = (range / CAMP as i64) as i32 + 1;
         let mut best = ALONE;
@@ -721,18 +748,58 @@ impl World {
                 let p = self.position[u as usize];
                 let (dx, dz) = ((p[0] - here[0]) as i64, (p[1] - here[1]) as i64);
                 let square = dx * dx + dz * dz;
-                let good = arms.good[self.kind[u as usize].class() as usize] as i64;
+                let fort = self.inside(u as usize).filter(|&n| self.base.board.sites[n].covered());
+                let class = if fort.is_some() { Class::Building } else { self.kind[u as usize].class() };
+                let good = arms.good[class as usize] as i64;
                 if good == 0 || square >= range * range || square < close * close {
                     continue;
                 }
                 let score = square * 100 / good + (((i as i64 * 31) ^ (u as i64 * 17)) & 63) * (1 << 20);
-                if score < least && self.ground.sees(here, p) {
+                if score < least && self.ground.sees(self.outlook(i, p), self.outlook(u as usize, here)) {
                     least = score;
-                    best = u;
+                    best = fort.map_or(u, |n| n as u16 | SITE);
                 }
             }
         }
         best
+    }
+
+    fn near(&self, i: usize) -> bool {
+        let here = self.position[i];
+        let sight = self.arms(i).range + 14 * ONE as i64;
+        let wide = (sight / CAMP as i64) as i32 + 1;
+        let (cx, cz) = ((here[0] + HALF_X * ONE) / CAMP, (here[1] + HALF_Z * ONE) / CAMP);
+        (0..ARMIES).filter(|&a| self.foes(self.army_of[i], a as u8)).any(|foe| {
+            ((cz - wide).max(0)..=(cz + wide).min(CAMPS_Z - 1)).any(|z| {
+                let from = self.camp_start[foe][((cx - wide).max(0) + z * CAMPS_X) as usize] as usize;
+                let to = self.camp_start[foe][((cx + wide).min(CAMPS_X - 1) + z * CAMPS_X + 1) as usize] as usize;
+                self.camp_units[foe][from..to].iter().any(|&u| {
+                    let p = self.position[u as usize];
+                    let (dx, dz) = ((p[0] - here[0]) as i64, (p[1] - here[1]) as i64);
+                    dx * dx + dz * dz < sight * sight
+                })
+            })
+        })
+    }
+
+    fn drill(&mut self) {
+        for i in 0..self.position.len() {
+            if !self.alive[i] || self.kind[i].class() != Class::Soldier {
+                continue;
+            }
+            self.since[i] = self.since[i].saturating_add(1);
+            let armed = self.target[i] != ALONE;
+            let wary = armed || (self.fight && (self.tick + i as u64).is_multiple_of(16) && self.near(i));
+            self.wary[i] = if wary { WARY } else { self.wary[i].saturating_sub(1) };
+            let was = self.ready[i][1];
+            self.ready[i] = [was, if self.wary[i] > 0 { was.saturating_add(75) } else { was.saturating_sub(16) }];
+            let act = match self.since[i] {
+                s if s < DRILL - WINDUP => WINDUP + s,
+                _ if armed && self.reload[i] < WINDUP && self.arms(i).blast.is_some() => WINDUP - self.reload[i],
+                _ => 0,
+            };
+            self.act[i] = [self.act[i][1], act];
+        }
     }
 
     fn shoot(&mut self) {
@@ -743,9 +810,13 @@ impl World {
             if !self.alive[i] || self.kind[i] == Kind::Truck {
                 continue;
             }
+            if self.inside(i).is_some_and(|n| !self.base.board.sites[n].manned()) {
+                self.target[i] = ALONE;
+                continue;
+            }
             let turn = self.tick + i as u64;
             let kind = self.kind[i];
-            let arms = kind.arms();
+            let arms = self.arms(i);
             let (range, close) = (arms.range, arms.least);
             let first = matches!(kind, Kind::Bazooka | Kind::Mortar) && self.based;
             let mut target = self.target[i];
@@ -757,12 +828,12 @@ impl World {
                 }
             }
             if (target == ALONE && turn.is_multiple_of(5)) || turn.is_multiple_of(40) {
-                target = if first { self.besiege(self.position[i], self.army_of[i], range, close) } else { ALONE };
+                target = if first { self.besiege(i, range, close) } else { ALONE };
                 if target == ALONE {
                     target = self.spot(i);
                 }
                 if target == ALONE && self.based && arms.good[2] > 0 {
-                    target = self.besiege(self.position[i], self.army_of[i], range, close);
+                    target = self.besiege(i, range, close);
                 }
             }
             self.target[i] = target;
@@ -791,6 +862,7 @@ impl World {
             let hit = (self.chance(100) as i64) < odds || target & SITE != 0;
             self.reload[i] = arms.reload[0] + self.chance(arms.reload[1] as u64) as u8;
             self.kick[i] = KICK;
+            self.since[i] = 0;
             if hit {
                 let class = if target & SITE != 0 { Class::Building } else { self.kind[target as usize].class() };
                 let harm = (arms.harm[0] + self.chance(arms.harm[1] as u64) as i32) * arms.good[class as usize] / 100;
@@ -802,7 +874,7 @@ impl World {
 
     fn fire(&mut self, i: usize, target: u16, aim: [i32; 2], away: i64) {
         let kind = self.kind[i];
-        let arms = kind.arms();
+        let arms = self.arms(i);
         let Some(Blast { flight, stray, .. }) = arms.blast else { return };
         let ticks = flight[0] + away / flight[1];
         let lead = if target & SITE != 0 { [0; 2] } else { self.velocity[target as usize] };
@@ -813,6 +885,7 @@ impl World {
         });
         self.reload[i] = arms.reload[0] + self.chance(arms.reload[1] as u64) as u8;
         self.kick[i] = KICK;
+        self.since[i] = 0;
         self.shells.push(Shell { due: self.tick + ticks as u64, at, from: i as u16, army: self.army_of[i], kind });
         self.events.push(Event::Lob { from: i as u16, to: at, ticks: ticks as u8, kind });
     }
@@ -838,7 +911,7 @@ impl World {
             let there = self.position[t];
             for i in 0..self.position.len() {
                 let (dx, dz) = ((self.position[i][0] - there[0]) as i64, (self.position[i][1] - there[1]) as i64);
-                let foe = self.alive[i] && self.foes(self.army_of[i], self.army_of[t]) && self.kind[i].class() == Class::Soldier;
+                let foe = self.alive[i] && self.foes(self.army_of[i], self.army_of[t]) && self.kind[i].class() == Class::Soldier && self.inside(i).is_none();
                 if foe && dx * dx + dz * dz < CRUSH * CRUSH {
                     self.wound(i, 1000, u, None);
                 }
@@ -921,9 +994,9 @@ impl World {
 
     fn sort(&mut self) {
         self.bins.fill(0);
-        for (p, alive) in self.position.iter().zip(&self.alive) {
-            if *alive {
-                let (x, z) = bin(*p);
+        for i in 0..self.position.len() {
+            if self.alive[i] && self.inside(i).is_none() {
+                let (x, z) = bin(self.position[i]);
                 self.bins[(x + z * BINS_X) as usize] += 1;
             }
         }
@@ -932,7 +1005,10 @@ impl World {
             sum += *b;
             *b = sum;
         }
-        for i in (0..self.position.len()).rev().filter(|&i| self.alive[i]) {
+        for i in (0..self.position.len()).rev() {
+            if !self.alive[i] || self.inside(i).is_some() {
+                continue;
+            }
             let (x, z) = bin(self.position[i]);
             let b = &mut self.bins[(x + z * BINS_X) as usize];
             *b -= 1;
@@ -1010,6 +1086,7 @@ impl World {
             self.shoot();
             self.crush();
         }
+        self.drill();
         if self.based {
             self.manage();
         }
@@ -1021,6 +1098,10 @@ impl World {
             let here = self.previous[i];
             if !self.alive[i] {
                 self.position[i] = here;
+                continue;
+            }
+            if self.perch(i) {
+                resting[i] = true;
                 continue;
             }
             if self.settle[i] > 0 {
@@ -1066,7 +1147,7 @@ impl World {
                 let look = unit((p[0] - here[0]) as i64, (p[1] - here[1]) as i64);
                 look[0] * wish[0] + look[1] * wish[1] > ONE * ONE / 2
             };
-            let stand = foe != ALONE && (self.bold[i] || !truck && foe & SITE == 0 && ahead());
+            let stand = foe != ALONE && self.post[i] == ALONE && (self.bold[i] || !truck && foe & SITE == 0 && ahead());
             if stand {
                 wish = [0, 0];
             }
@@ -1180,12 +1261,7 @@ impl World {
             } else {
                 self.front[i]
             };
-            let was = self.facing[i];
-            self.facing_before[i] = was;
-            let agree = (was[0] * look[0] + was[1] * look[1]) / ONE;
-            let bend = if agree < -900 { [-was[1], was[0]] } else { look };
-            let turned = unit((was[0] * 3 + bend[0]) as i64, (was[1] * 3 + bend[1]) as i64);
-            self.facing[i] = if turned == [0, 0] { was } else { turned };
+            self.turn(i, look);
 
             let s = self.stride[i][1];
             self.stride[i] = [s & 2047, (s & 2047) + travelled.min(500)];
@@ -1208,9 +1284,13 @@ impl World {
             stride: self.stride[i].map(|v| v as u16),
             gait: self.gait[i].map(|v| v as u8),
             army: self.army_of[i],
+            ready: self.ready[i],
+            act: self.act[i],
+            lift: self.lift[i].map(|l| l | if self.gunning(i) { MOUNTED } else { 0 }),
             figure: match self.kind[i] {
                 _ if !self.alive[i] => FALLEN,
                 Kind::Truck | Kind::Tank => self.kind[i].figure(i),
+                Kind::Sniper | Kind::Mortar if self.gunning(i) => Kind::Soldier.figure(1),
                 kind => kind.figure(i) | self.kick[i] << 4,
             },
         }));

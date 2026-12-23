@@ -1,5 +1,6 @@
 use crate::mesher::{Model, Paint};
 use crate::sdf::*;
+use crate::solid::Solid;
 use kit::math::{Vec3, vec3};
 
 enum Hold {
@@ -557,6 +558,44 @@ pub enum Part {
     Legs,
     Chest,
     Head,
+}
+
+pub struct Wreck {
+    pub whole: Solid,
+    pub part: Part,
+    pub skull: Vec3,
+    pub down: f32,
+}
+
+impl Model for Wreck {
+    fn distance(&self, p: Vec3) -> f32 {
+        let d = self.whole.distance(p);
+        let waist = Broken::waist(p + vec3(0.0, self.down, 0.0));
+        let neck = self.skull.y - 0.43 + noise(vec3(p.x * 5.0, 4.0, p.z * 5.0)) * 0.06 - p.y;
+        let skull = smax((p - self.skull).length() - 0.52, neck, 0.02);
+        match self.part {
+            Part::Legs => smax(d, waist, 0.03),
+            Part::Chest => smax(smax(d, -waist, 0.03), -skull, 0.03),
+            Part::Head => smax(d, skull, 0.03),
+        }
+    }
+
+    fn paint(&self, p: Vec3) -> (u32, Paint) {
+        self.whole.paint(p)
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        let (low, high) = self.whole.bounds();
+        match self.part {
+            Part::Legs => (low, vec3(high.x, 2.95 - self.down, high.z)),
+            Part::Chest => (vec3(low.x, 2.45 - self.down, low.z), high),
+            Part::Head => (self.skull - vec3(0.6, 0.6, 0.6), self.skull + vec3(0.6, 0.6, 0.6)),
+        }
+    }
+
+    fn exact(&self) -> bool {
+        true
+    }
 }
 
 pub struct Broken {

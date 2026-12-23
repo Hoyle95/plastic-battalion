@@ -15,6 +15,9 @@ pub trait Model: Sync {
     fn distance(&self, p: Vec3) -> f32;
     fn paint(&self, p: Vec3) -> (u32, Paint);
     fn bounds(&self) -> (Vec3, Vec3);
+    fn exact(&self) -> bool {
+        false
+    }
 }
 
 pub struct Bold<'a> {
@@ -31,6 +34,9 @@ impl Model for Bold<'_> {
     }
     fn bounds(&self) -> (Vec3, Vec3) {
         self.model.bounds()
+    }
+    fn exact(&self) -> bool {
+        self.model.exact()
     }
 }
 
@@ -49,6 +55,8 @@ pub fn gradient(m: &dyn Model, p: Vec3, e: f32) -> Vec3 {
     .normalize()
 }
 
+const BLOCK: usize = 8;
+
 pub fn surface_nets(m: &dyn Model, cell: f32) -> Raw {
     let (lo, hi) = m.bounds();
     let size = hi - lo;
@@ -60,6 +68,19 @@ pub fn surface_nets(m: &dyn Model, cell: f32) -> Raw {
     std::thread::scope(|s| {
         for (t, chunk) in field.chunks_mut(slabs * stride[2]).enumerate() {
             s.spawn(move || {
+                let at = |x: usize, y: usize, z: usize| lo + vec3(x as f32, y as f32, z as f32) * cell;
+                if m.exact() {
+                    let deep = chunk.len() / stride[2];
+                    for (z0, y0, x0) in (0..deep).step_by(BLOCK).flat_map(|z| (0..n[1]).step_by(BLOCK).flat_map(move |y| (0..n[0]).step_by(BLOCK).map(move |x| (z, y, x)))) {
+                        let middle = at(x0, y0, z0 + t * slabs) + vec3(1.0, 1.0, 1.0) * (cell * BLOCK as f32 * 0.5);
+                        let whole = m.distance(middle);
+                        let far = whole.abs() > cell * (BLOCK as f32 * 0.87 + 2.0);
+                        for (z, y, x) in (z0..(z0 + BLOCK).min(deep)).flat_map(|z| (y0..(y0 + BLOCK).min(n[1])).flat_map(move |y| (x0..(x0 + BLOCK).min(n[0])).map(move |x| (z, y, x)))) {
+                            chunk[x + y * stride[1] + z * stride[2]] = if far { whole } else { m.distance(at(x, y, z + t * slabs)) };
+                        }
+                    }
+                    return;
+                }
                 for (i, v) in chunk.iter_mut().enumerate() {
                     let z = i / stride[2] + t * slabs;
                     let y = i % stride[2] / n[0];
@@ -340,7 +361,7 @@ pub fn simplify(m: &dyn Model, raw: &Raw, targets: &[usize]) -> Vec<Raw> {
     out
 }
 
-fn occlusion(m: &dyn Model, p: Vec3, n: Vec3, reach: f32) -> f32 {
+pub fn occlusion(m: &dyn Model, p: Vec3, n: Vec3, reach: f32) -> f32 {
     let side = if n.y.abs() < 0.9 { Vec3::UP } else { vec3(1.0, 0.0, 0.0) };
     let t = side.cross(n).normalize();
     let b = n.cross(t);
@@ -368,7 +389,7 @@ fn occlusion(m: &dyn Model, p: Vec3, n: Vec3, reach: f32) -> f32 {
     open / total
 }
 
-fn thickness(m: &dyn Model, p: Vec3, n: Vec3, reach: f32) -> f32 {
+pub fn thickness(m: &dyn Model, p: Vec3, n: Vec3, reach: f32) -> f32 {
     let side = if n.y.abs() < 0.9 { Vec3::UP } else { vec3(1.0, 0.0, 0.0) };
     let t = side.cross(n).normalize();
     let b = n.cross(t);
@@ -396,7 +417,10 @@ pub fn frame_of(m: &dyn Model) -> (Vec3, f32) {
 }
 
 pub fn finish(m: &dyn Model, lod: &Raw, detail: f32, reach: f32) -> (Vec<Vertex>, Vec<u16>) {
-    let (center, extent) = frame_of(m);
+    finish_in(m, lod, detail, reach, frame_of(m), &|_| None)
+}
+
+pub fn finish_in(m: &dyn Model, lod: &Raw, detail: f32, reach: f32, (center, extent): (Vec3, f32), pull: &(dyn Fn(Vec3) -> Option<[u8; 2]> + Sync)) -> (Vec<Vertex>, Vec<u16>) {
     let threads = std::thread::available_parallelism().map_or(4, |v| v.get());
     let mut vertices = vec![Vertex::default(); lod.positions.len()];
     assert!(vertices.len() < 65536);
@@ -413,7 +437,10 @@ pub fn finish(m: &dyn Model, lod: &Raw, detail: f32, reach: f32) -> (Vec<Vertex>
                     v.thickness = (thickness(m, p, n, 2.0) * 32767.0) as u16;
                     v.normal = encode_normal(n);
                     v.color = [paint.color[0], paint.color[1], paint.color[2], (ao * 255.0) as u8];
-                    v.surface = [(paint.rough * 255.0) as u8, (paint.metal * 255.0) as u8, (paint.team * 255.0) as u8, 0];
+                    v.surface = [(paint.rough * 255.0) as u8, (paint.metal * 255.0) as u8, (paint.team * 255.0) as u8, m.exact() as u8 * 255];
+                    if let Some([bones, share]) = pull(p) {
+                        v.surface = [(paint.rough * 255.0) as u8, bones, share, 255];
+                    }
                 }
             });
         }
