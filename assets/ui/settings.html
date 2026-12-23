@@ -36,6 +36,9 @@
       <button class="step" action="sound:step 1">+</button>
       <input type="number" min="0" max="100" step="5" value="{sound.volume}" action="sound:volume"/>
       <button class="mute {sound.state}" action="sound:mute">{sound.button}</button>
+    </div>
+    <div class="row">
+      <span class="does small">Music in the menus</span>
       <button class="mute {music.state}" action="sound:music">{music.button}</button>
     </div>
     <div class="part stamp">Keys</div>

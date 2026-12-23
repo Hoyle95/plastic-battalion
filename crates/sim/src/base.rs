@@ -596,6 +596,7 @@ impl World {
         self.kick.push(0);
         self.sorted.push(0);
         self.packed.push([0; 2]);
+        self.drift.push([0; 2]);
         for list in &mut self.camp_units {
             list.push(0);
         }

@@ -28,6 +28,7 @@ pub enum Deed {
     Upgrade,
     Duty(usize),
     Again,
+    Pause,
     Keys,
     Stats,
     Vsync,
@@ -50,7 +51,7 @@ const fn entry(deed: Deed, name: &'static str, label: &'static str, tab: usize, 
     Entry { deed, name, label, tab, usual }
 }
 
-pub const COUNT: usize = 47;
+pub const COUNT: usize = 48;
 pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Up, "camera:up", "Move up", 0, "W, Up"),
     entry(Deed::Down, "camera:down", "Move down", 0, "S, Down"),
@@ -88,6 +89,7 @@ pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Train(5), "train:mortar", "Make a mortar", 2, "P"),
     entry(Deed::Undo, "cancel", "Cancel one", 2, "G"),
     entry(Deed::Again, "battle:new", "Play again, once it is over", 3, "Return"),
+    entry(Deed::Pause, "battle:pause", "Ask a friend for a pause", 3, "Pause"),
     entry(Deed::Keys, "screen:keys", "Change the keys", 3, "K, F1"),
     entry(Deed::Stats, "screen:stats", "Stats", 3, "F3"),
     entry(Deed::Vsync, "screen:vsync", "Vsync", 3, "Ctrl+F2"),

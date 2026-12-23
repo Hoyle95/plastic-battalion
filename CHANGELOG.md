@@ -2,6 +2,18 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
+## 0.7.0-pre-alpha (not released yet)
+
+### Added
+
+- Pause a battle with a friend: ask with the button on the screen, in the Esc menu or with the Pause key. It stops for both once your friend agrees, and either of you can end it.
+
+### Changed
+
+- Soldiers stop and shoot when they meet an enemy on their way, instead of running into them. Send them away and they still run.
+- Soldiers look ahead and step around each other, and swap places instead of pushing when they line up.
+- It is easy to see when the sound is off: the Mute buttons for sound and music stay pressed in, red and marked Muted, and the menu shows one too until you turn the sound on.
+
 ## 0.6.0-pre-alpha (2026-12-23)
 
 ### Added

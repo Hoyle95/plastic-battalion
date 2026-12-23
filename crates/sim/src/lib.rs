@@ -15,9 +15,12 @@ pub const HALF_Z: i32 = 90;
 pub const MAX_UNITS: usize = 16384;
 pub const SPACING: i32 = 2662;
 
-const SQUEEZE: i32 = 1000;
+const SQUEEZE: i32 = 1435;
+const LOOK: i32 = 6 * ONE;
+const BODY: i64 = 2600;
 const SETTLE: u8 = 60;
 const EDGE: i32 = 2 * ONE;
+const SWAP: i64 = 600;
 const SPEED: i32 = 400;
 const DRIVE: i32 = 640;
 const ROLL: i32 = 340;
@@ -203,6 +206,7 @@ pub struct World {
     bins: Vec<u32>,
     sorted: Vec<u32>,
     packed: Vec<[i32; 2]>,
+    drift: Vec<[i32; 2]>,
 }
 
 fn length(x: i64, z: i64) -> i64 {
@@ -265,6 +269,7 @@ impl World {
             bins: vec![0; (BINS_X * BINS_Z + 1) as usize],
             sorted: vec![0; count],
             packed: vec![[0; 2]; count],
+            drift: vec![[0; 2]; count],
         };
         world.base.board.team = [0, 1, 2, 3];
         for i in 0..WAYPOINTS {
@@ -930,8 +935,64 @@ impl World {
             *b -= 1;
             self.sorted[*b as usize] = i as u32;
             self.packed[*b as usize] = self.position[i];
+            self.drift[*b as usize] = self.velocity[i];
             self.rest_packed[*b as usize] = self.rest[i];
         }
+    }
+
+    fn trade(&mut self, i: usize, here: [i32; 2]) {
+        let away = |a: [i32; 2], b: [i32; 2]| length((a[0] - b[0]) as i64, (a[1] - b[1]) as i64);
+        let mine = self.aim[i];
+        let far = away(here, mine);
+        if self.squad_of[i] != ALONE || self.kind[i].class() == Class::Vehicle || !(ONE as i64..NEAR).contains(&far) {
+            return;
+        }
+        let (bx, bz) = bin(here);
+        for z in (bz - 1).max(0)..=(bz + 1).min(BINS_Z - 1) {
+            let from = self.bins[((bx - 1).max(0) + z * BINS_X) as usize] as usize;
+            let to = self.bins[((bx + 1).min(BINS_X - 1) + z * BINS_X + 1) as usize] as usize;
+            for k in from..to {
+                let (u, there) = (self.sorted[k] as usize, self.packed[k]);
+                if u == i || self.route[u] != self.route[i] || self.squad_of[u] != ALONE || self.settle[u] > 0 || self.kind[u].class() == Class::Vehicle {
+                    continue;
+                }
+                let theirs = self.aim[u];
+                if away(here, theirs) + away(there, mine) + SWAP < far + away(there, theirs) {
+                    self.aim.swap(i, u);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn dodge(&self, i: usize, here: [i32; 2], wish: [i32; 2], hand: i64) -> [i32; 2] {
+        let one = ONE as i64;
+        let (wx, wz) = (wish[0] as i64, wish[1] as i64);
+        let reach = |k: usize, side: i32| {
+            let end = here[k] + (wish[k] as i64 * LOOK as i64 / one) as i32;
+            if side < 0 { here[k].min(end) - BODY as i32 } else { here[k].max(end) + BODY as i32 }
+        };
+        let (low, high) = (bin([reach(0, -1), reach(1, -1)]), bin([reach(0, 1), reach(1, 1)]));
+        let mut turn = 0;
+        for z in low.1..=high.1 {
+            let (from, to) = (self.bins[(low.0 + z * BINS_X) as usize], self.bins[(high.0 + z * BINS_X + 1) as usize]);
+            for k in from as usize..to as usize {
+                let (dx, dz) = ((self.packed[k][0] - here[0]) as i64, (self.packed[k][1] - here[1]) as i64);
+                let ahead = (dx * wx + dz * wz) / one;
+                let side = (dz * wx - dx * wz) / one;
+                if ahead <= 0 || ahead >= LOOK as i64 || side.abs() >= BODY || self.sorted[k] as usize == i {
+                    continue;
+                }
+                let along = (self.drift[k][0] as i64 * wx + self.drift[k][1] as i64 * wz) / one;
+                if along > SPEED as i64 / 2 || self.route[self.sorted[k] as usize] == self.route[i] {
+                    continue;
+                }
+                let way = if side == 0 { hand } else { -side.signum() };
+                turn += way * (BODY - side.abs()) * (LOOK as i64 - ahead) / LOOK as i64;
+            }
+        }
+        let turn = (turn * 2).clamp(-one, one);
+        unit(wx - wz * turn / one, wz + wx * turn / one)
     }
 
     pub fn step(&mut self, orders: &[Order]) {
@@ -968,6 +1029,9 @@ impl World {
                 self.aim[i] = here;
                 self.blind[i] = 0;
             }
+            if led && (self.tick + i as u64).is_multiple_of(4) {
+                self.trade(i, here);
+            }
             let aim = self.aim[i];
             let (ax, az) = ((aim[0] - here[0]) as i64, (aim[1] - here[1]) as i64);
             let far = length(ax, az);
@@ -994,7 +1058,12 @@ impl World {
                 Kind::Tank => ROLL,
                 _ => SPEED,
             };
-            let stand = self.bold[i] && foe != ALONE;
+            let ahead = || {
+                let p = self.previous[foe as usize];
+                let look = unit((p[0] - here[0]) as i64, (p[1] - here[1]) as i64);
+                look[0] * wish[0] + look[1] * wish[1] > ONE * ONE / 2
+            };
+            let stand = foe != ALONE && (self.bold[i] || !truck && foe & SITE == 0 && ahead());
             if stand {
                 wish = [0, 0];
             }
@@ -1002,6 +1071,9 @@ impl World {
             let pace = pace * (960 + (self.rank[i] as i64 * 37) % 128) / one;
 
             let (bx, bz) = bin(here);
+            if !truck && wish != [0, 0] && far > LOOK as i64 {
+                wish = self.dodge(i, here, wish, hand);
+            }
             let mut push = [0i64; 2];
             let mut walls = [[0i32; 2]; 8];
             let mut wall_count = 0;

@@ -532,7 +532,7 @@ mod tests {
         let mut mods = place.load(&mut screen);
         open(&mods, &mut screen);
         let [x, y, w, h] = screen.ui.place("list").unwrap();
-        let at = [x + w * 0.5, y + h * 0.5];
+        let at = [x + w * 0.5, y + h * 0.5 + 12.0];
         (0..5).for_each(|_| assert!(screen.ui.wheel(at, [0.0, -1.0])));
         open(&mods, &mut screen);
         let ui::Hit::Action(name) = screen.ui.hit(at) else { panic!() };

@@ -101,7 +101,7 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .choice.first { height: 54px; font-size: 24px; background: var(--button-on); }
 .choice.first:hover { background: #998b45; }
 #settings { width: 640px; padding: 6px 10px 9px 10px; display: flex; flex-direction: column; gap: 8px; }
-#list { height: 254px; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 5px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+#list { height: 220px; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 5px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
 .mod { height: 52px; justify-content: start; padding: 0 14px; gap: 14px; }
 .mod:active { padding: 0 14px; }
 .mod .small { color: #b7c0a8; }
@@ -120,7 +120,10 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .row .step:active { padding: 1px 0 0 1px; }
 .row input { width: 66px; text-align: right; }
 .row button { min-width: 34px; }
-.row .mute { width: 92px; }
+.row .mute { width: 92px; height: 28px; }
+.mute.off { padding: 2px 0 0 2px; background: #7c2f20; color: #f0d8d0; border-color: #35120b #b5604e #b5604e #35120b; }
+.mute.off:hover { background: #8f3a29; }
+#silent { height: 32px; }
 #lobby { width: 860px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 #join { width: 500px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 #benchmark { width: 640px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
