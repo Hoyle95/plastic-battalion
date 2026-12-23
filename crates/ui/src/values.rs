@@ -42,6 +42,17 @@ impl Values {
         self.changed |= store(&mut self.flat, name, if value { "yes" } else { "" });
     }
 
+    pub(crate) fn kept(&self, name: &str) -> Option<&str> {
+        self.flat.iter().find(|f| f.0.strip_prefix("field.") == Some(name)).map(|f| f.1.as_str())
+    }
+
+    pub(crate) fn keep(&mut self, name: &str, value: &str) {
+        let known = self.kept(name).is_some();
+        if known || name.len() <= 60 && self.flat.iter().filter(|f| f.0.starts_with("field.")).count() < 256 {
+            self.changed |= store(&mut self.flat, &format!("field.{name}"), value) && known;
+        }
+    }
+
     pub fn rows(&mut self, list: &str, count: usize) {
         let at = self.lists.iter().position(|l| l.name == list).unwrap_or_else(|| {
             self.lists.push(List { name: list.to_string(), count: 0, rows: Vec::new() });
@@ -64,7 +75,7 @@ impl Values {
         }
     }
 
-    pub(crate) fn list(&self, name: &str) -> Option<(usize, usize)> {
+    pub fn list(&self, name: &str) -> Option<(usize, usize)> {
         self.lists.iter().position(|l| l.name == name).map(|n| (n, self.lists[n].count))
     }
 

@@ -20,8 +20,13 @@ pub enum Deed {
     Halt,
     Group(usize),
     Build(usize),
-    Train,
+    Train(usize),
+    Mute,
+    Louder,
+    Quieter,
     Undo,
+    Upgrade,
+    Duty(usize),
     Again,
     Army(usize),
     Host,
@@ -32,6 +37,7 @@ pub enum Deed {
     Benchmark,
     Full,
     Screenshot,
+    Hide,
     Plain,
 }
 
@@ -47,7 +53,7 @@ const fn entry(deed: Deed, name: &'static str, label: &'static str, tab: usize, 
     Entry { deed, name, label, tab, usual }
 }
 
-pub const COUNT: usize = 40;
+pub const COUNT: usize = 53;
 pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Up, "camera:up", "Move up", 0, "W, Up"),
     entry(Deed::Down, "camera:down", "Move down", 0, "S, Down"),
@@ -73,7 +79,16 @@ pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Build(1), "build:depot", "Build a depot", 2, "X"),
     entry(Deed::Build(2), "build:tower", "Build a tower", 2, "C"),
     entry(Deed::Build(3), "build:headquarters", "Build a headquarters", 2, "V"),
-    entry(Deed::Train, "train", "Make a soldier or truck", 2, "T"),
+    entry(Deed::Build(4), "build:garage", "Build a garage", 2, "B"),
+    entry(Deed::Upgrade, "upgrade", "Upgrade the headquarters", 2, "J"),
+    entry(Deed::Duty(1), "truck:collect", "Trucks collect first", 2, "N"),
+    entry(Deed::Duty(2), "truck:build", "Trucks build first", 2, "L"),
+    entry(Deed::Train(0), "train", "Make a soldier, truck or tank", 2, "T"),
+    entry(Deed::Train(1), "train:grenadier", "Make a grenadier", 2, "Y"),
+    entry(Deed::Train(2), "train:bazooka", "Make a bazooka", 2, "U"),
+    entry(Deed::Train(3), "train:gunner", "Make a machine gunner", 2, "I"),
+    entry(Deed::Train(4), "train:sniper", "Make a sniper", 2, "O"),
+    entry(Deed::Train(5), "train:mortar", "Make a mortar", 2, "P"),
     entry(Deed::Undo, "cancel", "Cancel one", 2, "G"),
     entry(Deed::Again, "battle:new", "New battle, once it is over", 3, "Return"),
     entry(Deed::Host, "battle:host", "Host a friend", 3, "F9"),
@@ -82,19 +97,26 @@ pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Army(1), "battle:1000", "Battle with 1,000", 3, "F6"),
     entry(Deed::Army(2), "battle:2500", "Battle with 2,500", 3, "F7"),
     entry(Deed::Army(3), "battle:5000", "Battle with 5,000", 3, "F8"),
-    entry(Deed::Keys, "screen:keys", "Change the keys", 4, "K"),
-    entry(Deed::Stats, "screen:stats", "Stats", 4, "F1"),
-    entry(Deed::Vsync, "screen:vsync", "Vsync", 4, "F2"),
-    entry(Deed::Benchmark, "screen:benchmark", "Benchmark", 4, "F3"),
+    entry(Deed::Keys, "screen:keys", "Change the keys", 4, "K, F1"),
+    entry(Deed::Stats, "screen:stats", "Stats", 4, "F3"),
+    entry(Deed::Vsync, "screen:vsync", "Vsync", 4, "Ctrl+F2"),
+    entry(Deed::Benchmark, "screen:benchmark", "Benchmark", 4, "Ctrl+F3"),
+    entry(Deed::Mute, "sound:mute", "Sound on or off", 4, "M"),
+    entry(Deed::Louder, "sound:up", "Louder", 4, "="),
+    entry(Deed::Quieter, "sound:down", "Quieter", 4, "-"),
     entry(Deed::Full, "screen:full", "Full screen", 4, "F11"),
-    entry(Deed::Screenshot, "screen:screenshot", "Screenshot", 4, "F12"),
+    entry(Deed::Screenshot, "screen:screenshot", "Screenshot", 4, "F2"),
+    entry(Deed::Hide, "screen:hide", "Hide everything on the screen", 4, "Alt+Z"),
     entry(Deed::Plain, "screen:built-in", "Built-in look, no mod", 4, "F4"),
 ];
+
+const MOVED: [(&str, &str); 5] = [("screen:keys", "K"), ("screen:stats", "F1"), ("screen:vsync", "F2"), ("screen:benchmark", "F3"), ("screen:screenshot", "F12")];
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Bind {
     pub code: SDL_Scancode,
     pub ctrl: bool,
+    pub alt: bool,
 }
 
 impl std::fmt::Debug for Bind {
@@ -114,25 +136,29 @@ impl Bind {
     }
 
     fn read(from: &str) -> Option<Bind> {
-        let (ctrl, name) = match from.get(..5) {
-            Some(start) if start.eq_ignore_ascii_case("ctrl+") => (true, from[5..].trim()),
-            _ => (false, from),
-        };
+        let after = |start: &str| from.get(..start.len()).filter(|s| s.eq_ignore_ascii_case(start)).map(|s| from[s.len()..].trim());
+        let (ctrl, alt) = (after("ctrl+"), after("alt+"));
+        let name = ctrl.or(alt).unwrap_or(from);
+        let (ctrl, alt) = (ctrl.is_some(), alt.is_some());
         let name = CString::new(if name.eq_ignore_ascii_case("comma") { "," } else { name }).ok()?;
         let code = unsafe { SDL_GetScancodeFromName(name.as_ptr()) };
-        Self::usable(code).then_some(Bind { code, ctrl })
+        Self::usable(code).then_some(Bind { code, ctrl, alt })
+    }
+
+    fn held(self) -> &'static str {
+        if self.ctrl { "Ctrl+" } else if self.alt { "Alt+" } else { "" }
     }
 
     fn write(self) -> String {
         let name = text(unsafe { SDL_GetScancodeName(self.code) });
-        format!("{}{}", if self.ctrl { "Ctrl+" } else { "" }, if name == "," { "Comma" } else { &name })
+        format!("{}{}", self.held(), if name == "," { "Comma" } else { &name })
     }
 
     fn show(self) -> String {
         let plain = text(unsafe { SDL_GetScancodeName(self.code) });
         let own = text(unsafe { SDL_GetKeyName(SDL_GetKeyFromScancode(self.code, SDL_KMOD_NONE, false)) });
         let name = if own.is_empty() || !own.is_ascii() { plain } else { own };
-        format!("{}{}", if self.ctrl { "Ctrl+" } else { "" }, if name == "Return" { "Enter" } else { &name })
+        format!("{}{}", self.held(), if name == "Return" { "Enter" } else { &name })
     }
 }
 
@@ -200,6 +226,7 @@ impl Keys {
 
     fn read(&mut self, text: &str) -> Vec<String> {
         let mut problems = Vec::new();
+        let older = !text.contains("screen:hide");
         for (n, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -211,6 +238,9 @@ impl Keys {
                 continue;
             };
             let name = name.trim();
+            if older && MOVED.contains(&(name, list.trim())) {
+                continue;
+            }
             match named(name) {
                 Some(deed) => {
                     let mut wrong = false;
@@ -230,7 +260,7 @@ impl Keys {
     }
 
     fn write(&self) -> String {
-        let mut out = String::from("# The keys for Plastic Battalion. Each action can have two, with a comma between them, or none.\n# Letters are named by their place on a US keyboard. Put Ctrl+ in front to hold Ctrl as well.\n");
+        let mut out = String::from("# The keys for Plastic Battalion. Each action can have two, with a comma between them, or none.\n# Letters are named by their place on a US keyboard. Put Ctrl+ or Alt+ in front to hold that as well.\n");
         let mut tab = usize::MAX;
         for (e, binds) in ENTRIES.iter().zip(&self.binds) {
             if e.tab != tab {
@@ -281,18 +311,18 @@ impl Keys {
         }
         let sizes: Vec<Option<Bind>> = (0..4).map(|n| self.binds[index(Deed::Army(n))][0]).collect();
         let first = sizes[0].map_or(0, |b| b.code.0);
-        let row = sizes.iter().enumerate().all(|(n, b)| b.is_some_and(|b| !b.ctrl && b.code.0 == first + n as i32));
+        let row = sizes.iter().enumerate().all(|(n, b)| b.is_some_and(|b| !b.ctrl && !b.alt && b.code.0 == first + n as i32));
         let low = self.first(Deed::Army(0));
         self.sizes = if row { format!("{low}-{}", self.first(Deed::Army(3))) } else { low.to_string() };
     }
 
-    pub fn find(&self, code: SDL_Scancode, ctrl: bool) -> Option<Deed> {
-        let at = |ctrl| self.binds.iter().position(|b| b.contains(&Some(Bind { code, ctrl })));
+    pub fn find(&self, code: SDL_Scancode, ctrl: bool, alt: bool) -> Option<Deed> {
+        let at = |ctrl| self.binds.iter().position(|b| b.contains(&Some(Bind { code, ctrl, alt })));
         at(ctrl).or_else(|| at(false)).map(|n| ENTRIES[n].deed)
     }
 
     pub fn held(&self, deed: Deed, ctrl: bool, down: impl Fn(SDL_Scancode) -> bool) -> f32 {
-        let on = self.binds[index(deed)].iter().flatten().any(|b| down(b.code) && self.find(b.code, ctrl) == Some(deed));
+        let on = self.binds[index(deed)].iter().flatten().any(|b| !b.alt && down(b.code) && self.find(b.code, ctrl, false) == Some(deed));
         on as i32 as f32
     }
 
@@ -301,7 +331,8 @@ impl Keys {
         if bind.is_some() {
             own.iter_mut().filter(|b| **b == bind).for_each(|b| *b = None);
         }
-        own[slot] = bind.map(|b| Bind { ctrl: b.ctrl && !matches!(ENTRIES[entry].deed, Deed::Group(_)), ..b });
+        let group = matches!(ENTRIES[entry].deed, Deed::Group(_));
+        own[slot] = bind.map(|b| Bind { ctrl: b.ctrl && !group, alt: b.alt && !group, ..b });
         self.refresh();
     }
 
@@ -368,23 +399,32 @@ mod tests {
     #[test]
     fn a_saved_file_reads_back_the_same() {
         let mut keys = Keys::usual();
-        for (n, name) in [",", "=", "-", "#", ";", "Keypad +", "Ctrl+Comma", "Ctrl+Space", "Page Up"].iter().enumerate() {
+        for (n, name) in [",", "=", "-", "#", ";", "Keypad +", "Ctrl+Comma", "Alt+Comma", "Ctrl+Space", "Page Up"].iter().enumerate() {
             let found = Bind::read(name).or_else(|| Bind::read(&name.replace(' ', "")));
             keys.set(n, 1, Some(found.unwrap_or_else(|| panic!("{name}"))));
         }
-        keys.set(10, 0, None);
+        keys.set(12, 0, None);
         let mut other = Keys::usual();
         assert_eq!(other.read(&keys.write()), Vec::<String>::new());
         assert_eq!(other.binds, keys.binds);
     }
 
     #[test]
+    fn an_older_file_gets_the_keys_that_moved() {
+        let mut keys = Keys::usual();
+        assert!(keys.read("screen:stats = F1\nscreen:screenshot = F12\nscreen:vsync = V\nscreen:keys = K").is_empty());
+        assert_eq!([Deed::Stats, Deed::Screenshot, Deed::Vsync].map(|d| keys.first(d)), ["F3", "F2", "V"]);
+        assert!(keys.read("screen:hide = Alt+Z\nscreen:stats = F1").is_empty());
+        assert_eq!(keys.first(Deed::Stats), "F1");
+    }
+
+    #[test]
     fn mistakes_name_their_line_and_change_nothing() {
         let mut keys = Keys::usual();
-        let problems = keys.read("# hello\ntrain = B\nbuild:castle = Z\nscreen:stats\narmy:stop = Banana\ncancel = Escape\nbattle:host =\ncamera:up = I, O, P");
+        let problems = keys.read("# hello\ntrain = N\nbuild:castle = Z\nscreen:stats\narmy:stop = Banana\ncancel = Escape\nbattle:host =\ncamera:up = I, O, P");
         let lines: Vec<&str> = problems.iter().map(|p| p.split(':').next().unwrap()).collect();
         assert_eq!(lines, ["keys.txt, line 3", "keys.txt, line 4", "keys.txt, line 5", "keys.txt, line 6", "keys.txt, line 8"]);
-        assert_eq!(keys.first(Deed::Train), "B");
+        assert_eq!(keys.first(Deed::Train(0)), "N");
         assert_eq!(keys.first(Deed::Halt), "H");
         assert_eq!(keys.first(Deed::Undo), "G");
         assert_eq!(keys.first(Deed::Host), "");
@@ -408,9 +448,13 @@ mod tests {
     #[test]
     fn ctrl_falls_back_to_the_plain_key() {
         let keys = Keys::usual();
-        assert_eq!(keys.find(SDL_SCANCODE_A, true), Some(Deed::Everyone));
-        assert_eq!(keys.find(SDL_SCANCODE_A, false), Some(Deed::Left));
-        assert_eq!(keys.find(SDL_SCANCODE_3, true), Some(Deed::Group(2)));
+        assert_eq!(keys.find(SDL_SCANCODE_A, true, false), Some(Deed::Everyone));
+        assert_eq!(keys.find(SDL_SCANCODE_A, false, false), Some(Deed::Left));
+        assert_eq!(keys.find(SDL_SCANCODE_3, true, false), Some(Deed::Group(2)));
+        assert_eq!(keys.find(SDL_SCANCODE_Z, false, true), Some(Deed::Hide));
+        assert_eq!(keys.find(SDL_SCANCODE_Z, false, false), Some(Deed::Build(0)));
+        assert_eq!(keys.find(SDL_SCANCODE_F3, true, false), Some(Deed::Benchmark));
+        assert_eq!(keys.find(SDL_SCANCODE_W, false, true), None);
         assert_eq!(keys.held(Deed::Left, true, |c| c == SDL_SCANCODE_A), 0.0);
         assert_eq!(keys.held(Deed::Left, false, |c| c == SDL_SCANCODE_A), 1.0);
         assert_eq!(keys.held(Deed::Left, true, |c| c == SDL_SCANCODE_LEFT), 1.0);
@@ -419,12 +463,12 @@ mod tests {
     #[test]
     fn clashes_are_noticed() {
         let mut keys = Keys::usual();
-        let (train, stop) = (index(Deed::Train), index(Deed::Halt));
+        let (train, stop) = (index(Deed::Train(0)), index(Deed::Halt));
         keys.set(train, 0, Some(bind("H")));
         assert!(keys.clash(train, 0) && keys.clash(stop, 0) && keys.troubled(1) && keys.troubled(2) && !keys.troubled(0));
         assert!(keys.warning.starts_with("H is used twice, and only \"Stop\""), "{}", keys.warning);
         keys.set(train, 0, Some(bind("Ctrl+1")));
-        assert_eq!(keys.warning, "Ctrl+1 is used by \"Make a soldier or truck\", so \"Group 1\" can't be saved with it");
+        assert_eq!(keys.warning, "Ctrl+1 is used by \"Make a soldier, truck or tank\", so \"Group 1\" can't be saved with it");
         keys.reset();
         assert_eq!(keys.warning, "");
         keys.set(train, 1, Some(bind("T")));

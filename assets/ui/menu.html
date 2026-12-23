@@ -10,35 +10,6 @@
   </div>
 </div>
 
-<div class="shade" show="mods">
-  <div id="mods" class="window">
-    <div class="title">
-      <span class="stamp">Mods</span>
-      <div class="stripes"></div>
-      <button action="menu:back">×</button>
-    </div>
-    <div id="list">
-      <button repeat="mods" class="mod {state}" action="mods:pick {n}">
-        <div class="lamp"></div>
-        <div class="does">
-          <div class="stamp">{name}</div>
-          <div class="small">{detail}</div>
-        </div>
-      </button>
-    </div>
-    <div id="faults">
-      <div repeat="mods.problems" class="message bad">{text}</div>
-    </div>
-    <div class="message">{mods.message}</div>
-    <div class="ends">
-      <button action="mods:more" show="mods.more">More, {mods.page}</button>
-      <button action="mods:new">Make a new one</button>
-      <button action="mods:folder">Open the folder</button>
-      <button action="menu:back">Done</button>
-    </div>
-  </div>
-</div>
-
 <div class="shade" show="keys">
   <div id="keys" class="window">
     <div class="title">

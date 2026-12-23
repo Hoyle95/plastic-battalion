@@ -1,11 +1,11 @@
 #include "common.slang"
 
-static const uint FIGURES = 28;
-static const uint TRUCK = 8;
-static const uint SHARD = 9;
-static const uint HOSE = 15;
-static const uint POOL = 18;
-static const uint BRICK = 21;
+static const uint FIGURES = 60;
+static const uint TRUCK = 7;
+static const uint SHARD = 32;
+static const uint HOSE = 40;
+static const uint POOL = 43;
+static const uint BRICK = 50;
 static const uint LEVELS = 4;
 static const uint BUCKET = 16384;
 static const uint FALLEN = 15;
@@ -29,7 +29,7 @@ void sort(uint slot, uint figure, float3 middle, float radius)
 {
     Globals* g = push.globals;
     Draw* draws = (Draw*)push.list;
-    uint* lists = (uint*)(push.list + 2048);
+    uint* lists = (uint*)(push.list + 4096);
     float3 to = middle - g.eye;
     float along = dot(to, g.forward);
     float3 right = normalize(g.right);
@@ -116,6 +116,7 @@ void main(uint id : SV_DispatchThreadID)
     if (truck)
     {
         hop = 0.0;
+        kick *= 0.4;
         swing = sin(stride * 14.0 * PI + float(id)) * 0.08;
     }
     float lean = swing * 0.17 * gait;

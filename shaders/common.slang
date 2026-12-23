@@ -72,6 +72,7 @@ struct Quad
     uint2 back;
     uint edge;
     uint kind;
+    uint2 clip;
 };
 
 struct Spark
@@ -118,6 +119,7 @@ static const uint HALF = 7;
 static const uint BLOOM = 9;
 static const uint BLOOM_LEVELS = 5;
 static const uint FONT = 14;
+static const uint PICTURES = 15;
 
 static const float PI = 3.14159265;
 

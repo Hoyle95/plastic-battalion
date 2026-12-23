@@ -20,22 +20,35 @@ pub enum Model {
     Mug,
 }
 
-pub const FIGURES: usize = 28;
-pub const FLAG: u32 = 14;
-pub const HOSE: u32 = 15;
-pub const NOZZLE: u32 = 16;
-pub const BLOB: u32 = 17;
-pub const POOL: u32 = 18;
-pub const GOO: u32 = 19;
-pub const MIXED: u32 = 20;
-pub const BRICK: u32 = 21;
-pub const PARTS: usize = 6;
-pub const SHARD: usize = 9;
-pub const BUILDING: u32 = 10;
-pub const TALL: [f32; 4] = [12.9, 5.3, 6.9, 12.6];
-pub const SOLDIERS: usize = 2;
+pub const FIGURES: usize = 60;
+pub const FLAG: u32 = 39;
+pub const HOSE: u32 = 40;
+pub const NOZZLE: u32 = 41;
+pub const BLOB: u32 = 42;
+pub const POOL: u32 = 43;
+pub const GOO: u32 = 44;
+pub const MIXED: u32 = 45;
+pub const GRENADE: u32 = 46;
+pub const ROCKET: u32 = 47;
+pub const PUFF: u32 = 48;
+pub const BOMB: u32 = 49;
+pub const BRICK: u32 = 50;
+pub const ARM: u32 = 57;
+pub const TORCH: u32 = 58;
+pub const HATCH: u32 = 59;
+pub const PARTS: usize = 23;
+pub const TRUCK: u8 = 7;
+pub const TURRET: usize = 21;
+pub const TRACK: usize = 22;
+pub const FIRST_PART: usize = 9;
+pub const SHARD: usize = 32;
+pub const BUILDING: u32 = 33;
+pub const ANNEX: u32 = 5;
+pub const ANNEX_TALL: f32 = 18.0;
+pub const TALL: [f32; 5] = [12.9, 5.3, 6.9, 12.6, 10.9];
+pub const SOLDIERS: usize = 7;
 pub const FIRST_FIGURE: usize = 5;
-pub const MESHES: [&[u8]; 33] = [
+pub const MESHES: [&[u8]; 65] = [
     include_bytes!("../assets/meshes/table.mesh"),
     include_bytes!("../assets/meshes/book.mesh"),
     include_bytes!("../assets/meshes/block.mesh"),
@@ -43,18 +56,43 @@ pub const MESHES: [&[u8]; 33] = [
     include_bytes!("../assets/meshes/mug.mesh"),
     include_bytes!("../assets/meshes/rifleman.mesh"),
     include_bytes!("../assets/meshes/charger.mesh"),
+    include_bytes!("../assets/meshes/grenadier.mesh"),
+    include_bytes!("../assets/meshes/bazooka.mesh"),
+    include_bytes!("../assets/meshes/gunner.mesh"),
+    include_bytes!("../assets/meshes/sniper.mesh"),
+    include_bytes!("../assets/meshes/mortar.mesh"),
+    include_bytes!("../assets/meshes/truck.mesh"),
+    include_bytes!("../assets/meshes/tank.mesh"),
     include_bytes!("../assets/meshes/rifleman_legs.mesh"),
     include_bytes!("../assets/meshes/rifleman_chest.mesh"),
     include_bytes!("../assets/meshes/rifleman_head.mesh"),
     include_bytes!("../assets/meshes/charger_legs.mesh"),
     include_bytes!("../assets/meshes/charger_chest.mesh"),
     include_bytes!("../assets/meshes/charger_head.mesh"),
-    include_bytes!("../assets/meshes/truck.mesh"),
+    include_bytes!("../assets/meshes/grenadier_legs.mesh"),
+    include_bytes!("../assets/meshes/grenadier_chest.mesh"),
+    include_bytes!("../assets/meshes/grenadier_head.mesh"),
+    include_bytes!("../assets/meshes/bazooka_legs.mesh"),
+    include_bytes!("../assets/meshes/bazooka_chest.mesh"),
+    include_bytes!("../assets/meshes/bazooka_head.mesh"),
+    include_bytes!("../assets/meshes/gunner_legs.mesh"),
+    include_bytes!("../assets/meshes/gunner_chest.mesh"),
+    include_bytes!("../assets/meshes/gunner_head.mesh"),
+    include_bytes!("../assets/meshes/sniper_legs.mesh"),
+    include_bytes!("../assets/meshes/sniper_chest.mesh"),
+    include_bytes!("../assets/meshes/sniper_head.mesh"),
+    include_bytes!("../assets/meshes/mortar_legs.mesh"),
+    include_bytes!("../assets/meshes/mortar_chest.mesh"),
+    include_bytes!("../assets/meshes/mortar_head.mesh"),
+    include_bytes!("../assets/meshes/turret.mesh"),
+    include_bytes!("../assets/meshes/track.mesh"),
     include_bytes!("../assets/meshes/shard.mesh"),
     include_bytes!("../assets/meshes/quarters.mesh"),
     include_bytes!("../assets/meshes/barracks.mesh"),
     include_bytes!("../assets/meshes/depot.mesh"),
     include_bytes!("../assets/meshes/tower.mesh"),
+    include_bytes!("../assets/meshes/garage.mesh"),
+    include_bytes!("../assets/meshes/annex.mesh"),
     include_bytes!("../assets/meshes/flag.mesh"),
     include_bytes!("../assets/meshes/hose.mesh"),
     include_bytes!("../assets/meshes/nozzle.mesh"),
@@ -62,6 +100,10 @@ pub const MESHES: [&[u8]; 33] = [
     include_bytes!("../assets/meshes/pool.mesh"),
     include_bytes!("../assets/meshes/goo.mesh"),
     include_bytes!("../assets/meshes/goo_mixed.mesh"),
+    include_bytes!("../assets/meshes/grenade.mesh"),
+    include_bytes!("../assets/meshes/rocket.mesh"),
+    include_bytes!("../assets/meshes/puff.mesh"),
+    include_bytes!("../assets/meshes/bomb.mesh"),
     include_bytes!("../assets/meshes/brick.mesh"),
     include_bytes!("../assets/meshes/brick_single.mesh"),
     include_bytes!("../assets/meshes/brick_square.mesh"),
@@ -69,6 +111,9 @@ pub const MESHES: [&[u8]; 33] = [
     include_bytes!("../assets/meshes/brick_flat.mesh"),
     include_bytes!("../assets/meshes/brick_roof.mesh"),
     include_bytes!("../assets/meshes/brick_round.mesh"),
+    include_bytes!("../assets/meshes/arm.mesh"),
+    include_bytes!("../assets/meshes/torch.mesh"),
+    include_bytes!("../assets/meshes/hatch.mesh"),
 ];
 
 const WHITE: Vec3 = vec3(1.0, 1.0, 1.0);

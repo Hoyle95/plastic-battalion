@@ -1,5 +1,5 @@
 use crate::battle::Battle;
-use crate::scene::{BLOB, BRICK, GOO, HOSE, Instance, MIXED, NOZZLE, TALL};
+use crate::scene::{ARM, BLOB, BRICK, GOO, HATCH, HOSE, Instance, MIXED, NOZZLE, POOL, PUFF, TALL, TORCH};
 use kit::math::{Quat, Vec3, vec3};
 use sim::{Flow, LOAD, ONE, Pile, Site, TANK};
 use std::f32::consts::PI;
@@ -7,6 +7,9 @@ use std::f32::consts::PI;
 const MOUNT: Vec3 = vec3(0.0, 3.25, 0.75);
 const REST: Vec3 = vec3(0.0, 3.5, -1.5);
 const BED: Vec3 = vec3(0.0, 1.3, -1.4);
+const HINGE: Vec3 = vec3(0.0, 1.97, 1.36);
+const ROOT: Vec3 = vec3(0.0, 1.72, 2.3);
+const FLAMES: usize = 16;
 const DEEP: f32 = 0.9;
 const LONGEST: usize = 20;
 const STREAM: usize = 40;
@@ -22,6 +25,9 @@ struct Hose {
     push: f32,
     since: f32,
     level: f32,
+    open: f32,
+    aim: Vec3,
+    heat: f32,
     mixed: bool,
     goo: Vec3,
 }
@@ -47,7 +53,7 @@ pub fn odd(n: u32) -> f32 {
     (h ^ h >> 16) as f32 / u32::MAX as f32
 }
 
-fn toward(way: Vec3) -> Quat {
+pub fn toward(way: Vec3) -> Quat {
     let axis = Vec3::UP.cross(way);
     if axis.length() < 1e-4 {
         return Quat::axis_angle(vec3(1.0, 0.0, 0.0), if way.y > 0.0 { 0.0 } else { PI });
@@ -142,7 +148,7 @@ impl Hoses {
                 _ => {}
             }
             let at = self.list.iter().position(|h| h.unit == state.unit).unwrap_or_else(|| {
-                self.list.push(Hose { unit: state.unit, tip: goal.0, way: goal.1, pull: 0.0, push: 0.0, since: 0.0, level: 0.0, mixed: state.work.is_none(), goo: tint * 1.9 });
+                self.list.push(Hose { unit: state.unit, tip: goal.0, way: goal.1, pull: 0.0, push: 0.0, since: 0.0, level: 0.0, open: 0.0, aim: turn.rotate(vec3(0.0, 0.0, 1.0)), heat: 0.0, mixed: state.work.is_none(), goo: tint * 1.9 });
                 self.list.len() - 1
             });
             let h = &mut self.list[at];
@@ -212,6 +218,75 @@ impl Hoses {
             let throb = 1.0 + (h.pull + h.push) * 0.12 * (clock * 22.0).sin();
             out.push(Instance { position: tip, scale: throb, rotation: toward(h.way), tint, kind: NOZZLE });
 
+            let burning = suck && target.is_some() && matches!(state.flow, Some(Flow::Pile(_)));
+            h.open = (h.open + if burning { dt * 2.2 } else { -dt * 1.5 }).clamp(0.0, 1.0);
+            h.heat += (if burning && h.open >= 1.0 { 1.0 } else { 0.0 } - h.heat) * (1.0 - (-dt * 10.0).exp());
+            let soft = |a: f32, b: f32| {
+                let t = ((h.open - a) / (b - a)).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            };
+            let side = |angle: f32| Quat::axis_angle(vec3(1.0, 0.0, 0.0), angle);
+            out.push(Instance { position: base + turn.rotate(HINGE), scale: 1.0, rotation: turn * side(-1.35 * soft(0.0, 0.45)), tint, kind: HATCH });
+            if h.open > 0.02 {
+                let ahead = turn.rotate(vec3(0.0, 0.0, 1.0));
+                if let Some(t) = target.filter(|_| burning) {
+                    h.aim = h.aim.lerp(along(t), ease).normalize();
+                }
+                let way = ahead.lerp(h.aim, soft(0.4, 1.0)).normalize();
+                let facing = Quat::axis_angle(Vec3::UP, way.x.atan2(way.z));
+                let root = base + turn.rotate(ROOT) + vec3(0.0, 0.26 * soft(0.2, 0.5), 0.0);
+                let low = facing * side(-1.52 + 1.2 * soft(0.25, 0.85));
+                let elbow = root + low.rotate(Vec3::UP);
+                let high = facing * side(1.5 - 0.1 * soft(0.4, 1.0) + 0.04 * sway * h.heat);
+                let wrist = elbow + high.rotate(Vec3::UP);
+                let metal = tint * 0.7;
+                out.push(Instance { position: root, scale: 1.0, rotation: low, tint: metal, kind: ARM });
+                out.push(Instance { position: elbow, scale: 1.0, rotation: high, tint: metal, kind: ARM });
+                let pool = matches!(state.flow, Some(Flow::Pile(n)) if board.piles[n as usize].scrap);
+                let rest = high.rotate(Vec3::UP);
+                let hit = target.map_or(wrist + rest * 2.0, |t| t - h.aim * if pool { 0.2 } else { 3.7 } + vec3(0.0, if pool { 0.1 } else { 1.1 + 0.5 * sway }, 0.0));
+                let point = rest.lerp((hit - wrist).normalize(), soft(0.7, 1.0)).normalize();
+                out.push(Instance { position: wrist, scale: 1.0, rotation: toward(point), tint: metal, kind: TORCH });
+                if h.heat > 0.05 {
+                    let mouth = wrist + point * 0.55;
+                    let long = (hit - mouth).length().clamp(0.8, 3.4) * 1.1;
+                    for k in 0..FLAMES as u32 {
+                        let run = clock * 4.6 + k as f32 / FLAMES as f32;
+                        let (turned, part) = (run.floor() as u32, run.fract());
+                        let seed = id * 571 + k * 97 + turned * 31;
+                        let wild = vec3(odd(seed) - 0.5, odd(seed + 1) - 0.3, odd(seed + 2) - 0.5) * (part * 0.55);
+                        let color = if part < 0.2 { vec3(0.5, 1.3, 4.5).lerp(vec3(4.5, 2.6, 0.5), part * 5.0) } else { vec3(4.5, 2.6, 0.5).lerp(vec3(3.2, 0.4, 0.02), (part - 0.2) * 1.25) };
+                        let scale = (0.17 + 0.5 * part) * (1.0 - part.powi(4)) * h.heat;
+                        let spin = Quat::axis_angle(vec3(odd(seed + 3), 1.0, 0.3).normalize(), run * 5.0);
+                        out.push(Instance { position: mouth + point * (long * part) + wild, scale, rotation: spin, tint: color, kind: if part < 0.35 { BLOB } else { PUFF } });
+                    }
+                    for k in 0..12u32 {
+                        let run = clock * 2.3 + k as f32 / 12.0;
+                        let (turned, part) = (run.floor() as u32, run.fract());
+                        let seed = id * 613 + k * 59 + turned * 37;
+                        let across = vec3(h.aim.z, 0.0, -h.aim.x) * ((odd(seed) - 0.5) * 2.6 * (1.0 - part * 0.4));
+                        let rise = vec3(0.0, part * (2.0 + 1.6 * odd(seed + 1)) - 0.5, 0.0);
+                        let color = vec3(4.5, 2.4, 0.4).lerp(vec3(3.4, 0.35, 0.02), part);
+                        let scale = (0.5 + 0.2 * odd(seed + 2)) * (part * 7.0).min(1.0) * (1.0 - part * part) * h.heat;
+                        out.push(Instance { position: hit - h.aim * 0.35 + across + rise, scale, rotation: Quat::axis_angle(Vec3::UP, run * 4.0), tint: color, kind: PUFF });
+                    }
+                    for k in 0..4u32 {
+                        let run = clock * 0.8 + k as f32 * 0.25;
+                        let part = run.fract();
+                        let seed = id * 311 + k * 41 + run.floor() as u32 * 13;
+                        let drift = vec3((odd(seed) - 0.5) * 1.6, 0.6 + part * 4.5, (odd(seed + 1) - 0.5) * 1.6);
+                        let scale = (0.35 + 0.5 * part) * (part * 6.0).min(1.0) * (1.0 - part * part) * h.heat;
+                        out.push(Instance { position: hit + drift, scale, rotation: Quat::axis_angle(Vec3::UP, run * 2.0), tint: vec3(0.32, 0.3, 0.28), kind: PUFF });
+                    }
+                    if !pool {
+                        for k in 0..3u32 {
+                            let place = vec3(hit.x, 0.0, hit.z) - h.aim * (k as f32 * 0.35) + vec3(odd(id + k * 7) - 0.5, 0.0, odd(id + k * 13) - 0.5) * 1.8;
+                            out.push(Instance { position: place, scale: (0.75 + 0.12 * (clock * 2.0 + k as f32).sin()) * h.heat, rotation: Quat::axis_angle(Vec3::UP, k as f32 * 2.0), tint: COLORS[(id + k) as usize % 5] * 1.3, kind: POOL });
+                        }
+                    }
+                }
+            }
+
             let Some(target) = target else { continue };
             let mouth = tip + h.way * 0.45;
             if suck && h.pull > 0.4 {
@@ -234,7 +309,11 @@ impl Hoses {
                     let swirl = vec3((run * 9.0).sin(), (run * 9.0).cos(), 0.0) * (0.35 * part * (1.0 - part));
                     let position = from.lerp(mouth, pull * part.sqrt()) + swirl + vec3(0.0, 1.6 * part * (1.0 - part), 0.0);
                     let shrink = 1.0 - 0.55 * pull;
-                    out.push(if goo {
+                    let soft = !goo && part > 0.34;
+                    out.push(if soft {
+                        let hot = 1.0 + 1.6 * (1.0 - (part - 0.34) * 3.0).max(0.0);
+                        Instance { position, scale: (0.3 + 0.16 * s) * shrink, rotation: Quat::axis_angle(Vec3::UP, 0.0), tint: COLORS[seed as usize % 5] * hot, kind: BLOB }
+                    } else if goo {
                         Instance { position, scale: (0.2 + 0.16 * s) * shrink * (part * 8.0).min(1.0), rotation: Quat::axis_angle(Vec3::UP, 0.0), tint: goo_tint, kind: BLOB }
                     } else {
                         let spin = Quat::axis_angle(vec3(r, 0.6, v).normalize(), run * 7.0 + s * 6.0);

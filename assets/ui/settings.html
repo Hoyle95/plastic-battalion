@@ -1,0 +1,42 @@
+<div class="shade" show="settings">
+  <div id="settings" class="window">
+    <div class="title">
+      <span class="stamp">Settings</span>
+      <div class="stripes"></div>
+      <button action="menu:back">×</button>
+    </div>
+    <div class="part stamp">Screen (UI)</div>
+    <div id="list">
+      <button repeat="mods" class="mod {state}" action="mods:pick {n}">
+        <div class="lamp"></div>
+        <div class="does">
+          <div class="stamp">{name}</div>
+          <div class="small">{detail}</div>
+        </div>
+        <span class="used stamp" show="used">In use</span>
+      </button>
+    </div>
+    <div id="faults">
+      <div repeat="mods.problems" class="message bad">{text}</div>
+    </div>
+    <div class="message">{mods.message}</div>
+    <div class="ends">
+      <button action="mods:folder">Open the mods folder</button>
+      <button action="mods:new">Make a new one</button>
+    </div>
+    <div class="part stamp">Sound</div>
+    <div class="row">
+      <button class="step" action="sound:step -1">-</button>
+      <div class="meter does"><div class="health {sound.state}" width="{sound.volume}%"></div></div>
+      <button class="step" action="sound:step 1">+</button>
+      <input type="number" min="0" max="100" step="5" value="{sound.volume}" action="sound:volume"/>
+      <button class="mute {sound.state}" action="sound:mute">{sound.button}</button>
+    </div>
+    <div class="part stamp">Keys</div>
+    <div class="row">
+      <span class="does small">Every key can be changed</span>
+      <button action="screen:keys">Change keys</button>
+    </div>
+    <div class="ends"><button action="menu:back">Done</button></div>
+  </div>
+</div>

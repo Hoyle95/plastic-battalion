@@ -2,6 +2,38 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
+## 0.5.0-pre-alpha (not released yet)
+
+### Added
+
+- Grenadiers. They lob grenades that hurt every enemy near the blast, and are best against crowds. 50 plastic at the barracks, and you start with two.
+- Bazooka soldiers. Their rockets are best against tanks, trucks and buildings, and poor against soldiers. 60 plastic at the barracks, once your headquarters is upgraded.
+- Upgrade your headquarters for 400 plastic. It gets a new floor and more health, and opens the garage, the bazooka and the soldiers below.
+- Garages and tanks. A garage costs 300 plastic and a tank 220. Tanks turn their turrets, fire shells and run over enemy soldiers. Bazookas stop them.
+- Machine gunners (50 plastic), snipers (60) and mortars (90). They stand still to fire. Snipers only hurt soldiers, and mortars can't hit anything close.
+- Every weapon is now good against some things and poor against others: soldiers, vehicles or buildings.
+- Trucks have a burner that folds out of the bonnet. It melts the plastic as the hose sucks it up, then folds away.
+- Tell a truck what comes first: click it, then Collect (N) or Build (L). Click again to let it choose for itself.
+- A Settings screen, in the main menu and the Esc menu: choose how the screen looks from the mods you have, open the mods folder, set the volume and change the keys.
+- Alt and Z hides everything on the screen, for a clear view or a clean screenshot. Press it again, or Esc, to bring it back. Alt can be used in your own keys too.
+- Mods can use their own pictures and lettering, boxes to type in, scrolling lists, and drawings on the screen or on the table. Ready-made parts to copy are in the `examples` folder.
+- Explosions, with cotton wool smoke. They throw soldiers and loose pieces about, and scatter bits of plastic.
+- Chips fly when a bullet hits. Trucks and buildings burst apart with far more force.
+- Sound: shots, explosions, breaking and clattering plastic, slurping and squirting hoses, buttons, and a bugle when you win or lose. It gets quieter with distance and comes from the side it happens on.
+- Set the volume in Settings, or with - and =. M turns the sound off and on.
+- A barracks can have different soldiers waiting in line. T makes a soldier, Y a grenadier, U a bazooka, I a machine gunner, O a sniper and P a mortar. You can change these keys.
+
+### Changed
+
+- The build buttons are always there. Place buildings without choosing a truck, and trucks come and build them, in the order you placed them. With nothing to build, they collect plastic.
+- New keys: F1 shows all the keys, F2 takes a screenshot and F3 shows the stats. Vsync is now Ctrl and F2, and the benchmark Ctrl and F3. Keys you chose yourself stay as they are.
+- Screenshots go in a `screenshots` folder next to the game, named by date and time.
+- Settings takes the place of Mods and Keys in the menus.
+- Mods with their own `screen.html` need the new `builds` list for the build buttons. The built-in layout in the `examples` folder shows how.
+- The computer uses grenadiers from the first minute, and upgrades its headquarters for tanks and the new soldiers.
+- Big battles have a few of the new soldiers in each army.
+- Both players in a two-player battle need this version.
+
 ## 0.4.0-pre-alpha (2026-12-23)
 
 ### Added

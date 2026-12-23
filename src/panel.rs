@@ -3,16 +3,22 @@ use crate::camera::Camera;
 use crate::command::Command;
 use crate::keys::{Deed, Keys};
 use kit::math::vec3;
-use sim::{FALLEN, HALF_X, HALF_Z, Make, ONE};
+use sim::{Duty, FALLEN, HALF_X, HALF_Z, Make, ONE};
 use ui::font::Font;
+use ui::picture::Store;
 use ui::{Hit, Quad, Ui, Values};
 
-pub const MENU: [(Make, &str); 4] = [(Make::Barracks, "build:barracks"), (Make::Depot, "build:depot"), (Make::Tower, "build:tower"), (Make::Quarters, "build:headquarters")];
+pub const MENU: [(Make, &str); 5] = [(Make::Barracks, "build:barracks"), (Make::Depot, "build:depot"), (Make::Tower, "build:tower"), (Make::Quarters, "build:headquarters"), (Make::Garage, "build:garage")];
+const TRAIN: [&str; 6] = ["train", "train:grenadier", "train:bazooka", "train:gunner", "train:sniper", "train:mortar"];
 pub const MAX_QUADS: usize = 8192;
 pub const LAYOUT: &str = include_str!("../assets/ui/screen.html");
 pub const STYLE: &str = include_str!("../assets/ui/screen.css");
+const PICTURES: [(&str, &[u8]); 2] = [("icons.png", ICONS), ("pixel.png", LETTERS)];
+pub const ICONS: &[u8] = include_bytes!("../assets/ui/icons.png");
+pub const LETTERS: &[u8] = include_bytes!("../assets/ui/pixel.png");
+const SETTINGS: &str = include_str!("../assets/ui/settings.html");
 const MENUS: &str = include_str!("../assets/ui/menu.html");
-const HEIGHTS: [f32; 4] = [13.0, 6.0, 7.5, 13.5];
+const HEIGHTS: [f32; 5] = [13.0, 6.0, 7.5, 13.5, 11.5];
 
 pub enum Press {
     Table,
@@ -25,20 +31,35 @@ pub struct Screen {
     pub under: Vec<Quad>,
     pub over: Vec<Quad>,
     pub cost: f32,
+    pub asked: Vec<(String, String)>,
 }
 
 impl Screen {
     pub fn new() -> Result<Screen, String> {
         let ui = Ui::new(Font::read(include_bytes!("../assets/ui/font.bin")));
-        let mut screen = Screen { ui, under: Vec::with_capacity(256), over: Vec::with_capacity(2048), cost: 0.0 };
-        match screen.wear(None, None).first() {
+        let mut screen = Screen { ui, under: Vec::with_capacity(256), over: Vec::with_capacity(2048), cost: 0.0, asked: Vec::new() };
+        match screen.wear(None, None, &[]).first() {
             Some(problem) => Err(problem.clone()),
             None => Ok(screen),
         }
     }
 
-    pub fn wear(&mut self, layout: Option<&str>, style: Option<&str>) -> Vec<String> {
+    pub fn wear(&mut self, layout: Option<&str>, style: Option<&str>, pictures: &[(String, Vec<u8>)]) -> Vec<String> {
         let mut says = Vec::new();
+        let mut store = Store::default();
+        for (name, data) in PICTURES {
+            says.extend(store.add(name, data).err().map(|e| format!("{name}: {e}")));
+        }
+        for (name, data) in pictures {
+            if let Err(e) = store.add(name, data) {
+                says.push(format!("{name}: {e}"));
+                if says.len() >= 12 {
+                    says.push("The other pictures were left out".into());
+                    break;
+                }
+            }
+        }
+        says.extend(self.ui.dress(store).iter().map(|n| format!("{n}: there is no room left for this picture")));
         let mut body = LAYOUT;
         if let Some(text) = layout {
             let mut small = Vec::new();
@@ -51,13 +72,14 @@ impl Screen {
         let looks = format!("{STYLE}\n{}", style.unwrap_or(""));
         let own = STYLE.matches('\n').count() + 1;
         let mut small = Vec::new();
-        ui::css::parse(&looks, &mut small);
+        let sheet = ui::css::parse(&looks, &mut small);
+        self.ui.check(&sheet, &mut small);
         says.extend(small.iter().map(|p| match p.line.checked_sub(own) {
             Some(line) if line > 0 => format!("screen.css, line {line}: {}", p.says),
             _ => format!("the built-in screen.css, line {}: {}", p.line, p.says),
         }));
-        if let Err(p) = self.ui.load(&format!("{body}\n{MENUS}"), &looks) {
-            says.push(format!("menu.html, line {}: {}", p.line, p.says));
+        if let Err(p) = self.ui.load_with(&format!("{body}\n{MENUS}"), &looks, Some((SETTINGS, STYLE))) {
+            says.push(format!("the game's menus, line {}: {}", p.line, p.says));
         }
         says
     }
@@ -65,13 +87,13 @@ impl Screen {
     pub fn press(&mut self, at: [f32; 2], size: (u32, u32)) -> Press {
         match self.ui.hit([at[0] * size.0 as f32, at[1] * size.1 as f32]) {
             Hit::Nothing => Press::Table,
-            Hit::Panel | Hit::Action(_) => Press::Panel,
+            Hit::Panel | Hit::Action(_) | Hit::Area(..) => Press::Panel,
             Hit::Map([x, y]) => Press::Map([(x * 2.0 - 1.0) * HALF_X as f32, (y * 2.0 - 1.0) * HALF_Z as f32]),
         }
     }
 
     pub fn quads(&self) -> [&[Quad]; 3] {
-        [&self.under, &self.ui.quads, &self.over]
+        if self.ui.hidden { [&[]; 3] } else { [&self.under, &self.ui.quads, &self.over] }
     }
 
     pub fn clear(&mut self) {
@@ -86,11 +108,11 @@ impl Screen {
             let plan = site.make.plan();
             let picked = command.picked_site() == Some(n as u16);
             let building = site.built < plan.ticks;
-            if !picked && !building && site.health >= plan.health && site.queue == 0 {
+            if !picked && !building && site.health >= site.most() && site.queue == 0 && !site.rising {
                 continue;
             }
             let at = site.at.map(|v| v as f32 / ONE as f32);
-            let Some(p) = camera.project(vec3(at[0], HEIGHTS[site.make as usize], at[1]), size.0 as f32 / size.1 as f32) else { continue };
+            let Some(p) = camera.project(vec3(at[0], HEIGHTS[site.make as usize] + if site.level > 1 { 5.0 } else { 0.0 }, at[1]), size.0 as f32 / size.1 as f32) else { continue };
             let wide = (9.0 / p[2] * size.1 as f32).clamp(40.0 * s, 140.0 * s).round();
             let low = [(p[0] * size.0 as f32 - wide * 0.5).round(), (p[1] * size.1 as f32 - 12.0 * s).round()];
             let (tall, rim) = ((7.0 * s).round(), (2.0 * s).round());
@@ -100,12 +122,14 @@ impl Screen {
                 self.under.push(Quad::fill([low[0] - rim, y - rim], full, 0.0, dark));
                 self.under.push(Quad::fill([low[0], y], [(wide * part.clamp(0.0, 1.0)).max(1.0), tall], 0.0, color));
             };
-            let health = site.health as f32 / plan.health as f32;
+            let health = site.health as f32 / site.most() as f32;
             bar(0.0, health, if health > 0.35 { good } else { bad });
             if building {
                 bar(1.0, site.built as f32 / plan.ticks as f32, work);
-            } else if let Some(kind) = site.make.trains().filter(|_| site.queue > 0 && site.army == battle.side) {
-                bar(1.0, site.progress as f32 / kind.ticks() as f32, plastic);
+            } else if site.rising {
+                bar(1.0, site.extra as f32 / sim::UPGRADE as f32, work);
+            } else if site.queue > 0 && site.army == battle.side {
+                bar(1.0, site.progress as f32 / site.line[0].ticks() as f32, plastic);
             }
         }
     }
@@ -150,6 +174,14 @@ impl Screen {
     }
 }
 
+struct Price(bool, i32);
+
+impl std::fmt::Display for Price {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.0 { write!(f, "{} plastic", self.1) } else { f.write_str("needs HQ 2") }
+    }
+}
+
 pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys, alive: [usize; 2]) {
     let side = battle.side as usize;
     let board = &battle.board;
@@ -172,7 +204,7 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
 
     let site = command.site(battle).filter(|_| battle.based);
     values.flag("site", site.is_some());
-    let (name, health, most) = site.map_or(("", 0, 1), |s| (s.make.plan().name, s.health, s.make.plan().health));
+    let (name, health, most) = site.map_or(("", 0, 1), |s| (s.make.plan().name, s.health, s.most()));
     values.set("site.name", format_args!("{name}"));
     values.set("site.health", format_args!("{health}"));
     values.set("site.most", format_args!("{most}"));
@@ -182,39 +214,62 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
 
     let trucks = battle.picked().iter().filter(|&&u| battle.truck(u as usize)).count();
     let open = site.is_some_and(|s| s.unfinished());
-    let trains = site.and_then(|s| s.make.trains().filter(|_| s.ready()));
-    values.rows("commands", site.map_or(if trucks > 0 { MENU.len() } else { 0 }, |s| open as usize + trains.is_some() as usize * (1 + (s.queue > 0) as usize)));
+    let trains = site.filter(|s| s.ready()).map_or(&[][..], |s| s.make.trains());
+    let rises = site.is_some_and(|s| s.ready() && s.make == Make::Quarters && s.level < sim::LEVELS && !s.rising);
+    let undo = site.is_some_and(|s| s.ready() && (s.queue > 0 || s.rising));
+    values.rows("commands", site.map_or(if trucks > 0 { 2 } else { 0 }, |_| open as usize + trains.len() + rises as usize + undo as usize));
     let mut count = 0;
     let mut put = |action: &str, key: &str, name: &str, detail: std::fmt::Arguments, able: bool, on: bool| {
         values.put("commands", count, "action", format_args!("{action}"));
         values.put("commands", count, "key", format_args!("{key}"));
         values.put("commands", count, "name", format_args!("{name}"));
         values.put("commands", count, "detail", detail);
+        crate::extras::icon(values, "commands", count, name);
         values.put("commands", count, "able", format_args!("{}", if able { "yes" } else { "" }));
         values.put("commands", count, "state", format_args!("{}", if on { "on" } else { "" }));
         count += 1;
     };
     let plastic = board.plastic[side];
+    let barracks = board.sites.iter().any(|s| s.army == battle.side && s.make == Make::Barracks && s.ready());
     match site {
         Some(site) => {
             if open {
                 put("cancel", keys.first(Deed::Undo), "Cancel", format_args!("{} plastic back", site.paid), true, false);
             }
-            if let Some(kind) = trains {
-                let able = plastic >= kind.cost() && (site.queue as usize) < sim::QUEUE;
-                put("train", keys.first(Deed::Train), if kind == sim::Kind::Truck { "Truck" } else { "Soldier" }, format_args!("{} plastic", kind.cost()), able, false);
-                if site.queue > 0 {
-                    put("cancel", keys.first(Deed::Undo), "Cancel", format_args!("{} waiting", site.queue), true, false);
-                }
+            for (n, kind) in trains.iter().enumerate() {
+                let open = board.tier[side] >= kind.tier();
+                let able = open && plastic >= kind.cost() && (site.queue as usize) < sim::QUEUE;
+                put(TRAIN[n], keys.first(Deed::Train(n)), kind.name(), format_args!("{}", Price(open, kind.cost())), able, false);
+            }
+            if rises {
+                let detail = if barracks { format_args!("{} plastic", sim::UPGRADE) } else { format_args!("needs a barracks") };
+                put("upgrade", keys.first(Deed::Upgrade), "Upgrade", detail, barracks, false);
+            }
+            if undo {
+                let detail = if site.queue > 0 { format_args!("{} waiting", site.queue) } else { format_args!("stop upgrade") };
+                put("cancel", keys.first(Deed::Undo), "Cancel", detail, true, false);
             }
         }
         None if trucks == 0 => {}
         None => {
-            for (n, (make, action)) in MENU.into_iter().enumerate() {
-                let plan = make.plan();
-                put(action, keys.first(Deed::Build(n)), plan.name, format_args!("{} plastic", plan.cost), plastic >= plan.cost, command.placing() == Some(make));
+            let duty = Command::duty(battle);
+            for (what, action, name) in [(Duty::Collect, "truck:collect", "Collect"), (Duty::Build, "truck:build", "Build")] {
+                let on = duty == Some(what);
+                put(action, keys.first(Deed::Duty(what as usize)), name, format_args!("{}", if on { "comes first" } else { "put first" }), true, on);
             }
         }
+    }
+    values.rows("builds", if battle.based { MENU.len() } else { 0 });
+    for (n, (make, action)) in MENU.into_iter().enumerate().filter(|_| battle.based) {
+        let plan = make.plan();
+        let open = board.tier[side] >= make.tier();
+        values.put("builds", n, "action", format_args!("{action}"));
+        values.put("builds", n, "key", format_args!("{}", keys.first(Deed::Build(n))));
+        values.put("builds", n, "name", format_args!("{}", plan.name));
+        values.put("builds", n, "detail", format_args!("{}", Price(open, plan.cost)));
+        crate::extras::icon(values, "builds", n, plan.name);
+        values.put("builds", n, "able", format_args!("{}", if open { "yes" } else { "" }));
+        values.put("builds", n, "state", format_args!("{}", if command.placing() == Some(make) { "on" } else { "" }));
     }
 }
 
@@ -235,30 +290,35 @@ fn say(values: &mut Values, battle: &Battle, command: &Command) {
             _ if site.unfinished() => {
                 let (paid, cost) = (site.paid, site.make.plan().cost);
                 return match battle.board.hoses.iter().filter(|h| h.work == command.picked_site()).count() {
-                    0 => values.set("message", format_args!("{paid} of {cost} plastic. Choose trucks, then right click it")),
+                    0 => values.set("message", format_args!("{paid} of {cost} plastic. Waiting for a truck")),
                     1 => values.set("message", format_args!("{paid} of {cost} plastic, 1 truck building")),
                     n => values.set("message", format_args!("{paid} of {cost} plastic, {n} trucks building")),
                 };
             }
+            _ if site.rising => {
+                let trucks = battle.board.hoses.iter().filter(|h| h.work == command.picked_site()).count();
+                return values.set("message", format_args!("Upgrade: {} of {} plastic, trucks at work: {trucks}", site.extra, sim::UPGRADE));
+            }
             Make::Quarters => "Right click some plastic to send new trucks there",
             Make::Barracks => "Right click the table to choose where soldiers gather",
             Make::Depot => "Trucks bring plastic here",
+            Make::Garage => "Right click the table to choose where tanks gather",
             Make::Tower => "Shoots at enemies nearby",
         };
         return values.set("message", format_args!("{more}"));
     }
-    if command.nagging() {
-        return values.set("message", format_args!("Choose a truck first, then what to build"));
-    }
     let trucks = battle.picked().iter().filter(|&&u| battle.truck(u as usize)).count();
     if trucks > 0 && trucks == count {
-        return match count {
-            1 => values.set("message", format_args!("1 truck. Build, or right click plastic to gather")),
-            n => values.set("message", format_args!("{n} trucks. Build, or right click plastic to gather")),
+        let does = match Command::duty(battle) {
+            Some(Duty::Collect) => "collecting comes first",
+            Some(Duty::Build) => "building comes first",
+            Some(Duty::Auto) => "builds when needed, else collects",
+            None => "different jobs",
         };
+        return values.set("message", format_args!("{count} {}: {does}", if count == 1 { "truck" } else { "trucks" }));
     }
     match count {
-        0 => values.set("message", format_args!("Click a truck to build, or drag to choose soldiers")),
+        0 => values.set("message", format_args!("Choose what to build, or drag to choose soldiers")),
         n => values.set("message", format_args!("{n} chosen. Right click to send, or to attack")),
     }
 }

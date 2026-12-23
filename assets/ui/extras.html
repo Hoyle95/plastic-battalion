@@ -1,0 +1,41 @@
+<canvas over="table">
+  <rect repeat="bases" class="{army}" x="{left}" y="{top}" width="{wide}" height="{deep}"/>
+  <arrow repeat="bases" show="rally" class="way" x1="{x}" y1="{y}" x2="{rally.x}" y2="{rally.y}"/>
+  <circle repeat="piles" class="pile" show="!scrap" cx="{x}" cy="{y}" r="8"/>
+  <text repeat="bases" x="{x}" y="{y}" lift="9">{name} {health}%</text>
+</canvas>
+
+<div id="side" show="playing">
+  <div id="portraits" class="well">
+    <div repeat="chosen" class="portrait">
+      <img src="icons.png" frame="{frame}"/>
+      <div class="many">{count}</div>
+    </div>
+  </div>
+
+  <div class="heading">Buildings</div>
+  <div id="tree" class="well">
+    <div repeat="bases" class="branch {army}">
+      <img src="icons.png" frame="{frame}"/>
+      <span class="does">{name}</span>
+      <span class="small">{health}%</span>
+    </div>
+  </div>
+
+  <div class="heading">Set up</div>
+  <div class="setting"><span class="does">Sound</span><input type="number" min="0" max="100" step="5" value="{sound.volume}" action="sound:volume"/></div>
+  <div class="setting"><span class="does">Battle of</span><input type="number" min="100" max="5000" step="100" name="size" value="500"/></div>
+  <button action="battle:size {field.size}">Start it</button>
+  <input id="note" name="note" placeholder="A note to yourself" maxlength="60"/>
+
+  <canvas id="plan">
+    <circle cx="50%" cy="50%" r="34"/>
+    <circle class="ring" cx="50%" cy="50%" r="20"/>
+    <line x1="50%" y1="0" x2="50%" y2="100%"/>
+    <line x1="0" y1="50%" x2="100%" y2="50%"/>
+    <polygon points="20,62 32,20 44,62 32,52"/>
+    <arrow x1="118" y1="62" x2="160" y2="16"/>
+    <image src="icons.png" frame="7" x="150" y="44" width="32" height="32"/>
+    <text x="6" y="2">Plan</text>
+  </canvas>
+</div>

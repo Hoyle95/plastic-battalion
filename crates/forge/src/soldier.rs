@@ -2,7 +2,18 @@ use crate::mesher::{Model, Paint};
 use crate::sdf::*;
 use kit::math::{Vec3, vec3};
 
+enum Hold {
+    Rifle,
+    Grenade,
+    Tube,
+    Machine,
+    Scope,
+    Mortar,
+}
+
 pub struct Soldier {
+    drop: f32,
+    hold: Hold,
     rifle: Frame,
     head: Frame,
     torso: Frame,
@@ -29,6 +40,8 @@ struct Arm {
 impl Soldier {
     pub fn rifleman() -> Soldier {
         Soldier {
+            drop: 0.0,
+            hold: Hold::Rifle,
             rifle: Frame::new(vec3(-0.27, 3.86, 0.62), vec3(0.09, 0.05, 1.0), Vec3::UP),
             head: Frame::new(vec3(-0.12, 4.22, 0.26), vec3(-0.02, -0.06, 1.0), vec3(-0.12, 1.0, 0.0)),
             torso: Frame::new(vec3(0.0, 3.1, 0.04), vec3(-0.55, -0.08, 1.0), vec3(0.0, 1.0, 0.1)),
@@ -53,6 +66,8 @@ impl Soldier {
 
     pub fn charging() -> Soldier {
         Soldier {
+            drop: 0.0,
+            hold: Hold::Rifle,
             rifle: Frame::new(vec3(-0.62, 2.98, 0.55), vec3(0.2, 0.1, 1.0), vec3(0.12, 1.0, 0.0)),
             head: Frame::new(vec3(-0.03, 4.2, 0.36), vec3(0.06, -0.04, 1.0), vec3(0.0, 1.0, 0.05)),
             torso: Frame::new(vec3(-0.01, 3.1, 0.1), vec3(-0.3, -0.2, 1.0), vec3(0.0, 1.0, 0.2)),
@@ -72,6 +87,83 @@ impl Soldier {
             },
             left_arm: Arm { shoulder: vec3(0.42, 3.54, 0.3), elbow: vec3(0.34, 2.86, 0.72), wrist: vec3(-0.3, 2.9, 1.18) },
             right_arm: Arm { shoulder: vec3(-0.48, 3.54, 0.0), elbow: vec3(-0.94, 3.06, -0.3), wrist: vec3(-0.76, 2.86, 0.4) },
+        }
+    }
+
+    pub fn throwing() -> Soldier {
+        Soldier {
+            hold: Hold::Grenade,
+            rifle: Frame::new(vec3(-0.88, 4.86, -0.6), vec3(0.2, -0.3, 1.0), vec3(-0.1, 1.0, 0.2)),
+            head: Frame::new(vec3(0.02, 4.22, 0.14), vec3(0.12, 0.08, 1.0), vec3(0.05, 1.0, -0.05)),
+            torso: Frame::new(vec3(0.0, 3.1, 0.0), vec3(-0.5, 0.1, 1.0), vec3(0.0, 1.0, -0.12)),
+            left_arm: Arm { shoulder: vec3(0.42, 3.54, 0.26), elbow: vec3(0.6, 3.5, 0.92), wrist: vec3(0.42, 3.92, 1.46) },
+            right_arm: Arm { shoulder: vec3(-0.44, 3.6, -0.14), elbow: vec3(-1.0, 3.86, -0.46), wrist: vec3(-0.9, 4.46, -0.62) },
+            ..Soldier::charging()
+        }
+    }
+
+    pub fn bazooka() -> Soldier {
+        Soldier {
+            hold: Hold::Tube,
+            rifle: Frame::new(vec3(-0.56, 4.0, 0.2), vec3(0.03, 0.05, 1.0), Vec3::UP),
+            head: Frame::new(vec3(0.03, 4.2, 0.2), vec3(-0.06, -0.02, 1.0), vec3(0.1, 1.0, 0.0)),
+            left_arm: Arm { shoulder: vec3(0.42, 3.54, 0.32), elbow: vec3(0.26, 3.1, 0.98), wrist: vec3(-0.44, 3.7, 1.2) },
+            right_arm: Arm { shoulder: vec3(-0.46, 3.52, -0.04), elbow: vec3(-0.98, 3.0, 0.2), wrist: vec3(-0.6, 3.54, 0.6) },
+            ..Soldier::rifleman()
+        }
+    }
+
+    pub fn gunner() -> Soldier {
+        Soldier {
+            hold: Hold::Machine,
+            rifle: Frame::new(vec3(-0.6, 2.86, 0.5), vec3(0.14, 0.02, 1.0), vec3(0.08, 1.0, 0.0)),
+            head: Frame::new(vec3(-0.02, 4.22, 0.22), vec3(0.04, -0.08, 1.0), vec3(0.0, 1.0, 0.05)),
+            torso: Frame::new(vec3(-0.01, 3.1, 0.02), vec3(-0.3, 0.0, 1.0), vec3(0.0, 1.0, 0.04)),
+            left_arm: Arm { shoulder: vec3(0.42, 3.54, 0.22), elbow: vec3(0.4, 2.84, 0.66), wrist: vec3(-0.32, 2.76, 1.14) },
+            right_arm: Arm { shoulder: vec3(-0.48, 3.54, -0.04), elbow: vec3(-0.98, 3.0, -0.3), wrist: vec3(-0.72, 2.74, 0.36) },
+            ..Soldier::rifleman()
+        }
+    }
+
+    fn kneeling() -> Soldier {
+        Soldier {
+            drop: 1.15,
+            left_leg: Leg {
+                hip: vec3(0.2, 2.2, 0.1),
+                knee: vec3(0.5, 2.5, 0.96),
+                ankle: vec3(0.48, 1.89, 0.92),
+                heel: vec3(0.48, 0.0, 0.88),
+                toe: vec3(0.58, 0.0, 1.44),
+            },
+            right_leg: Leg {
+                hip: vec3(-0.22, 2.2, -0.02),
+                knee: vec3(-0.44, 1.42, 0.3),
+                ankle: vec3(-0.46, 1.75, -0.72),
+                heel: vec3(-0.46, 0.0, -0.8),
+                toe: vec3(-0.5, 0.0, -0.3),
+            },
+            ..Soldier::rifleman()
+        }
+    }
+
+    pub fn sniper() -> Soldier {
+        Soldier { hold: Hold::Scope, ..Soldier::kneeling() }
+    }
+
+    pub fn mortar() -> Soldier {
+        let mut s = Soldier::kneeling();
+        s.left_leg.knee.x += 0.22;
+        s.left_leg.ankle.x += 0.24;
+        s.left_leg.heel.x += 0.24;
+        s.left_leg.toe.x += 0.24;
+        Soldier {
+            hold: Hold::Mortar,
+            rifle: Frame::new(vec3(-0.06, 4.12, 1.2), vec3(0.0, -0.42, 1.0), vec3(0.0, 1.0, 0.42)),
+            head: Frame::new(vec3(0.0, 4.2, 0.24), vec3(0.0, -0.2, 1.0), vec3(0.0, 1.0, 0.15)),
+            torso: Frame::new(vec3(0.0, 3.1, 0.08), vec3(0.0, -0.1, 1.0), vec3(0.0, 1.0, 0.14)),
+            left_arm: Arm { shoulder: vec3(0.48, 3.56, 0.2), elbow: vec3(0.72, 3.36, 0.8), wrist: vec3(0.2, 3.92, 1.14) },
+            right_arm: Arm { shoulder: vec3(-0.48, 3.56, 0.16), elbow: vec3(-0.84, 3.5, 0.72), wrist: vec3(-0.3, 4.04, 1.12) },
+            ..s
         }
     }
 
@@ -101,7 +193,7 @@ impl Soldier {
 
         let limb = |l: &Leg| {
             let d = smin(cone(p, l.hip, l.knee, 0.33, 0.225), cone(p, l.knee, l.ankle, 0.225, 0.2), 0.06);
-            let cuff = vec3(l.ankle.x + 0.01, 0.86, l.ankle.z + if l.ankle.z > 0.0 { 0.0 } else { 0.05 });
+            let cuff = vec3(l.ankle.x + 0.01, l.ankle.y + 0.12, l.ankle.z + if l.ankle.z > 0.0 { 0.0 } else { 0.05 });
             smin(d, ellipsoid(p, cuff, vec3(0.235, 0.12, 0.235)), 0.05)
         };
         let legs = smin(limb(&self.left_leg), limb(&self.right_leg), 0.05);
@@ -187,6 +279,83 @@ impl Soldier {
 
     fn weapon(&self, p: Vec3) -> f32 {
         let q = self.rifle.to(p);
+        match self.hold {
+            Hold::Rifle => Self::gun(q),
+            Hold::Tube => Self::tube(q),
+            Hold::Machine => Self::gun(q).min(Self::heavy(q)),
+            Hold::Scope => Self::gun(q).min(Self::scope(q)),
+            Hold::Mortar => bomb(q).min(Self::pipe(p - vec3(0.0, self.drop, 0.0))),
+            Hold::Grenade => {
+                let low = self.torso.from(vec3(-0.32, -0.35, -0.76));
+                let slung = Frame::new(low, self.torso.from(vec3(0.34, 0.95, -0.7)) - low, self.torso.from(vec3(0.0, 0.0, -1.0)) - self.torso.from(Vec3::ZERO));
+                let mut d = grenade(q * (1.0 / 1.45)) * 1.45;
+                for (x, y) in [(-0.27, 0.22), (0.27, 0.2)] {
+                    d = d.min(grenade((self.torso.to(p) - vec3(x, y, 0.42)) * (1.0 / 0.72)) * 0.72);
+                }
+                d.min(Self::gun(slung.to(p)))
+            }
+        }
+    }
+
+    fn heavy(q: Vec3) -> f32 {
+        let along = |z: f32, r: f32, h: f32| cylinder_y(vec3(q.x, q.z - z, q.y - 0.05), r, h, 0.02);
+        let mut d = along(1.2, 0.115, 0.6);
+        let ring = q.z / 0.17;
+        d += (0.022 - (ring - ring.round()).abs() * 0.17).max(0.0) * 0.7;
+        d = d.min(along(1.95, 0.05, 0.3)).min(along(2.22, 0.085, 0.08));
+        d = smin(d, cuboid(q - vec3(0.0, 0.05, 0.32), vec3(0.1, 0.13, 0.36), 0.03), 0.03);
+        d = d.min(cylinder_y(vec3(q.y + 0.3, q.x, q.z - 0.36), 0.31, 0.13, 0.03));
+        for s in [-1.0, 1.0] {
+            d = smin(d, capsule(q, vec3(0.0, -0.05, 1.7), vec3(s * 0.2, -0.5, 1.9), 0.035), 0.02);
+        }
+        d.min(cuboid(q - vec3(0.0, 0.25, 0.3), vec3(0.03, 0.03, 0.22), 0.01))
+    }
+
+    fn scope(q: Vec3) -> f32 {
+        let along = |z: f32, y: f32, r: f32, h: f32| cylinder_y(vec3(q.x, q.z - z, q.y - y), r, h, 0.015);
+        let mut d = along(2.1, 0.06, 0.045, 0.45);
+        d = d.min(along(2.5, 0.06, 0.075, 0.09));
+        d = d.min(along(0.26, 0.27, 0.06, 0.34));
+        d = d.min(along(0.6, 0.27, 0.092, 0.1)).min(along(-0.06, 0.27, 0.082, 0.08));
+        for z in [0.12, 0.42] {
+            d = smin(d, cuboid(q - vec3(0.0, 0.17, z), vec3(0.035, 0.09, 0.04), 0.01), 0.02);
+        }
+        d
+    }
+
+    fn pipe(p: Vec3) -> f32 {
+        let (low, high) = (vec3(0.0, 0.32, 0.78), vec3(0.0, 2.42, 1.42));
+        let way = (high - low).normalize();
+        let along = (p - low).dot(way);
+        let round = (p - low - way * along).length();
+        let mut d = smax(round - 0.2, (along - 1.08).abs() - 1.1, 0.03);
+        for at in [0.35, 1.55, 2.1] {
+            d = smin(d, smax(round - 0.245, (along - at).abs() - 0.05, 0.02), 0.02);
+        }
+        d = smax(d, -smax(round - 0.13, 1.7 - along, 0.01), 0.02);
+        d = smin(d, cylinder_y(p - vec3(0.0, 0.24, 0.72), 0.52, 0.07, 0.03), 0.04);
+        let collar = low + way * 1.5;
+        for s in [-1.0, 1.0] {
+            d = smin(d, capsule(p, collar, vec3(s * 0.48, 0.15, 1.52), 0.05), 0.03);
+        }
+        d.min(capsule(p, vec3(-0.27, 0.72, 1.44), vec3(0.27, 0.72, 1.44), 0.035))
+    }
+
+    fn tube(q: Vec3) -> f32 {
+        let along = |z: f32, r: f32, h: f32| cylinder_y(vec3(q.x, q.z - z, q.y), r, h, 0.03);
+        let mut d = along(0.15, 0.175, 1.45);
+        d = d.min(cone(q, vec3(0.0, 0.0, -1.1), vec3(0.0, 0.0, -1.42), 0.17, 0.27));
+        d = smax(d, -cone(q, vec3(0.0, 0.0, -1.2), vec3(0.0, 0.0, -1.7), 0.1, 0.26), 0.02);
+        for z in [-0.75, 0.05, 0.95, 1.5] {
+            d = smin(d, along(z, 0.205, 0.05), 0.02);
+        }
+        d = d.min(cone(q, vec3(0.0, 0.0, 1.62), vec3(0.0, 0.0, 2.05), 0.16, 0.03));
+        d = smin(d, cone(q, vec3(0.0, -0.15, 0.42), vec3(0.0, -0.46, 0.36), 0.06, 0.05), 0.03);
+        d = smin(d, cone(q, vec3(0.0, -0.15, 1.02), vec3(0.0, -0.36, 1.02), 0.06, 0.05), 0.03);
+        smin(d, cuboid(q - vec3(0.13, 0.2, 0.62), vec3(0.03, 0.09, 0.09), 0.015), 0.02)
+    }
+
+    fn gun(q: Vec3) -> f32 {
         let stock_top = |z: f32| 0.03 + (z + 0.1).min(0.0) * 0.12;
         let sq = q - vec3(0.0, stock_top(q.z) - 0.09, -0.36);
         let taper = 0.105 + (-(q.z + 0.1)).max(0.0) * 0.1;
@@ -202,8 +371,37 @@ impl Soldier {
         smin(d, cone(q, vec3(0.0, -0.04, -0.03), vec3(0.0, -0.2, -0.12), 0.055, 0.05), 0.03)
     }
 
+    fn fist(&self, p: Vec3, at: Vec3, wrist: Vec3, up: Vec3) -> f32 {
+        let q = Frame::new(at, at - wrist, up).to(p);
+        let mut d = ellipsoid(q, Vec3::ZERO, vec3(0.125, 0.12, 0.13));
+        for i in 0..4 {
+            let x = -0.09 + i as f32 * 0.06;
+            d = smin(d, capsule(q, vec3(x, 0.07, 0.07), vec3(x, -0.05, 0.12), 0.034), 0.015);
+        }
+        smin(d, capsule(p, at, wrist, 0.1), 0.05)
+    }
+
     fn hands(&self, p: Vec3) -> f32 {
         let q = self.rifle.to(p);
+        let (left, right) = (self.left_arm.wrist, self.right_arm.wrist);
+        match self.hold {
+            Hold::Rifle | Hold::Machine | Hold::Scope => {}
+            Hold::Mortar => {
+                let grip = |s: f32| self.rifle.from(vec3(s * 0.17, -0.02, -0.02));
+                return self.fist(p, grip(1.0), left, Vec3::UP).min(self.fist(p, grip(-1.0), right, Vec3::UP));
+            }
+            Hold::Grenade => {
+                let way = (left - self.left_arm.elbow).normalize();
+                let palm = left + way * 0.16;
+                let mut d = self.fist(p, palm, left, Vec3::UP);
+                d = smin(d, capsule(p, palm, palm + way * 0.32, 0.042), 0.03);
+                return d.min(self.fist(p, right + vec3(0.0, 0.12, 0.0), right, vec3(0.0, 0.0, 1.0)));
+            }
+            Hold::Tube => {
+                let grip = |z: f32| self.rifle.from(vec3(0.0, -0.3, z));
+                return self.fist(p, grip(1.02), left, Vec3::UP).min(self.fist(p, grip(0.4), right, Vec3::UP));
+            }
+        }
         let mut left = ellipsoid(q, vec3(0.04, -0.085, 0.76), vec3(0.11, 0.09, 0.13));
         for i in 0..4 {
             let z = 0.67 + i as f32 * 0.062;
@@ -230,16 +428,118 @@ impl Soldier {
     }
 }
 
+fn bomb(q: Vec3) -> f32 {
+    let mut d = ellipsoid(q, vec3(0.0, 0.0, 0.06), vec3(0.155, 0.155, 0.34));
+    d = smin(d, cylinder_y(vec3(q.x, q.z + 0.36, q.y), 0.05, 0.2, 0.01), 0.04);
+    for u in [q, vec3(q.y, q.x, q.z)] {
+        d = smin(d, cuboid(u - vec3(0.0, 0.0, -0.48), vec3(0.15, 0.022, 0.11), 0.01), 0.02);
+    }
+    d
+}
+
+fn grenade(q: Vec3) -> f32 {
+    let mut d = ellipsoid(q, Vec3::ZERO, vec3(0.16, 0.2, 0.16));
+    let turn = q.x.atan2(q.z) / std::f32::consts::TAU * 8.0;
+    let ring = q.y / 0.09;
+    let groove = ((turn - turn.round()).abs() * 0.11).min((ring - ring.round()).abs() * 0.09);
+    d += (0.018 - groove).max(0.0) * 0.8;
+    d = smin(d, cylinder_y(q - vec3(0.0, 0.22, 0.0), 0.06, 0.06, 0.015), 0.02);
+    d = d.min(cuboid(q - vec3(0.07, 0.27, 0.0), vec3(0.1, 0.02, 0.035), 0.01));
+    d.min(cuboid(q - vec3(0.17, 0.13, 0.0), vec3(0.018, 0.14, 0.035), 0.01))
+}
+
+pub struct Grenade;
+
+impl Model for Grenade {
+    fn distance(&self, p: Vec3) -> f32 {
+        grenade(p * (1.0 / 2.2)) * 2.2
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        (0, Paint { color: [255, 255, 255], rough: 0.36, metal: 0.0, team: 1.0 })
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-0.45, -0.5, -0.45), vec3(0.5, 0.75, 0.45))
+    }
+}
+
+pub struct Puff;
+
+impl Model for Puff {
+    fn distance(&self, p: Vec3) -> f32 {
+        let mut d = ellipsoid(p, Vec3::ZERO, vec3(0.62, 0.56, 0.62));
+        for i in 0..14 {
+            let n = i as f32;
+            let y = 1.0 - (n + 0.5) / 7.0;
+            let (s, c) = (n * 2.39996).sin_cos();
+            let flat = (1.0 - y * y).sqrt();
+            let size = 0.3 + 0.12 * (n * 5.7).sin();
+            let at = vec3(c * flat, y * 0.85, s * flat) * 0.6;
+            d = smin(d, ellipsoid(p, at, vec3(size, size, size)), 0.05);
+        }
+        let curl = (p.x * 13.0 + (p.y * 9.0).sin() * 1.6).sin() * (p.y * 12.0 + (p.z * 8.0).sin() * 1.6).sin() * (p.z * 13.0 + (p.x * 9.0).sin() * 1.6).sin();
+        d - curl * 0.035
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        (0, Paint { color: [255, 255, 255], rough: 0.98, metal: 0.0, team: 1.0 })
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-1.15, -1.1, -1.15), vec3(1.15, 1.1, 1.15))
+    }
+}
+
+pub struct Rocket;
+
+pub struct Shell;
+
+impl Model for Shell {
+    fn distance(&self, p: Vec3) -> f32 {
+        bomb(vec3(p.x, p.z, p.y) * (1.0 / 1.9)) * 1.9
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        (0, Paint { color: [255, 255, 255], rough: 0.36, metal: 0.0, team: 1.0 })
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-0.4, -1.25, -0.4), vec3(0.4, 0.85, 0.4))
+    }
+}
+
+impl Model for Rocket {
+    fn distance(&self, p: Vec3) -> f32 {
+        let mut d = cylinder_y(p, 0.19, 0.55, 0.04);
+        d = smin(d, cone(p, vec3(0.0, 0.5, 0.0), vec3(0.0, 1.05, 0.0), 0.24, 0.04), 0.03);
+        for q in [p, vec3(p.z, p.y, p.x)] {
+            let fin = q - vec3(0.0, -0.45 - q.x.abs() * 0.3, 0.0);
+            d = smin(d, cuboid(fin, vec3(0.46, 0.2, 0.035), 0.02), 0.02);
+        }
+        d
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        (0, Paint { color: [255, 255, 255], rough: 0.36, metal: 0.0, team: 1.0 })
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-0.55, -0.95, -0.55), vec3(0.55, 1.15, 0.55))
+    }
+}
+
 impl Model for Soldier {
     fn distance(&self, p: Vec3) -> f32 {
         let boots = self
             .boot(p, self.left_leg.heel, self.left_leg.toe)
             .min(self.boot(p, self.right_leg.heel, self.right_leg.toe));
-        let mut d = smin(self.cloth(p), boots, 0.025);
-        d = smin(d, self.gear(p), 0.022);
-        d = smin(d, self.head(p), 0.03);
-        d = smin(d, self.hands(p), 0.025);
-        d = smin(d, self.weapon(p), 0.022);
+        let q = p + vec3(0.0, self.drop, 0.0);
+        let mut d = smin(self.cloth(q), boots, 0.025);
+        d = smin(d, self.gear(q), 0.022);
+        d = smin(d, self.head(q), 0.03);
+        d = smin(d, self.hands(q), 0.025);
+        d = smin(d, self.weapon(q), 0.022);
         smin(d, self.base(p), 0.05)
     }
 
@@ -248,7 +548,7 @@ impl Model for Soldier {
     }
 
     fn bounds(&self) -> (Vec3, Vec3) {
-        (vec3(-1.4, -0.08, -1.65), vec3(1.4, 4.85, 2.7))
+        (vec3(-1.4, -0.08, -1.65), vec3(1.4, 5.6 - self.drop, if matches!(self.hold, Hold::Scope) { 3.5 } else { 2.95 }))
     }
 }
 
@@ -278,6 +578,7 @@ impl Broken {
 impl Model for Broken {
     fn distance(&self, p: Vec3) -> f32 {
         let d = self.whole.distance(p);
+        let p = p + vec3(0.0, self.whole.drop, 0.0);
         match self.part {
             Part::Legs => smax(d, Self::waist(p), 0.03),
             Part::Chest => smax(smax(d, -Self::waist(p), 0.03), -self.skull(p), 0.03),
@@ -290,10 +591,12 @@ impl Model for Broken {
     }
 
     fn bounds(&self) -> (Vec3, Vec3) {
-        let c = self.whole.head.from(Vec3::ZERO);
+        let low = vec3(0.0, self.whole.drop, 0.0);
+        let c = self.whole.head.from(Vec3::ZERO) - low;
+        let (_, high) = self.whole.bounds();
         match self.part {
-            Part::Legs => (vec3(-1.4, -0.08, -1.65), vec3(1.4, 2.95, 1.8)),
-            Part::Chest => (vec3(-1.4, 2.45, -1.0), vec3(0.9, 4.4, 2.7)),
+            Part::Legs => (vec3(-1.4, -0.08, -1.65), vec3(1.4, 2.95 - self.whole.drop, 1.8)),
+            Part::Chest => (vec3(-1.4, 2.45, -1.65) - low, vec3(1.1, high.y, high.z)),
             Part::Head => (c - vec3(0.68, 0.55, 0.68), c + vec3(0.68, 0.68, 0.68)),
         }
     }

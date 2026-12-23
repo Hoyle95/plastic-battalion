@@ -23,7 +23,9 @@
   --drag-edge: #c4b550e6;
 }
 
-screen { color: var(--ink); font-size: 14px; font-weight: 420; }
+@font-face { font-family: pixel; src: url(pixel.png); sprite-cell: 6px 8px; }
+
+screen { color: var(--ink); font-size: 14px; font-weight: 420; scrollbar-width: 13px; scrollbar-color: var(--button) var(--shade); accent-color: var(--button-on); }
 b { font-weight: 720; }
 .panel, .window, #help, #bottom { background: var(--face); border: 10px solid var(--steel); appearance: casing; }
 .panel { padding: 5px 8px; pointer-events: none; }
@@ -43,8 +45,14 @@ button:active { background: #49533d; border-color: var(--shade) var(--light) var
 button:disabled { background: #474f3e; color: #7f8a76; }
 button:disabled .key, button:disabled .small { color: #7f8a76; }
 
+input { height: 24px; padding: 0 7px; background: var(--well); color: var(--bright); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+input:hover { background: #30372a; }
+input:focus { border-color: var(--bright); }
+input:disabled { color: #7f8a76; }
+
 #info { position: absolute; left: 10px; top: 10px; display: flex; flex-direction: column; align-items: start; gap: 6px; }
 .stat { display: flex; gap: 12px; font-size: 13px; }
+#stats canvas { height: 46px; margin: 5px 0 2px 0; background: var(--well); }
 .stat .name { width: 76px; color: var(--quiet); }
 
 #top { position: absolute; left: 0; right: 0; top: 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
@@ -65,17 +73,18 @@ button:disabled .key, button:disabled .small { color: #7f8a76; }
 
 #bottom { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 10px; padding: 7px; }
 map { width: 285px; height: 171px; background: #151a12; border: 2px solid; border-color: #14170f #78826a #78826a #14170f; }
-#work { display: flex; flex-direction: column; justify-content: space-between; gap: 7px; }
+#work { display: flex; flex-direction: column; gap: 7px; }
+#line { display: flex; gap: 7px; }
 #work .panel { appearance: none; background: var(--well); border: 1px solid; border-color: #14170f #78826a #78826a #14170f; padding: 5px 10px; }
-#says { min-width: 330px; color: #c9d3a0; }
+#says { min-width: 330px; flex-grow: 1; color: #c9d3a0; }
 #chosen { display: flex; align-items: center; gap: 12px; }
 .meter { width: 150px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); padding: 1px; }
 .health { height: 9px; background: var(--good); }
 .health.low { background: var(--bad); }
 
-#commands { display: flex; gap: 6px; }
-#commands .crate { appearance: crate; padding: 15px 20px 8px 20px; }
-#commands .crate:active { padding: 16px 19px 7px 21px; }
+#commands, #builds { display: flex; gap: 6px; }
+#commands .crate, #builds .crate { appearance: crate; padding: 15px 20px 8px 20px; }
+#commands .crate:active, #builds .crate:active { padding: 16px 19px 7px 21px; }
 
 .shade { position: absolute; left: 0; right: 0; top: 0; bottom: 0; background: #0b0f0770; display: flex; justify-content: center; align-items: center; }
 #menu { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 0 0 90px; }
@@ -87,8 +96,8 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .choice:active { padding: 1px 15px 0 17px; }
 .choice.first { height: 54px; font-size: 24px; background: var(--button-on); }
 .choice.first:hover { background: #998b45; }
-#mods { width: 640px; padding: 6px 10px 9px 10px; display: flex; flex-direction: column; gap: 8px; }
-#list { height: 300px; padding: 8px; display: flex; flex-direction: column; gap: 5px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+#settings { width: 640px; padding: 6px 10px 9px 10px; display: flex; flex-direction: column; gap: 8px; }
+#list { height: 254px; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 5px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
 .mod { height: 52px; justify-content: start; padding: 0 14px; gap: 14px; }
 .mod:active { padding: 0 14px; }
 .mod .small { color: #b7c0a8; }
@@ -96,7 +105,18 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .mod.on .lamp { background: #b6e05a; }
 #faults { height: 54px; }
 #faults .message { height: 18px; }
-#mods > .message { height: 18px; }
+#settings > .message { height: 18px; }
+.part { font-size: 15px; color: var(--bright); }
+.used { font-size: 13px; color: #ffffff; }
+.row { display: flex; align-items: center; gap: 6px; }
+.row .meter { height: 24px; }
+.row .health { height: 20px; }
+.row .health.off { background: var(--quiet); }
+.row .step { width: 34px; height: 24px; padding: 0; }
+.row .step:active { padding: 1px 0 0 1px; }
+.row input { width: 66px; text-align: right; }
+.row button { min-width: 34px; }
+.row .mute { width: 92px; }
 #keys { width: 580px; padding: 6px 10px 9px 10px; display: flex; flex-direction: column; gap: 8px; }
 .title { display: flex; align-items: center; gap: 12px; font-size: 17px; }
 .title .stripes { flex-grow: 1; }

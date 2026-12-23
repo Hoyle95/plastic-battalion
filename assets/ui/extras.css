@@ -1,0 +1,29 @@
+#side { position: absolute; right: 10px; bottom: 10px; width: 232px; padding: 8px; display: flex; flex-direction: column; gap: 6px; background: var(--face); border: 10px solid var(--steel); appearance: casing; }
+.well { background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+.heading { font-family: pixel; font-size: 16px; color: var(--bright); }
+
+#portraits { display: flex; gap: 4px; padding: 4px; min-height: 58px; overflow-x: auto; }
+#portraits img { width: 48px; height: 48px; }
+.many { position: absolute; right: 0; bottom: 0; font-family: pixel; font-size: 16px; background: var(--well); padding: 1px; }
+img { sprite-cell: 16px 16px; }
+image { sprite-cell: 16px 16px; }
+
+#tree { height: 104px; overflow-y: auto; }
+.branch { display: flex; align-items: center; gap: 8px; padding: 2px 6px; }
+.branch img { width: 24px; height: 24px; }
+.branch.tan { color: var(--tan); }
+
+.setting { display: flex; align-items: center; }
+.setting input { width: 80px; text-align: right; }
+
+canvas { stroke: var(--quiet); stroke-width: 1px; }
+#plan { height: 78px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+#plan .ring { stroke-dasharray: 5px 3px; }
+#plan polygon { fill: var(--good); stroke: none; }
+#plan arrow { stroke: var(--bad); stroke-width: 3px; }
+#plan text { font-family: pixel; font-size: 8px; }
+rect.green { stroke: var(--green); stroke-width: 2px; }
+rect.tan { stroke: var(--tan); stroke-width: 2px; }
+.pile { stroke: var(--plastic); stroke-width: 2px; stroke-dasharray: 6px 4px; }
+.way { stroke: var(--bright); stroke-width: 3px; stroke-dasharray: 10px 6px; }
+canvas text { font-size: 13px; font-weight: 720; }

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 pub const PORT: u16 = 24680;
 pub const DELAY: u32 = 3;
-const HELLO: &[u8; 8] = b"PLASTIC3";
+const HELLO: &[u8; 8] = b"PLASTIC4";
 const LARGEST: usize = 1 << 20;
 const MOST_ORDERS: usize = 64;
 const PATIENCE: Duration = Duration::from_secs(8);
@@ -38,11 +38,13 @@ pub fn encode(turn: &Turn) -> Vec<u8> {
             Act::March { x, z } => (1, x, z, 0),
             Act::Hunt { x, z } => (2, x, z, 0),
             Act::Build { make, x, z } => (3, x, z, make as u16),
-            Act::Train { site } => (4, 0, 0, site),
+            Act::Train { site, pick } => (4, pick as i32, 0, site),
             Act::Cancel { site } => (5, 0, 0, site),
             Act::Rally { site, x, z } => (6, x, z, site),
             Act::Gather { pile } => (7, 0, 0, pile),
             Act::Work { site } => (8, 0, 0, site),
+            Act::Upgrade { site } => (9, 0, 0, site),
+            Act::Duty { what } => (10, 0, 0, what as u16),
         };
         out.push(kind);
         out.extend(x.to_le_bytes());
@@ -88,11 +90,13 @@ pub fn decode(data: &[u8], army: u8) -> Option<Turn> {
             1 => Act::March { x, z },
             2 => Act::Hunt { x, z },
             3 => Act::Build { make: u8::try_from(what).ok()?, x, z },
-            4 => Act::Train { site: what },
+            4 => Act::Train { site: what, pick: u8::try_from(x).ok()? },
             5 => Act::Cancel { site: what },
             6 => Act::Rally { site: what, x, z },
             7 => Act::Gather { pile: what },
             8 => Act::Work { site: what },
+            9 => Act::Upgrade { site: what },
+            10 => Act::Duty { what: u8::try_from(what).ok()? },
             _ => return None,
         };
         let size = u16::from_le_bytes(r.take()?) as usize;
@@ -313,7 +317,9 @@ mod tests {
             Order { army: 1, units: vec![1, 2, 700], act: Act::March { x: -5000, z: 77 } },
             Order { army: 1, units: vec![], act: Act::Halt },
             Order { army: 1, units: vec![], act: Act::Build { make: 2, x: -9, z: 8 } },
-            Order { army: 1, units: vec![], act: Act::Train { site: 4 } },
+            Order { army: 1, units: vec![], act: Act::Train { site: 4, pick: 2 } },
+            Order { army: 1, units: vec![], act: Act::Upgrade { site: 3 } },
+            Order { army: 1, units: vec![5], act: Act::Duty { what: 2 } },
             Order { army: 1, units: vec![], act: Act::Cancel { site: 5 } },
             Order { army: 1, units: vec![], act: Act::Rally { site: 6, x: 1, z: -2 } },
             Order { army: 1, units: vec![3], act: Act::Gather { pile: 7 } },
@@ -326,7 +332,7 @@ mod tests {
     fn turns_survive_the_trip() {
         let data = encode(&sample());
         let turn = decode(&data[4..], 1).unwrap();
-        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 8));
+        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 10));
         assert_eq!(encode(&turn), data);
     }
 

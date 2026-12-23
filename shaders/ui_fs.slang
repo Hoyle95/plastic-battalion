@@ -106,6 +106,74 @@ float4 metal(UiVarying v)
     return float4(c, paint(v.paint.z).a);
 }
 
+float4 picture(UiVarying v)
+{
+    float2 size = v.size;
+    float2 at = v.at;
+    if (v.paint.y != 0)
+    {
+        size = float2(v.paint.y & 65535, v.paint.y >> 16);
+        at = fmod(at, size);
+    }
+    float2 per = v.data.zw / size;
+    float2 from = v.data.xy + at * per;
+    float2 low = v.data.xy + 0.5;
+    float2 high = max(v.data.xy + v.data.zw - 0.5, low);
+    float2 sheet = float2(push.source, push.target);
+    int2 taps = int2(clamp(ceil(per - 0.001), 1.0, 12.0));
+    float4 sum = 0.0;
+    for (int y = 0; y < taps.y; y++)
+    {
+        for (int x = 0; x < taps.x; x++)
+        {
+            float2 to = from + ((float2(x, y) + 0.5) / float2(taps) - 0.5) * per;
+            float2 seam = floor(to + 0.5);
+            to = seam + clamp((to - seam) / min(per, 1.0), -0.5, 0.5);
+            sum += textures[PICTURES].SampleLevel(linear_clamp, clamp(to, low, high) / sheet, 0);
+        }
+    }
+    sum /= taps.x * taps.y;
+    float4 tint = paint(v.paint.x);
+    return float4(sum.rgb / max(sum.a, 0.0001) * tint.rgb, sum.a * tint.a);
+}
+
+float4 stroke(UiVarying v)
+{
+    float half_wide = asfloat(v.paint.z);
+    float2 way = v.data.zw - v.data.xy;
+    float along = length(way);
+    way /= max(along, 0.0001);
+    float2 p = v.at - v.data.xy;
+    float t = dot(p, way);
+    float cover = saturate(half_wide - abs(dot(p, float2(-way.y, way.x))) + 0.5) * saturate(min(t, along - t) + 0.5);
+    float2 dash = float2(v.paint.y & 65535, v.paint.y >> 16) / 16.0;
+    if (dash.x > 0.0 && dash.y > 0.0)
+    {
+        float s = fmod(t + dash.x + dash.y, dash.x + dash.y);
+        cover *= saturate(min(s, dash.x - s) + 0.5);
+    }
+    float4 ink = paint(v.paint.x);
+    ink.a *= cover;
+    return ink;
+}
+
+float past(float2 p, float2 a, float2 b, bool outer)
+{
+    float2 way = normalize(b - a);
+    float d = dot(p - a, float2(-way.y, way.x));
+    return outer ? saturate(d + 0.5) : d >= 0.0 ? 1.0 : 0.0;
+}
+
+float4 triangle_of(UiVarying v)
+{
+    float2 a = v.data.xy;
+    float2 b = v.data.zw;
+    float2 c = float2(v.paint.y & 65535, v.paint.y >> 16) / 65535.0 * v.size;
+    float4 ink = paint(v.paint.x);
+    ink.a *= min(past(v.at, a, b, (v.paint.z & 1) != 0), min(past(v.at, b, c, (v.paint.z & 2) != 0), past(v.at, c, a, (v.paint.z & 4) != 0)));
+    return ink;
+}
+
 [shader("fragment")]
 float4 fragment_main(UiVarying v) : SV_Target
 {
@@ -118,6 +186,12 @@ float4 fragment_main(UiVarying v) : SV_Target
         ink.a *= saturate((asfloat(v.paint.z) - away) * dots + 0.5);
         return ink;
     }
+    if (v.paint.w == 7)
+        return picture(v);
+    if (v.paint.w == 8)
+        return stroke(v);
+    if (v.paint.w == 9)
+        return triangle_of(v);
     if (v.paint.w >= 3)
         return metal(v);
     float d = edge_of(v.at, v.size, v.data.x);

@@ -2,6 +2,7 @@ use crate::keys::{Bind, Deed, Keys};
 use ash::vk;
 use sdl3_sys::everything::*;
 use std::ffi::{CStr, c_char};
+use ui::edit::Stroke;
 
 #[derive(Default)]
 pub struct Input {
@@ -14,6 +15,7 @@ pub struct Input {
     pub stats: bool,
     pub vsync: bool,
     pub screenshot: bool,
+    pub hide: bool,
     pub fullscreen: bool,
     pub reset: bool,
     pub benchmark: bool,
@@ -29,8 +31,12 @@ pub struct Input {
     pub hunt: bool,
     pub again: bool,
     pub menu: Option<usize>,
-    pub train: bool,
+    pub train: Option<usize>,
+    pub mute: bool,
+    pub volume: i32,
     pub undo: bool,
+    pub upgrade: bool,
+    pub duty: Option<usize>,
     pub host: bool,
     pub join: bool,
     pub cancel: bool,
@@ -41,6 +47,8 @@ pub struct Input {
     pub keys: bool,
     pub key: Option<Bind>,
     pub plain: bool,
+    pub slide: f32,
+    pub strokes: Vec<(Stroke, bool, bool)>,
 }
 
 impl Input {
@@ -52,8 +60,13 @@ impl Input {
             Deed::Halt => self.halt = true,
             Deed::Group(n) => self.group = Some((n, ctrl)),
             Deed::Build(n) => self.menu = Some(n),
-            Deed::Train => self.train = true,
+            Deed::Train(n) => self.train = Some(n),
+            Deed::Mute => self.mute = true,
+            Deed::Louder => self.volume += 1,
+            Deed::Quieter => self.volume -= 1,
             Deed::Undo => self.undo = true,
+            Deed::Upgrade => self.upgrade = true,
+            Deed::Duty(n) => self.duty = Some(n),
             Deed::Again => self.again = true,
             Deed::Army(n) => self.army = Some(n),
             Deed::Host => self.host = true,
@@ -64,6 +77,7 @@ impl Input {
             Deed::Benchmark => self.benchmark = true,
             Deed::Full => self.fullscreen = true,
             Deed::Screenshot => self.screenshot = true,
+            Deed::Hide => self.hide = true,
             Deed::Plain => self.plain = true,
         }
     }
@@ -72,6 +86,7 @@ impl Input {
 pub struct Window {
     raw: *mut SDL_Window,
     full: bool,
+    writing: bool,
 }
 
 fn error() -> String {
@@ -89,7 +104,7 @@ impl Window {
                 flags |= SDL_WINDOW_HIDDEN;
             }
             let raw = SDL_CreateWindow(concat!("Plastic Battalion ", env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast(), width, height, flags);
-            if raw.is_null() { Err(format!("Vulkan could not be started. Try updating your graphics driver.\n\n{}", error())) } else { Ok(Window { raw, full: false }) }
+            if raw.is_null() { Err(format!("Vulkan could not be started. Try updating your graphics driver.\n\n{}", error())) } else { Ok(Window { raw, full: false, writing: false }) }
         }
     }
 
@@ -133,6 +148,50 @@ impl Window {
 
     pub fn rest(&self) {
         unsafe { SDL_Delay(30) };
+    }
+
+    pub fn write(&mut self, on: bool) {
+        if on != self.writing {
+            self.writing = on;
+            unsafe { if on { SDL_StartTextInput(self.raw) } else { SDL_StopTextInput(self.raw) } };
+        }
+    }
+
+    unsafe fn scribe(key: &SDL_KeyboardEvent, strokes: &mut Vec<(Stroke, bool, bool)>) -> bool {
+        let shift = (key.r#mod & SDL_KMOD_SHIFT).0 != 0;
+        let ctrl = (key.r#mod & SDL_KMOD_CTRL).0 != 0 && (key.r#mod & SDL_KMOD_ALT).0 == 0;
+        let stroke = match key.scancode {
+            c if (SDL_SCANCODE_F1.0..=SDL_SCANCODE_F12.0).contains(&c.0) => return false,
+            SDL_SCANCODE_LEFT => Stroke::Left,
+            SDL_SCANCODE_RIGHT => Stroke::Right,
+            SDL_SCANCODE_UP => Stroke::Up,
+            SDL_SCANCODE_DOWN => Stroke::Down,
+            SDL_SCANCODE_HOME => Stroke::Home,
+            SDL_SCANCODE_END => Stroke::End,
+            SDL_SCANCODE_BACKSPACE => Stroke::Back,
+            SDL_SCANCODE_DELETE => Stroke::Delete,
+            SDL_SCANCODE_TAB => Stroke::Tab,
+            SDL_SCANCODE_RETURN | SDL_SCANCODE_KP_ENTER => Stroke::Enter,
+            SDL_SCANCODE_ESCAPE => Stroke::Escape,
+            _ if ctrl => match key.key {
+                SDLK_A => Stroke::All,
+                SDLK_C => Stroke::Copy,
+                SDLK_X => Stroke::Cut,
+                SDLK_V => unsafe {
+                    let text = SDL_GetClipboardText();
+                    if !text.is_null() {
+                        let words = CStr::from_ptr(text).to_string_lossy();
+                        strokes.extend(words.trim_end().chars().take(400).map(|c| (Stroke::Type(if c.is_whitespace() { ' ' } else { c }), false, false)));
+                        SDL_free(text.cast());
+                    }
+                    return true;
+                },
+                _ => return true,
+            },
+            _ => return true,
+        };
+        strokes.push((stroke, shift, ctrl));
+        true
     }
 
     unsafe fn typing(key: &SDL_KeyboardEvent, typed: &mut String) {
@@ -182,10 +241,20 @@ impl Window {
                     event.motion.x = x;
                     event.motion.y = y;
                 }
+                "wheel-up" | "wheel-down" => {
+                    event.wheel.r#type = SDL_EVENT_MOUSE_WHEEL;
+                    event.wheel.y = if act == "wheel-up" { 1.0 } else { -1.0 };
+                }
+                _ if act.starts_with("type:") => {
+                    event.text.r#type = SDL_EVENT_TEXT_INPUT;
+                    event.text.text = std::ffi::CString::new(act[5..].replace('_', " ")).unwrap_or_default().into_raw();
+                }
                 "shift" => return SDL_SetModState(SDL_KMOD_LSHIFT),
                 "plain" => return SDL_SetModState(SDL_KMOD_NONE),
                 _ => {
                     let (code, held) = match act.split_once('+') {
+                        Some(("Shift", key)) => (key, SDL_KMOD_LSHIFT),
+                        Some(("Alt", key)) => (key, SDL_KMOD_LALT),
                         Some((_, key)) => (key, SDL_KMOD_LCTRL),
                         None => (act, SDL_KMOD_NONE),
                     };
@@ -210,7 +279,15 @@ impl Window {
             while SDL_PollEvent(&mut event) {
                 match SDL_EventType(event.r#type) {
                     SDL_EVENT_QUIT => input.quit = true,
-                    SDL_EVENT_MOUSE_WHEEL => input.wheel += event.wheel.y,
+                    SDL_EVENT_MOUSE_WHEEL => {
+                        input.wheel += event.wheel.y;
+                        input.slide += event.wheel.x;
+                    }
+                    SDL_EVENT_TEXT_INPUT if self.writing && !event.text.text.is_null() => {
+                        let words = CStr::from_ptr(event.text.text).to_string_lossy();
+                        input.strokes.extend(words.chars().map(|c| (Stroke::Type(c), false, false)));
+                    }
+                    SDL_EVENT_KEY_DOWN if self.writing && Self::scribe(&event.key, &mut input.strokes) => {}
                     SDL_EVENT_MOUSE_MOTION => {
                         input.mouse = Some(at(event.motion.x, event.motion.y));
                         if (event.motion.state & SDL_BUTTON_MMASK).0 != 0 {
@@ -237,11 +314,13 @@ impl Window {
                         let ctrl = (held & SDL_KMOD_CTRL).0 != 0;
                         input.cancel |= code == SDL_SCANCODE_ESCAPE;
                         input.enter |= code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_KP_ENTER;
-                        if (held & (SDL_KMOD_ALT | SDL_KMOD_GUI)).0 == 0 {
+                        let alt = (held & SDL_KMOD_ALT).0 != 0;
+                        let taken = alt && (ctrl || code == SDL_SCANCODE_F4 || code == SDL_SCANCODE_TAB || code == SDL_SCANCODE_SPACE);
+                        if (held & SDL_KMOD_GUI).0 == 0 && !taken {
                             if Bind::usable(code) {
-                                input.key = Some(Bind { code, ctrl });
+                                input.key = Some(Bind { code, ctrl, alt });
                             }
-                            if let Some(deed) = keys.find(code, ctrl) {
+                            if let Some(deed) = keys.find(code, ctrl, alt) {
                                 input.perform(deed, ctrl);
                             }
                         }
@@ -257,6 +336,9 @@ impl Window {
             input.pan = [held(Deed::Right) - held(Deed::Left), held(Deed::Up) - held(Deed::Down)];
             input.turn = held(Deed::TurnRight) - held(Deed::TurnLeft);
             input.tilt = held(Deed::TiltUp) - held(Deed::TiltDown);
+            if self.writing {
+                (input.pan, input.turn, input.tilt) = ([0.0; 2], 0.0, 0.0);
+            }
         }
         input
     }
@@ -269,6 +351,25 @@ impl Drop for Window {
             SDL_Quit();
         }
     }
+}
+
+pub fn picture() -> Result<std::path::PathBuf, String> {
+    let folder = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("screenshots");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let mut now = SDL_DateTime::default();
+    unsafe {
+        let mut ticks = 0;
+        SDL_GetCurrentTime(&mut ticks);
+        SDL_TimeToDateTime(ticks, &mut now, true);
+    }
+    let name = format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", now.year, now.month, now.day, now.hour, now.minute, now.second);
+    let paths = (1..100).map(|n| folder.join(if n == 1 { format!("{name}.png") } else { format!("{name} {n}.png") }));
+    paths.into_iter().find(|p| !p.exists()).ok_or_else(|| "too many at once".into())
+}
+
+pub fn copy(text: &str) {
+    let text = std::ffi::CString::new(text).unwrap_or_default();
+    unsafe { SDL_SetClipboardText(text.as_ptr()) };
 }
 
 pub fn alert(message: &str) {

@@ -8,12 +8,14 @@ use ui::{Hit, Values};
 pub enum Page {
     Shut,
     Main,
-    Mods,
+    Settings,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Choice {
     Skirmish,
+    Volume(i32),
+    Mute,
     Leave,
     Quit,
 }
@@ -23,13 +25,13 @@ pub struct Menu {
     pub playing: bool,
 }
 
-const TITLE: [(&str, &str); 6] = [
+const TITLE: [(&str, &str); 5] = [
     ("Skirmish", "menu:skirmish"), ("Host a friend", "battle:host"), ("Join a friend", "battle:join"),
-    ("Mods", "menu:mods"), ("Keys", "screen:keys"), ("Quit", "menu:quit"),
+    ("Settings", "menu:settings"), ("Quit", "menu:quit"),
 ];
-const PAUSE: [(&str, &str); 6] = [
-    ("Carry on", "menu:back"), ("New skirmish", "menu:skirmish"), ("Mods", "menu:mods"),
-    ("Keys", "screen:keys"), ("Leave the battle", "menu:leave"), ("Quit", "menu:quit"),
+const PAUSE: [(&str, &str); 5] = [
+    ("Carry on", "menu:back"), ("New skirmish", "menu:skirmish"), ("Settings", "menu:settings"),
+    ("Leave the battle", "menu:leave"), ("Quit", "menu:quit"),
 ];
 
 impl Menu {
@@ -43,7 +45,7 @@ impl Menu {
 
     fn back(&mut self) {
         self.page = match self.page {
-            Page::Mods => Page::Main,
+            Page::Settings => Page::Main,
             _ if self.playing => Page::Shut,
             page => page,
         };
@@ -63,14 +65,18 @@ impl Menu {
             match name {
                 "menu:skirmish" => choice = Some(Choice::Skirmish),
                 "menu:leave" if self.playing => choice = Some(Choice::Leave),
+                "sound:step" => choice = Some(Choice::Volume(number.parse::<i32>().unwrap_or(0).signum())),
+                "sound:mute" => choice = Some(Choice::Mute),
                 "menu:quit" => choice = Some(Choice::Quit),
                 "menu:back" => self.back(),
-                "menu:mods" => self.page = Page::Mods,
+                "menu:settings" => {
+                    self.page = Page::Settings;
+                    mods.find(screen);
+                }
                 "mods:pick" => {
                     let number = number.parse().unwrap_or(usize::MAX);
                     mods.pick(number, screen);
                 }
-                "mods:more" => mods.turn(),
                 "mods:new" => mods.create(screen),
                 "mods:folder" => mods.show_folder(),
                 _ => {}
@@ -85,6 +91,7 @@ impl Menu {
             vsync: input.vsync,
             fullscreen: input.fullscreen,
             screenshot: input.screenshot,
+            hide: input.hide,
             host: input.host && calling,
             join: input.join && calling,
             ..Default::default()
@@ -104,6 +111,6 @@ impl Menu {
             values.put("menu", i, "action", format_args!("{action}"));
             values.put("menu", i, "state", format_args!("{}", if i == 0 { "first" } else { "" }));
         }
-        mods.show(values, keys, page == Page::Mods);
+        mods.show(values, keys, page == Page::Settings);
     }
 }

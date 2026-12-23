@@ -278,6 +278,207 @@ impl Model for Tower {
     }
 }
 
+fn tyres(p: Vec3, count: usize) -> f32 {
+    (0..count).map(|i| {
+        let q = p - vec3((i as f32 * 2.3).sin() * 0.1, 0.55 + i as f32 * 0.42, (i as f32 * 1.7).cos() * 0.1);
+        torus_y(q, 0.55, 0.24)
+    }).fold(f32::MAX, f32::min)
+}
+
+fn drum(p: Vec3) -> f32 {
+    let mut d = cylinder_y(p - vec3(0.0, 0.95, 0.0), 0.52, 0.72, 0.06);
+    for y in [0.5, 0.95, 1.4] {
+        d = smin(d, torus_y(p - vec3(0.0, y, 0.0), 0.51, 0.06), 0.03);
+    }
+    d
+}
+
+pub struct Garage;
+
+impl Model for Garage {
+    fn distance(&self, p: Vec3) -> f32 {
+        let ribs = 0.07 * (p.z * 6.0).sin().max(-0.4) + 0.07 * (p.x * 6.0).sin().max(-0.4);
+        let mut hall = cuboid(p - vec3(-1.6, 3.0, 0.0), vec3(4.9, 3.1, 5.0), 0.12) + ribs * 0.8;
+        hall = smax(hall, -cuboid(p - vec3(2.6, 2.3, 0.0), vec3(3.4, 2.35, 2.75), 0.08), 0.05);
+        for x in [-4.6, -1.6, 1.4] {
+            hall = hole(vec3(p.x - x, p.y - 4.1, p.z.abs() - 5.0), vec3(0.95, 0.6, 0.22), hall);
+        }
+        let mut d = smin(slab(p, 6.9, 5.9), hall, 0.08);
+        let tooth = ((p.x + 6.5) / 3.27).floor().clamp(0.0, 2.0);
+        let u = p.x + 6.5 - tooth * 3.27;
+        let roof = smax((p.y - 6.1 - (3.27 - u) * 0.5) * 0.89, 5.9 - p.y, 0.04);
+        let roof = smax(smax(roof, p.z.abs() - 5.2, 0.06), (p.x + 1.6).abs() - 4.95, 0.06);
+        d = smin(d, roof, 0.05);
+        d = smin(d, cuboid(p - vec3(3.35, 4.95, 0.0), vec3(0.42, 0.42, 3.05), 0.2), 0.05);
+        d = d.min(cuboid(p - vec3(3.3, 4.35, 0.0), vec3(0.08, 0.35, 2.7), 0.03) + boards(p.y, 0.26));
+        for z in [-3.0, 3.0] {
+            d = smin(d, cuboid(p - vec3(3.45, 2.4, z), vec3(0.25, 2.4, 0.22), 0.06), 0.05);
+        }
+        d = d.min(drum(p - vec3(4.6, 0.3, 4.6))).min(drum(p - vec3(5.8, 0.3, 4.9))).min(drum(p - vec3(5.2, 0.3, 3.6)));
+        d = d.min(tyres(p - vec3(5.2, 0.4, -4.4), 4)).min(tyres(p - vec3(6.1, 0.4, -3.2), 2));
+        d = d.min(cylinder_y(p - vec3(-5.4, 8.2, 3.4), 0.36, 2.3, 0.08));
+        d = d.min(cylinder_y(p - vec3(-5.4, 10.5, 3.4), 0.52, 0.16, 0.06));
+        let beam = vec3(p.x, p.y, p.z.abs());
+        d = d.min(cuboid(p - vec3(4.6, 5.75, 0.0), vec3(1.7, 0.16, 0.2), 0.05));
+        d = smin(d, capsule(beam, vec3(3.4, 5.0, 0.6), vec3(5.4, 5.7, 0.08), 0.1), 0.04);
+        d = d.min(capsule(p, vec3(5.9, 5.7, 0.0), vec3(5.9, 4.5, 0.0), 0.06));
+        let hook = p - vec3(5.9, 4.2, 0.0);
+        d.min((hook.x.hypot(hook.y) - 0.28).hypot(hook.z) - 0.08)
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-7.1, -0.1, -6.1), vec3(7.1, 10.9, 6.1))
+    }
+}
+
+pub struct Annex;
+
+impl Model for Annex {
+    fn distance(&self, p: Vec3) -> f32 {
+        let heart = vec3(-2.4, 0.0, -1.3);
+        let q = p - heart;
+        let corner = vec3(q.x.abs(), q.y, q.z.abs());
+        let mut d = cone(corner, vec3(2.75, 9.0, 2.75), vec3(2.0, 13.0, 2.0), 0.22, 0.17);
+        for (a, b) in [(9.3, 11.0), (11.1, 12.8)] {
+            for (u, v) in [(q.x, q.z), (q.z, q.x)] {
+                let s = vec3(u, p.y, v.abs() - 2.75 + (p.y - 9.0) * 0.19);
+                d = d.min(capsule(s, vec3(-2.3, a, 0.0), vec3(2.3, b, 0.0), 0.1)).min(capsule(s, vec3(2.3, a, 0.0), vec3(-2.3, b, 0.0), 0.1));
+            }
+        }
+        d = smin(d, cuboid(q - vec3(0.0, 13.1, 0.0), vec3(2.55, 0.2, 2.55), 0.07), 0.05);
+        d = d.min((cuboid(q - vec3(0.0, 13.95, 0.0), vec3(2.4, 0.05, 2.4), 0.03)).max(-cuboid(q - vec3(0.0, 13.95, 0.0), vec3(2.25, 0.3, 2.25), 0.02)));
+        d = d.min(capsule(corner, vec3(2.35, 13.1, 2.35), vec3(2.35, 14.0, 2.35), 0.09));
+        d = smin(d, cone(q, vec3(0.0, 13.2, 0.0), vec3(0.0, 14.7, 0.0), 0.75, 0.32), 0.05);
+        let face = Frame::new(vec3(0.0, 15.7, 0.0), vec3(1.0, 0.35, 0.2), Vec3::UP).to(q);
+        let bowl = smax((face - vec3(0.0, 0.0, 2.6)).length() - 3.1, -((face - vec3(0.0, 0.0, 2.9)).length() - 3.15), 0.04);
+        let bowl = smax(bowl, face.z - 0.62, 0.04);
+        d = smin(d, bowl, 0.05);
+        d = d.min(capsule(face, vec3(0.0, 0.0, -0.3), vec3(0.0, 0.0, 1.5), 0.09)).min(sphere(face, vec3(0.0, 0.0, 1.5), 0.24));
+        let nest = p - vec3(2.4, 5.5, -3.4);
+        d = d.min(smax(sphere(nest, Vec3::ZERO, 1.65), -nest.y - 0.1, 0.05).max(-cuboid(nest - vec3(1.5, 0.75, 0.0), vec3(0.8, 0.2, 0.95), 0.05)));
+        d = d.min(capsule(nest, vec3(0.6, 0.75, 0.0), vec3(2.5, 0.85, 0.0), 0.14));
+        for x in [-4.6, -1.3, 2.0] {
+            let slope = vec3(p.x - x, p.y, p.z.abs());
+            d = d.min(cuboid(Frame::new(vec3(0.0, 1.5, 5.85), vec3(0.0, 0.22, 1.0), Vec3::UP).to(slope), vec3(0.55, 1.55, 0.28), 0.08));
+        }
+        d
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-6.0, 0.0, -6.7), vec3(5.2, 18.0, 6.7))
+    }
+}
+
+fn treads(p: Vec3) -> f32 {
+    let q = vec3(p.x.abs() - 1.72, p.y, p.z);
+    let spine = |r: f32| {
+        let u = q.z.abs() - (q.y - 0.85).max(0.0) * 0.35;
+        let long = (u - 2.35).max(0.0);
+        long.hypot(q.y - 0.85) - r
+    };
+    let mut belt = smax(spine(0.82), q.x.abs() - 0.46, 0.05);
+    let link = q.z / 0.34;
+    belt += 0.045 * (1.0 - ((link - link.round()).abs() * 5.0).min(1.0));
+    belt = smax(belt, -smax(spine(0.62), 0.3 - q.x, 0.03), 0.03);
+    for i in 0..5 {
+        let z = (i as f32 - 2.0) * 1.05;
+        let w = vec3(q.y - 0.72, q.x, q.z - z);
+        let mut wheel = cylinder_y(w, 0.49, 0.4, 0.06);
+        wheel = smax(wheel, -cylinder_y(w - vec3(0.0, 0.42, 0.0), 0.31, 0.1, 0.03), 0.03);
+        belt = belt.min(wheel).min(cylinder_y(w, 0.13, 0.42, 0.04));
+    }
+    belt
+}
+
+pub struct Tank;
+
+impl Model for Tank {
+    fn distance(&self, p: Vec3) -> f32 {
+        let mut hull = cuboid(p - vec3(0.0, 1.25, -0.1), vec3(1.4, 0.75, 3.05), 0.08);
+        hull = smax(hull, (p.y - 1.55) * 0.88 + (p.z - 2.15) * 0.48, 0.06);
+        hull = smax(hull, (0.9 - p.y) * 0.75 + (p.z - 2.8) * 0.66, 0.06);
+        let mut d = smin(hull, treads(p), 0.03);
+        let side = vec3(p.x.abs(), p.y, p.z);
+        d = smin(d, cuboid(side - vec3(1.72, 1.78, -0.1), vec3(0.54, 0.07, 3.05), 0.04), 0.05);
+        d = d.min(cylinder_y(p - vec3(0.0, 2.02, -0.2), 1.25, 0.1, 0.03));
+        for z in [-1.85, -2.15, -2.45, -2.75] {
+            d = smin(d, cuboid(p - vec3(0.0, 2.02, z), vec3(0.95, 0.06, 0.07), 0.02), 0.02);
+        }
+        d = smin(d, sphere(side, vec3(1.72, 2.02, 2.7), 0.2), 0.03);
+        d = d.min(cuboid(side - vec3(1.78, 2.05, -1.7), vec3(0.36, 0.24, 0.65), 0.06));
+        d = d.min(cuboid(side - vec3(1.78, 1.98, 0.6), vec3(0.3, 0.16, 0.5), 0.05));
+        d = d.min(cylinder_y(vec3(side.x - 0.85, p.z + 3.15, p.y - 1.35), 0.17, 0.28, 0.04));
+        d = smin(d, cuboid(p - vec3(-0.6, 1.8, 2.0), vec3(0.34, 0.1, 0.1), 0.04), 0.04);
+        d.min(capsule(side, vec3(0.7, 0.95, 2.7), vec3(0.7, 0.95, 3.05), 0.12))
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-2.4, -0.05, -3.6), vec3(2.4, 2.5, 3.6))
+    }
+}
+
+pub struct Turret;
+
+impl Model for Turret {
+    fn distance(&self, p: Vec3) -> f32 {
+        let narrow = p.z.max(0.0) * 0.16 + p.y.max(0.0) * 0.18;
+        let mut d = cuboid(vec3(p.x.abs() + narrow, p.y - 0.58, p.z + 0.25), vec3(1.42, 0.52, 1.5), 0.24) * 0.95;
+        d = smax(d, (p.y - 0.75) * 0.8 + (p.z - 0.95) * 0.6, 0.1);
+        d = smin(d, cylinder_y(p, 1.12, 0.12, 0.03), 0.04);
+        d = smin(d, cuboid(p - vec3(0.0, 0.6, 1.25), vec3(0.62, 0.36, 0.26), 0.12), 0.05);
+        let along = |z: f32, r: f32, h: f32| cylinder_y(vec3(p.x, p.z - z, p.y - 0.62), r, h, 0.03);
+        d = smin(d, along(1.75, 0.27, 0.35), 0.04);
+        d = d.min(along(3.1, 0.17, 1.6)).min(along(3.0, 0.23, 0.3));
+        let mut brake = along(4.75, 0.28, 0.32);
+        brake = smax(brake, -cuboid(p - vec3(0.0, 0.62, 4.75), vec3(0.5, 0.11, 0.13), 0.02), 0.02);
+        brake = smax(brake, -along(5.1, 0.1, 0.4), 0.02);
+        d = d.min(brake);
+        let cupola = p - vec3(-0.55, 1.18, -0.5);
+        d = smin(d, cylinder_y(cupola, 0.45, 0.16, 0.04), 0.04);
+        d = d.min(cylinder_y(cupola - vec3(0.0, 0.2, 0.0), 0.36, 0.07, 0.04));
+        d = smin(d, cylinder_y(p - vec3(0.55, 1.12, -0.35), 0.36, 0.08, 0.03), 0.03);
+        d = smin(d, cuboid(p - vec3(0.0, 0.62, -1.9), vec3(0.95, 0.34, 0.3), 0.08), 0.05);
+        d.min(capsule(p, vec3(0.85, 1.0, -1.2), vec3(0.95, 2.9, -1.45), 0.055))
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-1.6, -0.2, -2.4), vec3(1.6, 3.05, 5.2))
+    }
+}
+
+pub struct Track;
+
+impl Model for Track {
+    fn distance(&self, p: Vec3) -> f32 {
+        let torn = noise(vec3(p.x * 2.0, p.y * 2.0, 3.0)) * 0.25;
+        smax(treads(p + vec3(1.72, 0.85, 0.0)), p.z.abs() - 1.5 + torn, 0.05)
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-0.6, -0.95, -1.9), vec3(0.6, 0.95, 1.9))
+    }
+}
+
 pub struct Truck;
 
 impl Truck {
@@ -343,6 +544,74 @@ impl Model for Hose {
 
     fn bounds(&self) -> (Vec3, Vec3) {
         (vec3(-0.3, -0.55, -0.3), vec3(0.3, 0.55, 0.3))
+    }
+}
+
+pub struct Strut;
+
+impl Model for Strut {
+    fn distance(&self, p: Vec3) -> f32 {
+        let side = vec3(p.x.abs(), p.y, p.z);
+        let mut d = cuboid(side - vec3(0.13, 0.5, 0.0), vec3(0.035, 0.52, 0.085), 0.02);
+        for y in [0.0, 1.0] {
+            d = d.min(cylinder_y(vec3(p.y - y, p.x, p.z), 0.12, 0.2, 0.02));
+        }
+        d = d.min(cuboid(p - vec3(0.0, 0.5, 0.0), vec3(0.12, 0.06, 0.05), 0.02));
+        d = d.min(capsule(p, vec3(0.0, 0.0, 0.0), vec3(0.0, 0.62, 0.0), 0.055));
+        d.min(capsule(p, vec3(0.0, 0.5, 0.0), vec3(0.0, 1.0, 0.0), 0.032))
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-0.25, -0.16, -0.17), vec3(0.25, 1.16, 0.17))
+    }
+}
+
+pub struct Torch;
+
+impl Model for Torch {
+    fn distance(&self, p: Vec3) -> f32 {
+        let mut d = cylinder_y(p - vec3(0.0, 0.12, 0.0), 0.13, 0.2, 0.03);
+        d = smin(d, cone(p, vec3(0.0, 0.3, 0.0), vec3(0.0, 0.62, 0.0), 0.12, 0.24), 0.03);
+        d = smax(d, -cone(p, vec3(0.0, 0.42, 0.0), vec3(0.0, 0.86, 0.0), 0.08, 0.26), 0.02);
+        d = smax(d, p.y - 0.66, 0.02);
+        d = d.min(torus_y(p - vec3(0.0, 0.64, 0.0), 0.22, 0.035));
+        for i in 0..3 {
+            d = smin(d, torus_y(p - vec3(0.0, 0.02 + i as f32 * 0.11, 0.0), 0.135, 0.028), 0.015);
+        }
+        d.min(cylinder_y(p - vec3(0.0, 0.1, -0.22), 0.09, 0.2, 0.05))
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-0.3, -0.15, -0.36), vec3(0.3, 0.72, 0.3))
+    }
+}
+
+pub struct Hatch;
+
+impl Model for Hatch {
+    fn distance(&self, p: Vec3) -> f32 {
+        let mut d = cuboid(p - vec3(0.0, 0.03, 0.56), vec3(0.6, 0.035, 0.56), 0.025);
+        for z in [0.3, 0.5, 0.7] {
+            d = smin(d, cuboid(p - vec3(0.0, 0.07, z), vec3(0.38, 0.03, 0.035), 0.015), 0.02);
+        }
+        d = d.min(cylinder_y(vec3(p.y - 0.04, p.x, p.z), 0.06, 0.5, 0.02));
+        d.min(cuboid(p - vec3(0.0, 0.08, 1.04), vec3(0.12, 0.05, 0.03), 0.015))
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-0.66, -0.06, -0.1), vec3(0.66, 0.18, 1.18))
     }
 }
 
