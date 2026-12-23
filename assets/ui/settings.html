@@ -24,6 +24,11 @@
       <button action="mods:folder">Open the mods folder</button>
       <button action="mods:new">Make a new one</button>
     </div>
+    <div class="part stamp">Shadows</div>
+    <div class="row">
+      <span class="does small">Turn these down if the game runs slowly</span>
+      <button repeat="graphics" class="mute {state}" action="graphics:set {n}">{name}</button>
+    </div>
     <div class="part stamp">Sound</div>
     <div class="row">
       <button class="step" action="sound:step -1">-</button>

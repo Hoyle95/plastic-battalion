@@ -1,20 +1,21 @@
 use crate::hoses::{COLORS, odd};
 use crate::scene::{BRICK, Instance};
 use kit::math::{Quat, Vec3, vec3};
+use sim::{ONE, Obstacle};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 const UNIT: f32 = 0.9;
-const TALL: f32 = 0.84;
+const TALL: f32 = 1.08;
 const STUD: f32 = 0.2;
 const REACH: f32 = 5.8;
 const HALVES: [Vec3; 7] = [
-    vec3(0.88, 0.42, 0.43),
-    vec3(0.43, 0.42, 0.43),
-    vec3(0.88, 0.42, 0.88),
-    vec3(1.78, 0.42, 0.88),
-    vec3(1.78, 0.14, 0.88),
-    vec3(0.88, 0.42, 0.88),
-    vec3(0.95, 0.42, 0.95),
+    vec3(0.88, 0.54, 0.43),
+    vec3(0.43, 0.54, 0.43),
+    vec3(0.88, 0.54, 0.88),
+    vec3(1.78, 0.54, 0.88),
+    vec3(1.78, 0.18, 0.88),
+    vec3(0.88, 0.54, 0.88),
+    vec3(0.88, 0.54, 0.88),
 ];
 const PAIR: usize = 0;
 const SINGLE: usize = 1;
@@ -30,7 +31,6 @@ const Z: Vec3 = vec3(0.0, 0.0, 1.0);
 struct Piece {
     at: Vec3,
     turn: Quat,
-    scale: f32,
     shape: usize,
     tint: Vec3,
     order: f32,
@@ -79,10 +79,10 @@ impl Maker {
     }
 
     fn piece(&mut self, shape: usize, at: Vec3, turn: Quat) -> Piece {
-        Piece { at, turn, scale: 1.0, shape, tint: COLORS[self.pick(COLORS.len())], order: at.y }
+        Piece { at, turn, shape, tint: COLORS[self.pick(COLORS.len())], order: at.y }
     }
 
-    fn put(&mut self, group: Vec<Piece>, scale: f32, near: f32) {
+    fn put(&mut self, group: Vec<Piece>, near: f32) {
         let half = group.iter().fold([0.0f32; 2], |most, p| {
             let h = HALVES[p.shape] + vec3(0.0, if p.turn.rotate(Vec3::UP).y.abs() < 0.8 { STUD } else { 0.0 }, 0.0);
             let (x, y, z) = (p.turn.rotate(X * h.x), p.turn.rotate(Vec3::UP * h.y), p.turn.rotate(Z * h.z));
@@ -91,15 +91,15 @@ impl Maker {
         for _ in 0..60 {
             let (away, round) = (self.roll().sqrt() * near, self.roll() * 2.0 * PI);
             let yaw = self.roll() * 2.0 * PI;
-            let spot = Spot { x: away * round.cos(), z: away * round.sin(), half: half.map(|h| h * scale + 0.04), yaw };
+            let spot = Spot { x: away * round.cos(), z: away * round.sin(), half: half.map(|h| h + 0.04), yaw };
             if spot.reach() > REACH || self.spots.iter().any(|s| s.hits(&spot)) {
                 continue;
             }
             let turn = Quat::axis_angle(Vec3::UP, yaw);
             let early = self.roll();
             for p in group {
-                let at = turn.rotate(p.at * scale) + vec3(spot.x, 0.0, spot.z);
-                self.pieces.push(Piece { at, turn: (turn * p.turn).normalize(), scale, order: p.order / TALL + early, ..p });
+                let at = turn.rotate(p.at) + vec3(spot.x, 0.0, spot.z);
+                self.pieces.push(Piece { at, turn: (turn * p.turn).normalize(), order: p.order / TALL + early, ..p });
             }
             self.spots.push(spot);
             return;
@@ -178,7 +178,7 @@ impl Maker {
     fn ramp(&mut self) -> Vec<Piece> {
         let half = HALVES[LONG];
         let rise = TALL + STUD;
-        let lean = 0.36f32;
+        let lean = 0.46f32;
         let (s, c) = lean.sin_cos();
         let under = -half.x * c + rise / lean.tan() + half.y * s;
         let long = [LONG, FLAT][self.pick(2)];
@@ -189,58 +189,54 @@ impl Maker {
     }
 
     fn loose(&mut self) -> Vec<Piece> {
-        let shape = [PAIR, PAIR, SINGLE, SQUARE, SQUARE, LONG, LONG, FLAT, ROOF, ROUND][self.pick(10)];
+        let shape = [PAIR, PAIR, SINGLE, SINGLE, SINGLE, SQUARE, SQUARE, LONG, FLAT, ROOF, ROUND][self.pick(11)];
+        vec![self.rest(shape)]
+    }
+
+    fn rest(&mut self, shape: usize) -> Piece {
         let half = HALVES[shape];
-        let (turn, y) = match self.pick(5) {
+        let (turn, y) = match self.pick(if shape == FLAT { 3 } else { 5 }) {
             0 | 1 => (Quat::axis_angle(Vec3::UP, 0.0), half.y),
             2 if shape != ROOF => (Quat::axis_angle(X, PI), half.y + STUD),
             3 if shape != ROUND => (Quat::axis_angle(X, FRAC_PI_2), half.z),
             _ if shape != ROUND => (Quat::axis_angle(Z, FRAC_PI_2), half.x),
             _ => (Quat::axis_angle(Vec3::UP, 0.0), half.y),
         };
-        let mut out = vec![self.piece(shape, vec3(0.0, y, 0.0), turn)];
-        out[0].order = 0.0;
-        out
+        Piece { order: 0.0, ..self.piece(shape, vec3(0.0, y, 0.0), turn) }
     }
 
     fn make(&mut self) {
-        let (big, size) = (self.pick(3), 1.0 + 0.25 * self.roll());
-        match big {
+        let group = match self.pick(3) {
             0 => {
                 let layers = 4 + self.pick(3);
-                let group = self.block(layers);
-                self.put(group, size, 2.4);
+                self.block(layers)
             }
             1 => {
                 let layers = 4 + self.pick(2);
-                let group = self.wall(layers);
-                self.put(group, size * 0.9, 2.4);
+                self.wall(layers)
             }
-            _ => {
-                let group = self.stairs(4);
-                self.put(group, size * 0.9, 2.4);
-            }
-        }
-        for _ in 0..3 {
-            let (layers, size) = (4 + self.pick(3), 1.0 + 0.4 * self.roll());
+            _ => self.stairs(4),
+        };
+        self.put(group, 2.2);
+        for _ in 0..4 {
+            let layers = 4 + self.pick(3);
             let group = self.tower(layers);
-            self.put(group, size, 5.0);
+            self.put(group, 5.0);
         }
         let layers = 3 + self.pick(2);
-        let (group, size) = (self.fallen(layers), 0.9 + 0.5 * self.roll());
-        self.put(group, size, 4.5);
-        let (group, size) = (self.ramp(), 0.9 + 0.5 * self.roll());
-        self.put(group, size, 4.8);
-        let (group, size) = (self.stairs(2), 0.9 + 0.4 * self.roll());
-        self.put(group, size, 4.8);
+        let group = self.fallen(layers);
+        self.put(group, 4.5);
+        let group = self.ramp();
+        self.put(group, 4.8);
+        let group = self.stairs(2);
+        self.put(group, 4.8);
         for _ in 0..2 {
-            let (group, size) = (self.block(2), 0.7 + 0.4 * self.roll());
-            self.put(group, size, 5.0);
+            let group = self.block(2);
+            self.put(group, 5.0);
         }
-        for k in 0..90 {
+        for _ in 0..90 {
             let group = self.loose();
-            let size = if k < 14 { 1.0 + 0.8 * self.roll() } else { 0.6 + 0.6 * self.roll() };
-            self.put(group, size, REACH);
+            self.put(group, REACH);
         }
         self.pieces.sort_by(|a, b| a.order.total_cmp(&b.order));
     }
@@ -267,8 +263,112 @@ impl Bricks {
         for (k, p) in pile.iter().enumerate().take(count.ceil() as usize) {
             let size = ((count - k as f32) * 6.0).min(1.0);
             let place = vec3(p.at.x, p.at.y * size, p.at.z);
-            out.push(Instance { position: at + place, scale: p.scale * size, rotation: p.turn, tint: p.tint, kind: BRICK + p.shape as u32 });
+            out.push(Instance { position: at + place, scale: size, rotation: p.turn, tint: p.tint, kind: BRICK + p.shape as u32 });
         }
+    }
+}
+
+const LOST: usize = 120;
+
+struct Stray {
+    x: f32,
+    z: f32,
+    y: f32,
+    yaw: f32,
+    size: f32,
+    turn: Quat,
+    shape: usize,
+    tint: Vec3,
+}
+
+impl Stray {
+    fn shove(&mut self, x: f32, z: f32, room: f32) {
+        let (dx, dz) = (self.x - x, self.z - z);
+        let away = dx.hypot(dz);
+        let room = room + self.size;
+        if away < room {
+            let (dx, dz) = if away > 0.01 { (dx / away, dz / away) } else { (1.0, 0.0) };
+            let push = (room - away).min(0.6);
+            self.x = (self.x + dx * push).clamp(-147.0, 147.0);
+            self.z = (self.z + dz * push).clamp(-87.0, 87.0);
+            self.yaw += push * if dx * dz > 0.0 { 0.7 } else { -0.7 };
+        }
+    }
+
+    fn clear(&mut self, obstacle: &Obstacle) -> bool {
+        let real = |v: i32| v as f32 / ONE as f32;
+        let before = [self.x, self.z];
+        match *obstacle {
+            Obstacle::Circle { x, z, radius } => self.shove(real(x), real(z), real(radius) + 0.6),
+            Obstacle::Rect { x, z, half_x, half_z, cos, sin } => {
+                let (cos, sin) = (real(cos), real(sin));
+                let (dx, dz) = (self.x - real(x), self.z - real(z));
+                let (a, b) = (dx * cos + dz * sin, dz * cos - dx * sin);
+                let (over_a, over_b) = (real(half_x) + self.size - a.abs(), real(half_z) + self.size - b.abs());
+                if over_a > 0.0 && over_b > 0.0 {
+                    let (a, b) = if over_a < over_b { (over_a.copysign(a), 0.0) } else { (0.0, over_b.copysign(b)) };
+                    self.x += a * cos - b * sin;
+                    self.z += a * sin + b * cos;
+                }
+            }
+        }
+        before != [self.x, self.z]
+    }
+}
+
+#[derive(Default)]
+pub struct Strays {
+    list: Vec<Stray>,
+    turn: usize,
+}
+
+impl Strays {
+    pub fn forget(&mut self) {
+        self.list.clear();
+    }
+
+    fn scatter(&mut self, obstacles: &[Obstacle]) {
+        self.turn += 1;
+        let mut maker = Maker { seed: self.turn as u32 * 5003 + 77, spots: Vec::new(), pieces: Vec::new() };
+        while self.list.len() < LOST {
+            let (x, z) = ((maker.roll() - 0.5) * 286.0, (maker.roll() - 0.5) * 166.0);
+            for _ in 0..[1, 1, 1, 2, 3][maker.pick(5)] {
+                let shape = [SINGLE, SINGLE, SINGLE, PAIR, PAIR, SQUARE, FLAT, LONG, ROOF, ROUND][maker.pick(10)];
+                let p = maker.rest(shape);
+                let mut stray = Stray { x: x + (maker.roll() - 0.5) * 9.0, z: z + (maker.roll() - 0.5) * 9.0, y: p.at.y, yaw: maker.roll() * 2.0 * PI, size: HALVES[shape].x, turn: p.turn, shape, tint: p.tint };
+                if !obstacles.iter().any(|o| stray.clear(o)) && self.list.iter().all(|s| (s.x - stray.x).hypot(s.z - stray.z) > s.size + stray.size + 0.5) {
+                    self.list.push(stray);
+                }
+            }
+        }
+    }
+
+    pub fn update(&mut self, obstacles: &[Obstacle], walkers: impl Iterator<Item = ([f32; 2], f32)>) {
+        if self.list.is_empty() {
+            self.scatter(obstacles);
+        }
+        for ([x, z], room) in walkers {
+            for s in &mut self.list {
+                if (s.x - x).abs() < 6.0 {
+                    s.shove(x, z, room);
+                }
+            }
+        }
+        for s in &mut self.list {
+            for o in obstacles {
+                s.clear(o);
+            }
+        }
+    }
+
+    pub fn draw(&self, out: &mut Vec<Instance>) {
+        out.extend(self.list.iter().map(|s| Instance {
+            position: vec3(s.x, s.y, s.z),
+            scale: 1.0,
+            rotation: (Quat::axis_angle(Vec3::UP, s.yaw) * s.turn).normalize(),
+            tint: s.tint,
+            kind: BRICK + s.shape as u32,
+        }));
     }
 }
 
@@ -285,7 +385,7 @@ mod tests {
                 let half = HALVES[p.shape];
                 let low = (0..8).map(|c| {
                     let sign = |b: usize| if c >> b & 1 == 0 { -1.0 } else { 1.0 };
-                    p.at.y + p.turn.rotate(half.times(vec3(sign(0), sign(1), sign(2)))).y * p.scale
+                    p.at.y + p.turn.rotate(half.times(vec3(sign(0), sign(1), sign(2)))).y
                 });
                 assert!(low.fold(f32::MAX, f32::min) > -0.02, "pile {n} sinks");
                 assert!(p.at.x.hypot(p.at.z) < REACH);
@@ -299,7 +399,7 @@ mod tests {
             let pile = build(n);
             for (k, p) in pile.iter().enumerate() {
                 for q in &pile[..k] {
-                    let same = (p.at.x - q.at.x).hypot(p.at.z - q.at.z) < 0.2 && p.scale == q.scale;
+                    let same = (p.at.x - q.at.x).hypot(p.at.z - q.at.z) < 0.2;
                     assert!(!same || q.at.y < p.at.y + 0.01, "pile {n} loses a brick from below");
                 }
             }
@@ -310,5 +410,23 @@ mod tests {
     fn every_pile_is_different() {
         assert!((1..10).all(|n| build(n).len() != build(0).len() || build(n)[0].at.x != build(0)[0].at.x));
         assert!(build(3).len() == build(3).len());
+    }
+
+    #[test]
+    fn lost_bricks_keep_out_of_the_way() {
+        let wall = [Obstacle::Rect { x: 20 * ONE, z: 0, half_x: 10 * ONE, half_z: 4 * ONE, cos: ONE, sin: 0 }];
+        let mut strays = Strays::default();
+        strays.update(&wall, std::iter::empty());
+        assert!(strays.list.len() >= LOST);
+        let at = [strays.list[0].x, strays.list[0].z];
+        for _ in 0..20 {
+            strays.update(&wall, std::iter::once((at, 1.1)));
+        }
+        let s = &strays.list[0];
+        assert!((s.x - at[0]).hypot(s.z - at[1]) > 1.0);
+        for s in &strays.list {
+            assert!(s.x.abs() < 150.0 && s.z.abs() < 90.0);
+            assert!((s.x - 20.0).abs() > 10.0 || s.z.abs() > 4.0);
+        }
     }
 }

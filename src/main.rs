@@ -30,24 +30,21 @@ use keys::{Deed, Keys};
 use kit::math::vec3;
 use sound::{Noise, Sound};
 use menu::{Choice, Menu, Page};
+use sim::{Skill, Start};
 use std::time::Instant;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const HELP: [(&str, Deed, bool, bool); 9] = [
-    ("stats", Deed::Stats, true, true), ("benchmark", Deed::Benchmark, false, true), ("big battle", Deed::Army(0), true, false), ("army size", Deed::Army(0), false, true),
-    ("host", Deed::Host, true, true), ("join", Deed::Join, true, true), ("screenshot", Deed::Screenshot, true, true), ("hide screen", Deed::Hide, true, true), ("bases", Deed::Again, false, true),
-];
+const HELP: [(&str, Deed); 3] = [("stats", Deed::Stats), ("screenshot", Deed::Screenshot), ("hide screen", Deed::Hide)];
 
 const GAME: sim::Rules = sim::Rules { roam: [false, true], fight: true };
-const DUEL: sim::Rules = sim::Rules { roam: [false, false], fight: true };
 const BACKDROP: sim::Rules = sim::Rules { roam: [true, true], fight: true };
+const LOOKS: [&str; 3] = ["Low", "Medium", "High"];
 const CROWD: usize = 500;
 const SHOW: sim::Rules = sim::Rules { roam: [true, true], fight: false };
 
 enum Lobby {
     Idle,
-    Host(net::Host, String),
-    Typing(String),
+    Host(net::Host),
     Joining(std::sync::mpsc::Receiver<Result<(net::Link, net::Match), String>>),
 }
 
@@ -70,6 +67,7 @@ struct Options {
     join: Option<String>,
     keys: Option<String>,
     folder: Option<String>,
+    graphics: Option<String>,
     menu: Option<bool>,
     mods: bool,
     sound: Option<bool>,
@@ -96,6 +94,7 @@ fn options() -> Options {
         join: None,
         keys: None,
         folder: None,
+        graphics: None,
         menu: None,
         mods: true,
         sound: None,
@@ -124,6 +123,7 @@ fn options() -> Options {
             "--host-private" => o.host = Some(true),
             "--join" => o.join = Some(next()),
             "--folder" => o.folder = Some(next()),
+            "--graphics" => o.graphics = Some(next()),
             "--menu" => o.menu = Some(true),
             "--skirmish" => o.menu = Some(false),
             "--no-sound" => o.sound = Some(false),
@@ -178,31 +178,40 @@ fn run() -> Result<(), String> {
     let loaded = started.elapsed().as_secs_f32() * 1000.0;
     let scenes = [scene::Scene::arena(), scene::Scene::tabletop()];
     let mut scene = &scenes[(o.crowd > 0) as usize];
-    let direct = o.crowd > 0 || o.skip > 0 || o.benchmark || o.bench.is_some() || o.capture.is_some() || o.pose.is_some() || o.host.is_some() || o.join.is_some() || !o.play.is_empty();
-    let mut menu = Menu::new(o.menu.unwrap_or(!direct));
+    let direct = o.crowd > 0 || o.skip > 0 || o.benchmark || o.bench.is_some() || o.capture.is_some() || o.pose.is_some() || !o.play.is_empty();
+    let mut menu = Menu::new(o.menu.unwrap_or(!direct || o.host.is_some() || o.join.is_some()));
     if menu.open() {
         scene = &scenes[1];
     }
-    let mut battle = if menu.open() { Battle::new(CROWD, &scene.obstacles, 0, BACKDROP, battle::SEED, None) } else { Battle::new(o.crowd, &scene.obstacles, 0, if o.both { BACKDROP } else { GAME }, battle::SEED, None) };
+    let mut game = (o.crowd, Start { ai: [if o.both { Skill::Normal } else { Skill::Person }, Skill::Normal], ..Default::default() });
+    let mut battle = if menu.open() { Battle::new(CROWD, &scene.obstacles, 0, BACKDROP, game.1, battle::SEED, None) } else { Battle::new(o.crowd, &scene.obstacles, 0, if o.both { BACKDROP } else { GAME }, game.1, battle::SEED, None) };
     battle.skip(o.skip);
-    let mut armies = o.crowd;
-    let mut benchmark: Option<(Benchmark, Pose, bool, usize)> = None;
+    let mut benchmark: Option<(Benchmark, bool)> = None;
     let place = o.folder.as_ref().map(std::path::PathBuf::from).or_else(keys::place);
     let (mut keys, mut problems) = Keys::load(o.keys.as_ref().map(std::path::PathBuf::from).or_else(|| place.as_ref().map(|p| p.join("keys.txt"))));
     let kept = place.clone().filter(|_| o.capture.is_none() || o.folder.is_some());
     let mut mods = mods::Mods::load(place.filter(|_| o.mods && (o.capture.is_none() || o.folder.is_some())), &mut screen);
     problems.extend(mods.news().filter(|n| !n.is_empty()));
     let loud = o.sound.unwrap_or(o.capture.is_none() && o.bench.is_none() && !o.benchmark && o.record.is_none());
-    let mut sound = Sound::new(loud, o.record.clone(), kept);
+    let mut sound = Sound::new(loud, o.record.clone(), kept.clone());
+    let wanted = o.graphics.clone().or_else(|| {
+        let text = std::fs::read_to_string(kept.as_ref()?.join("settings.txt")).ok()?;
+        mods::setting(&text, "graphics").map(str::to_string)
+    });
+    renderer.quality = wanted.and_then(|w| LOOKS.iter().position(|l| l.eq_ignore_ascii_case(&w))).map_or(if renderer.weak() { 1 } else { 2 }, |n| n as u32);
     let mut begun = 1u64;
     let mut settings = settings::Settings::default();
     let mut notice = (problems.iter().take(8).cloned().collect::<Vec<_>>().join("\n"), if problems.is_empty() { 0.0f32 } else { 20.0 });
     let mut lobby = Lobby::Idle;
-    let mut address = String::new();
+    let duel = |menu: &Menu, seed: u64| net::Match { seed, plastic: menu.start().plastic, most: menu.start().most as u32 };
     if let Some(private) = o.host {
-        lobby = Lobby::Host(net::Host::new(net::Match { count: o.crowd as u32, seed: battle::SEED }, private)?, net::own_address());
+        menu.invite();
+        menu.address = net::own_address();
+        lobby = Lobby::Host(net::Host::new(duel(&menu, battle::SEED), private)?);
     }
     if let Some(to) = &o.join {
+        (menu.page, menu.waiting) = (Page::Join, true);
+        menu.message = "Joining...".into();
         lobby = Lobby::Joining(net::join(to, VERSION));
     }
     let mut effects = effects::Effects::new(&scene.obstacles);
@@ -229,7 +238,6 @@ fn run() -> Result<(), String> {
             window.pretend(act, *x, *y);
         }
         let mut input = window.input(&mut keys);
-        let busy = !matches!(lobby, Lobby::Idle);
         if let Some(at) = input.press.map(|p| p.0).or(input.release).or(input.mouse) {
             pointer = Some(at);
         }
@@ -241,7 +249,7 @@ fn run() -> Result<(), String> {
         {
             sound.play(Noise::Click);
         }
-        settings.update(&mut input, &mut screen, window.pixels(), &mut keys, benchmark.is_none() && !busy);
+        settings.update(&mut input, &mut screen, window.pixels(), &mut keys, benchmark.is_none());
         if std::mem::take(&mut input.plain) && mods.worn() {
             mods.pick(0, &mut screen);
         }
@@ -261,21 +269,35 @@ fn run() -> Result<(), String> {
             if input.mute { sound.silence() } else { sound.change(input.volume) }
             notice = (sound.says(), 2.0);
         }
-        let choice = if busy || settings.open || benchmark.is_some() { None } else { menu.update(&mut input, &mut screen, window.pixels(), &mut mods) };
+        let choice = if settings.open || benchmark.is_some() { None } else { menu.update(&mut input, &mut screen, window.pixels(), &mut mods) };
         if input.quit || choice == Some(Choice::Quit) {
             break;
         }
-        match choice {
-            Some(Choice::Volume(steps)) => sound.change(steps),
+        match &choice {
+            Some(Choice::Host) => {
+                menu.address = net::own_address();
+                match net::Host::new(duel(&menu, battle::SEED ^ started.elapsed().as_nanos() as u64), false) {
+                    Ok(host) => lobby = Lobby::Host(host),
+                    Err(e) => (menu.address, menu.message) = ("-".into(), e),
+                }
+            }
+            Some(Choice::Join(to)) => lobby = Lobby::Joining(net::join(to, VERSION)),
+            Some(Choice::Volume(steps)) => sound.change(*steps),
             Some(Choice::Mute) => sound.silence(),
+            Some(Choice::Quality(n)) => {
+                renderer.quality = *n;
+                if let Some(path) = &kept {
+                    let _ = mods::remember(&path.join("settings.txt"), "graphics", LOOKS[*n as usize]);
+                }
+            }
             _ => {}
         }
         let stop = benchmark.is_some() && input.cancel;
-        if input.cancel && !busy && !stop && !command.escape() {
+        if input.cancel && !stop && !command.escape() {
             menu.page = Page::Main;
         }
         stats ^= input.stats;
-        hidden = (hidden != input.hide) && !settings.open && !menu.open() && matches!(lobby, Lobby::Idle) && benchmark.is_none();
+        hidden = (hidden != input.hide) && !settings.open && !menu.open() && benchmark.is_none();
         screen.ui.hidden = hidden;
         if input.vsync {
             renderer.set_vsync(!renderer.vsync());
@@ -299,102 +321,97 @@ fn run() -> Result<(), String> {
             notice = (news, if menu.page == Page::Settings { 0.0 } else { 20.0 });
         }
         let mut found = None;
-        if input.cancel && busy {
+        if !match &lobby {
+            Lobby::Idle => true,
+            Lobby::Host(_) => menu.hosting(),
+            Lobby::Joining(_) => menu.page == Page::Join,
+        } {
             lobby = Lobby::Idle;
-        } else if benchmark.is_none() && battle.link.is_none() && !busy {
-            if input.host {
-                match net::Host::new(net::Match { count: if battle.based { 0 } else { armies } as u32, seed: battle::SEED ^ started.elapsed().as_nanos() as u64 }, false) {
-                    Ok(host) => lobby = Lobby::Host(host, net::own_address()),
-                    Err(e) => notice = (e, 6.0),
-                }
-            } else if input.join {
-                lobby = Lobby::Typing(address.clone());
-            }
         }
-        let mut change: Option<(usize, sim::Rules, u64, Option<net::Link>)> = None;
         match &mut lobby {
             Lobby::Idle => {}
-            Lobby::Host(host, _) => found = host.poll(VERSION),
-            Lobby::Typing(text) => {
-                for _ in 0..input.erase {
-                    text.pop();
-                }
-                text.push_str(&input.typed);
-                text.truncate(60);
-                address = text.clone();
-                if input.enter && !address.is_empty() {
-                    lobby = Lobby::Joining(net::join(&address, VERSION));
-                }
-                input = window::Input { screenshot: input.screenshot, ..Default::default() };
+            Lobby::Host(host) => {
+                host.game = duel(&menu, host.game.seed);
+                found = host.poll(VERSION);
             }
             Lobby::Joining(answer) => match answer.try_recv() {
                 Ok(Ok(met)) => found = Some(met),
                 Ok(Err(e)) => {
-                    notice = (e, 6.0);
+                    menu.message = e;
                     lobby = Lobby::Idle;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(_) => lobby = Lobby::Idle,
             },
         }
-        if let Some((link, game)) = found {
+        menu.waiting = matches!(lobby, Lobby::Joining(_));
+        let mut change: Option<(usize, Start, sim::Rules, u64, Option<net::Link>)> = None;
+        if let Some((link, met)) = found {
             lobby = Lobby::Idle;
-            change = Some((game.count as usize, DUEL, game.seed, Some(link)));
+            change = Some((0, Start { ai: [Skill::Person; 2], plastic: met.plastic, most: met.most as usize }, GAME, met.seed, Some(link)));
         }
         let over = battle.trouble().is_some() || battle.winner().is_some();
-        if battle.based && !over {
-            input.again = false;
-        }
+        input.again &= over && menu.playing;
         if battle.link.is_some() {
-            input.benchmark = false;
-            input.army = None;
             wanted = None;
-            input.again &= over;
+        }
+        if input.benchmark && menu.playing {
+            input.benchmark = false;
+            notice = ("The benchmark is in the main menu. Leave the battle first".into(), 6.0);
         }
         let seed = battle::SEED ^ started.elapsed().as_nanos() as u64;
         if change.is_none() && benchmark.is_none() {
-            if choice == Some(Choice::Skirmish) {
-                armies = 0;
-                change = Some((0, GAME, seed, None));
-            } else if input.army.is_some() || input.again || wanted.is_some() {
-                armies = input.army.map(|n| ARMIES[n]).or(wanted).unwrap_or(if battle.winner().is_none() { 0 } else { armies });
-                change = Some((armies, GAME, seed, None));
+            let next = match choice {
+                Some(Choice::Start) => Some((0, menu.start())),
+                Some(Choice::Crowd(n)) => Some((n, Start::default())),
+                Some(Choice::Restart) => Some(game),
+                _ if wanted.is_some() => wanted.map(|n| (n, Start::default())),
+                _ if input.again => Some(game),
+                _ => None,
+            };
+            if let Some((count, mut start)) = next {
+                if start.ai == [Skill::Person; 2] {
+                    start.ai[1] = Skill::Normal;
+                }
+                change = Some((count, start, GAME, seed, None));
             } else if choice == Some(Choice::Leave) || (!menu.playing && battle.winner().is_some()) {
                 menu.playing = false;
-                armies = 0;
-                change = Some((CROWD, BACKDROP, seed, None));
+                change = Some((CROWD, Start::default(), BACKDROP, seed, None));
             }
         }
-        if let Some((count, rules, seed, link)) = change {
+        if let Some((count, start, rules, seed, link)) = change {
             if rules.roam != BACKDROP.roam {
                 (menu.playing, menu.page) = (true, Page::Shut);
+                game = (count, start);
             }
+            menu.linked = link.is_some();
             scene = &scenes[(count > 0) as usize];
             begun += 1;
             command.forget();
             effects.clear(&scene.obstacles);
-            battle = Battle::new(count, &scene.obstacles, battle.version + 1, rules, seed, link);
+            battle = Battle::new(count, &scene.obstacles, battle.version + 1, rules, start, seed, link);
             camera.home = if battle.based { home(battle.side) } else { START };
             camera.jump(camera.home);
         }
-        if (input.benchmark || (o.benchmark && frames == 0)) && benchmark.is_none() && matches!(lobby, Lobby::Idle) {
+        if (input.benchmark || choice == Some(Choice::Measure) || (o.benchmark && frames == 0)) && benchmark.is_none() {
+            lobby = Lobby::Idle;
             let title = format!(
                 "Plastic Battalion {VERSION}\n{}\n{}x{}, {} processor threads\n\n",
                 renderer.name(), size.0, size.1, std::thread::available_parallelism().map_or(0, |n| n.get())
             );
-            benchmark = Some((Benchmark::new(title), camera.goal(), renderer.vsync(), armies));
+            benchmark = Some((Benchmark::new(title), renderer.vsync()));
             renderer.set_vsync(false);
             camera.jump(benchmark::VIEW);
             scene = &scenes[1];
             command.forget();
             effects.clear(&scene.obstacles);
-            battle = Battle::new(ARMIES[0], &scene.obstacles, battle.version + 1, SHOW, battle::SEED, None);
+            battle = Battle::new(ARMIES[0], &scene.obstacles, battle.version + 1, SHOW, Start::default(), battle::SEED, None);
         }
         let mut finished = false;
         if let Some((run, ..)) = &mut benchmark {
             match run.frame(dt, renderer.stats.units, renderer.stats.gpu) {
                 Step::Run => {}
-                Step::Next(n) => battle = Battle::new(n, &scene.obstacles, battle.version + 1, SHOW, battle::SEED, None),
+                Step::Next(n) => battle = Battle::new(n, &scene.obstacles, battle.version + 1, SHOW, Start::default(), battle::SEED, None),
                 Step::Finished => finished = true,
             }
         } else {
@@ -405,20 +422,22 @@ fn run() -> Result<(), String> {
                 camera.jump(drift(started.elapsed().as_secs_f32()));
             }
         }
-        if (finished || stop) && let Some((run, pose, vsync, count)) = benchmark.take() {
-            notice = if stop { Default::default() } else { match std::fs::write(benchmark::FILE, &run.report) {
-                Ok(()) => (format!("{}\nSaved as {}", run.report, benchmark::FILE), 30.0),
-                Err(e) => (format!("{}\nCould not be saved: {e}", run.report), 30.0),
-            } };
+        if (finished || stop) && let Some((run, vsync)) = benchmark.take() {
+            (menu.playing, menu.page) = (false, Page::Benchmark);
+            menu.message.clear();
+            if finished {
+                menu.message = match std::fs::write(benchmark::FILE, &run.report) {
+                    Ok(()) => format!("Saved as {}, next to the game", benchmark::FILE),
+                    Err(e) => format!("Could not be saved: {e}"),
+                };
+                menu.report = run.report;
+            }
             renderer.set_vsync(vsync);
-            camera.jump(pose);
             if o.benchmark {
                 break;
             }
-            armies = count;
-            scene = &scenes[(armies > 0) as usize];
             effects.clear(&scene.obstacles);
-            battle = Battle::new(armies, &scene.obstacles, battle.version + 1, GAME, battle::SEED, None);
+            battle = Battle::new(CROWD, &scene.obstacles, battle.version + 1, BACKDROP, Start::default(), battle::SEED, None);
         }
         let covered = settings.open || menu.open();
         let flow = if (settings.open || menu.open() && menu.playing) && battle.link.is_none() { 0.0 } else { dt };
@@ -443,7 +462,7 @@ fn run() -> Result<(), String> {
         if stats && told > 0.25 {
             told = 0.0;
             let s = &renderer.stats;
-            values.rows("stats", 8 + renderer::PASSES.len());
+            values.rows("stats", 9 + renderer::PASSES.len());
             let mut row = 0;
             let mut line = |name: &str, value: std::fmt::Arguments| {
                 values.put("stats", row, "name", format_args!("{name}"));
@@ -459,6 +478,7 @@ fn run() -> Result<(), String> {
             line("battle", format_args!("{:.2} ms a step", battle.cost));
             line("soldiers", format_args!("{}, {} in view", battle.units.len(), s.units));
             line("triangles", format_args!("{}k", s.triangles / 1000));
+            line("shadows", format_args!("{}", LOOKS[renderer.quality as usize]));
             line("vsync", format_args!("{}, {}x{}", if renderer.vsync() { "on" } else { "off" }, size.0, size.1));
             line("memory", format_args!("{} MB, {}", s.video_memory >> 20, renderer.name()));
         }
@@ -478,31 +498,27 @@ fn run() -> Result<(), String> {
             values.rows("notice", 0);
         }
         values.flag("notice", lines > 0);
-        let help = HELP.iter().filter(|h| if battle.based { h.2 } else { h.3 });
-        values.rows("help", help.clone().count());
-        for (i, (name, key, ..)) in help.enumerate() {
+        values.rows("help", HELP.len());
+        for (i, (name, key)) in HELP.iter().enumerate() {
             values.put("help", i, "name", format_args!("{name}"));
-            values.put("help", i, "key", format_args!("{}", if *key == Deed::Army(0) { &keys.sizes } else { keys.first(*key) }));
+            values.put("help", i, "key", format_args!("{}", keys.first(*key)));
         }
         values.set("help.keys", format_args!("{}", keys.first(Deed::Keys)));
         settings.show(values, &keys);
-        menu.show(values, &mods, &keys, settings.open || benchmark.is_some() || !matches!(lobby, Lobby::Idle));
+        menu.show(values, &mods, &keys, settings.open || benchmark.is_some());
         banner.clear();
         if benchmark.is_none() {
             let won = battle.winner();
             let press = |to: &str| match keys.first(Deed::Again) {
-                "" => format!("Choose a key for a new battle to {to}"),
+                "" => format!("Choose a key for Play again to {to}"),
                 key => format!("Press {key} to {to}"),
             };
             let army = ["green", "tan"][battle.side as usize];
-            match (&lobby, battle.trouble()) {
-                (Lobby::Host(_, own), _) => banner.extend([("", "Waiting for a friend. They choose \"Join a friend\" and type:".into()), ("big", own.clone()), ("", "Esc to cancel".into())]),
-                (Lobby::Typing(to), _) => banner.extend([("", "Type your friend's address, then press Enter:".into()), ("big", format!("{to}_")), ("", "Esc to cancel".into())]),
-                (Lobby::Joining(_), _) => banner.push(("", "Joining...".into())),
+            match battle.trouble() {
                 _ if !menu.playing => {}
-                _ if won == Some(battle.side) => banner.extend([("big", "You won!".into()), ("", press("start a new battle"))]),
-                _ if won.is_some() => banner.extend([("big", "You lost".into()), ("", press("start a new battle"))]),
-                (_, Some(trouble)) => banner.extend([("", trouble.to_string()), ("", press("carry on alone"))]),
+                _ if won == Some(battle.side) => banner.extend([("big", "You won!".into()), ("", press("play again"))]),
+                _ if won.is_some() => banner.extend([("big", "You lost".into()), ("", press("play again"))]),
+                Some(trouble) => banner.extend([("", trouble.to_string()), ("", press("carry on alone"))]),
                 _ if battle.link.is_some() => banner.push(("", format!("You are the {army} army"))),
                 _ => {}
             }
@@ -517,7 +533,13 @@ fn run() -> Result<(), String> {
         values.set("sound.volume", format_args!("{}", sound.volume));
         values.set("sound.state", format_args!("{}", if sound.mute { "off" } else { "" }));
         values.set("sound.button", format_args!("{}", if sound.mute { "Sound on" } else { "Mute" }));
-        values.set("battle.size", format_args!("{}", if battle.based { extras::SIZE } else { armies }));
+        values.rows("graphics", LOOKS.len());
+        for (n, name) in LOOKS.iter().enumerate() {
+            values.put("graphics", n, "n", format_args!("{n}"));
+            values.put("graphics", n, "name", format_args!("{name}"));
+            values.put("graphics", n, "state", format_args!("{}", if n as u32 == renderer.quality { "on" } else { "" }));
+        }
+        values.set("battle.size", format_args!("{}", if battle.based { extras::SIZE } else { game.0 }));
         screen.lists(&battle, &command);
         let (w, h) = (size.0 as f32, size.1 as f32);
         let scale = (h / 1080.0).min(w / 1700.0).max(0.8);

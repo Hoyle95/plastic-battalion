@@ -10,15 +10,14 @@ void main(uint2 id : SV_DispatchThreadID)
     float center = textures[AO_RAW].Load(int3(id, 0)).g;
     float sum = 0.0;
     float weight = 0.0;
-    // Center the filter on the receiver and avoid smearing across silhouettes.
-    float tolerance = max(0.04, center * 6.0 * push.globals.up_slope / push.globals.resolution.y);
-    for (int y = -1; y <= 1; y++)
+    float tolerance = max(0.05, center * 12.0 * push.globals.up_slope / push.globals.resolution.y);
+    for (int y = -2; y <= 2; y++)
     {
-        for (int x = -1; x <= 1; x++)
+        for (int x = -2; x <= 2; x++)
         {
             float2 s = textures[AO_RAW].Load(int3(clamp(int2(id) + int2(x, y), 0, edge), 0)).rg;
             float dz = (s.g - center) / tolerance;
-            float w = exp2(-0.65 * (x * x + y * y)) / (1.0 + dz * dz);
+            float w = (abs(x) == 2 ? 0.5 : 1.0) * (abs(y) == 2 ? 0.5 : 1.0) / (1.0 + dz * dz * dz * dz);
             sum += s.r * w;
             weight += w;
         }

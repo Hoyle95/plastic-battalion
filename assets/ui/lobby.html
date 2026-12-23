@@ -1,0 +1,87 @@
+<div class="shade" show="lobby">
+  <div id="lobby" class="window">
+    <div class="title">
+      <span class="stamp">Set up a battle</span>
+      <div class="stripes"></div>
+      <button action="menu:back">×</button>
+    </div>
+    <div class="halves">
+      <div class="half">
+        <div class="part stamp">Armies</div>
+        <div class="seat green">
+          <div class="flag"></div>
+          <span class="does stamp">You</span>
+          <span class="small">Green</span>
+        </div>
+        <div class="seat tan">
+          <div class="flag"></div>
+          <span class="does stamp" show="!friend">Computer</span>
+          <span class="does stamp" show="friend">Friend</span>
+          <span class="small">Tan</span>
+        </div>
+        <div class="row"><button repeat="rivals" class="pickone {state}" action="lobby:rival {n}">{name}</button></div>
+        <div class="message">{rival.says}</div>
+        <div class="row call" show="friend">
+          <div class="address does">{friend.address}</div>
+          <button action="lobby:copy">Copy</button>
+        </div>
+        <div class="part stamp">Starting plastic</div>
+        <div class="row"><button repeat="plastics" class="pickone {state}" action="lobby:plastic {n}">{name}</button></div>
+        <div class="part stamp">Most units in an army</div>
+        <div class="row"><button repeat="limits" class="pickone {state}" action="lobby:most {n}">{name}</button></div>
+      </div>
+      <div class="half">
+        <div class="part stamp">Map</div>
+        <img id="picture" src="table.png"/>
+        <div class="stamp">The table</div>
+        <div class="message">Books and mugs for cover, with ten heaps of bricks to melt</div>
+      </div>
+    </div>
+    <div class="message bad">{menu.message}</div>
+    <div class="ends">
+      <button action="menu:back">Back</button>
+      <button class="go stamp" show="!friend" action="lobby:start">Start</button>
+      <button class="go stamp" show="friend" enabled="!friend">Waiting for a friend</button>
+    </div>
+  </div>
+</div>
+
+<div class="shade" show="join">
+  <div id="join" class="window">
+    <div class="title">
+      <span class="stamp">Join a friend</span>
+      <div class="stripes"></div>
+      <button action="menu:back">×</button>
+    </div>
+    <div class="message">Type the address your friend sees after choosing Play, then Friend</div>
+    <input name="address" placeholder="Like 192.168.1.20" maxlength="60"/>
+    <div class="message">{menu.message}</div>
+    <div class="ends">
+      <button action="menu:back">Back</button>
+      <button class="go stamp" action="join:go">Join</button>
+    </div>
+  </div>
+</div>
+
+<div class="shade" show="benchmark">
+  <div id="benchmark" class="window">
+    <div class="title">
+      <span class="stamp">Benchmark</span>
+      <div class="stripes"></div>
+      <button action="menu:back">×</button>
+    </div>
+    <div class="message">Measures your computer with four armies. It takes about 25 seconds, and Esc stops it</div>
+    <div id="results">
+      <div repeat="results" class="result">{name}</div>
+      <div class="small" show="!measured">No results yet</div>
+    </div>
+    <div class="message">{menu.message}</div>
+    <div class="ends">
+      <button enabled="measured" action="benchmark:copy">Copy the results</button>
+      <button class="go stamp" action="benchmark:run">Run it</button>
+    </div>
+    <div class="part stamp">Big battles, without bases</div>
+    <div class="row"><button repeat="crowds" class="pickone" action="benchmark:crowd {n}">{name}</button></div>
+    <div class="ends"><button action="menu:back">Back</button></div>
+  </div>
+</div>

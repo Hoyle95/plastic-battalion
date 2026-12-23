@@ -2,6 +2,25 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
+## 0.6.0-pre-alpha (not released yet)
+
+### Added
+
+- Set up a battle before you play: an easy, normal or hard computer or a friend, how much plastic you both start with, and the most units an army can have.
+- Easy and hard computers. Hard is quicker and builds better. No computer cheats: they all pay the same prices, wait the same times and give the same orders as you.
+- A Benchmark page in the menu, with the results on the screen and a button to copy them. Big battles with up to 5,000 soldiers are there too.
+- Start again, in the Esc menu.
+- Softer, deeper shading in corners and small, sharp shadows where things touch the table. Thank you to LordOdin for the first contribution to the game.
+- Shadows can be set to Low, Medium or High in Settings, for slower computers.
+- Lost bricks lie scattered around the table. Soldiers and vehicles push them aside.
+
+### Changed
+
+- Hosting and joining have their own screens in the menu. You can paste an address, and copy yours.
+- F5 to F10 do nothing now. What they did is in the menu.
+- Smoother shadow edges, and no more dark blotches on bricks and buildings.
+- Toy bricks now have true proportions and are all the same scale.
+
 ## 0.5.0-pre-alpha (2026-12-23)
 
 ### Added

@@ -21,7 +21,7 @@ You need a graphics card with Vulkan 1.3 and an up to date driver.
 
 The game is being tested on as many different computers as possible, so your results really help, good or bad.
 
-1. **Run the benchmark:** press **Ctrl** and **F3** and wait about 25 seconds. It tries four army sizes and saves the results in `plastic-battalion-benchmark.txt`, next to the game.
+1. **Run the benchmark:** choose **Benchmark** in the menu, then **Run it**, and wait about 25 seconds. It tries four army sizes, shows the results and saves them in `plastic-battalion-benchmark.txt`, next to the game.
 2. **Show the stats:** press **F3** to show or hide your frame rate, graphics card and timings.
 3. **Take a screenshot:** press **F2**. The picture goes in the `screenshots` folder, next to the game. Leave the stats showing if something looks wrong or runs slowly.
 
@@ -31,10 +31,10 @@ Then [open an issue](https://github.com/Hoyle95/plastic-battalion/issues) with t
 
 You both need the same version of the game, on the same network.
 
-1. One of you chooses **Host a friend** in the menu. The game shows an address. If Windows asks, let the game use private networks.
-2. The other chooses **Join a friend**, types that address and presses Enter.
+1. One of you chooses **Play**, then **Friend**. The game shows an address. If Windows asks, let the game use private networks.
+2. The other chooses **Join a friend**, types that address and presses Enter. The battle starts straight away.
 
-The host is the green army. To play over the internet, the host has to forward TCP port 24680 on their router, and the friend types the host's internet address.
+The host is the green army, and chooses the starting plastic and the size of the armies. To play over the internet, the host has to forward TCP port 24680 on their router, and the friend types the host's internet address.
 
 Only play with people you trust: the game connects you directly, so you can see each other's address, and nothing you send is encrypted.
 
@@ -50,13 +50,13 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 
 ## How to play
 
-- Choose **Skirmish** in the menu to play against the computer
+- Choose **Play** in the menu, then an easy, normal or hard computer, how much plastic you both start with, and how big the armies can get. The computer plays by the same rules as you, at every level
 - Trucks collect plastic from the piles of toy bricks by themselves, and from the pools that broken soldiers melt into
 - Trucks build too: place a building and they come by themselves, fill up with plastic at your base, then squirt it onto the building until it is finished. Several buildings are built in the order you placed them
 - Build a barracks first, then make soldiers there. Grenadiers are best against crowds
 - Upgrade your headquarters to open the garage, for tanks, and four more soldiers. Bazookas stop tanks, machine gunners and snipers stop soldiers, and mortars reach furthest
 - A depot near a pile makes the trucks' trip shorter. Towers guard your base
-- The first attack comes after about three minutes
+- The first attack comes after about three minutes, or six on easy
 - You win when the enemy has no buildings left
 
 ## Controls
@@ -77,14 +77,15 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 - Choose where new soldiers gather: click the barracks, then right click the table. A flag marks the place, and a trail shows the way
 - Send trucks to a pile: choose them, then right click it. Right click your headquarters to let them choose for themselves
 - Look somewhere else: click the small map
-- New battle, once this one is over: Enter
+- Play again, once the battle is over: Enter
 - Stop: H
 - Save a group: Ctrl and 1 to 9. Choose it again: 1 to 9
-- Big battle without bases: F5 to F8 (500, 1,000, 2,500 or 5,000 soldiers). Enter goes back to a match with bases
+- Big battles without bases, with up to 5,000 soldiers, are on the Benchmark page of the menu
+- If the game runs slowly, turn Shadows down in Settings
 - Sound: - and = change the volume, and M turns it off or on. It is in Settings too
 - Change the keys: press K, or click "Change keys" on the right or in Settings. These are the keys the game starts with
 - Hide everything on the screen, for a clear view: Alt and Z. Press it again, or Esc, to bring it back
-- F1 all the keys, F2 screenshot, F3 stats, F11 full screen, Ctrl and F2 vsync, Ctrl and F3 benchmark, Home resets the view, F4 goes back to the built-in look, Esc opens the menu
+- F1 all the keys, F2 screenshot, F3 stats, F11 full screen, Ctrl and F2 vsync, Ctrl and F3 benchmark (from the menu), Home resets the view, F4 goes back to the built-in look, Esc opens the menu
 
 Keys you change are saved in `keys.txt`, in `%APPDATA%\Plastic Battalion` on Windows and `~/.local/share/Plastic Battalion` on Linux. It is plain text, so you can edit it (then start the game again) or give it to a friend. Delete it to go back to the usual keys.
 

@@ -13,11 +13,12 @@ const TRAIN: [&str; 6] = ["train", "train:grenadier", "train:bazooka", "train:gu
 pub const MAX_QUADS: usize = 8192;
 pub const LAYOUT: &str = include_str!("../assets/ui/screen.html");
 pub const STYLE: &str = include_str!("../assets/ui/screen.css");
-const PICTURES: [(&str, &[u8]); 2] = [("icons.png", ICONS), ("pixel.png", LETTERS)];
+const PICTURES: [(&str, &[u8]); 3] = [("icons.png", ICONS), ("pixel.png", LETTERS), ("table.png", TABLE)];
+const TABLE: &[u8] = include_bytes!("../assets/ui/table.png");
 pub const ICONS: &[u8] = include_bytes!("../assets/ui/icons.png");
 pub const LETTERS: &[u8] = include_bytes!("../assets/ui/pixel.png");
 const SETTINGS: &str = include_str!("../assets/ui/settings.html");
-const MENUS: &str = include_str!("../assets/ui/menu.html");
+const MENUS: &str = concat!(include_str!("../assets/ui/menu.html"), "\n", include_str!("../assets/ui/lobby.html"));
 const HEIGHTS: [f32; 5] = [13.0, 6.0, 7.5, 13.5, 11.5];
 
 pub enum Press {
@@ -193,7 +194,7 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
             values.put("counts", i, "name", format_args!("{name}"));
         }
         values.put("counts", 0, "value", format_args!("{}", board.plastic[side]));
-        values.put("counts", 1, "value", format_args!("{}/{}", board.count[side], sim::CAP));
+        values.put("counts", 1, "value", format_args!("{}/{}", board.count[side], board.most));
     } else {
         for (i, name) in ["green", "tan"].into_iter().enumerate() {
             values.put("counts", i, "kind", format_args!("{name}"));

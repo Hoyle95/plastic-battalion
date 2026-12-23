@@ -1,5 +1,5 @@
 use crate::battle::Battle;
-use crate::bricks::Bricks;
+use crate::bricks::{Bricks, Strays};
 use crate::hoses::{Hoses, blend, toward};
 use crate::scene::{ANNEX, ANNEX_TALL, BLOB, BOMB, BUILDING, FIRST_FIGURE, FIRST_PART, FLAG, GRENADE, Instance, MESHES, PARTS as PIECES, POOL, PUFF, ROCKET, SHARD, TALL, TRACK, TURRET};
 use crate::sound::Noise;
@@ -129,6 +129,7 @@ pub struct Effects {
     pub fixtures: Vec<Instance>,
     hoses: Hoses,
     bricks: Bricks,
+    strays: Strays,
     drawn: Vec<Drawn>,
     melts: Vec<Melt>,
     pools: Vec<Pool>,
@@ -218,6 +219,7 @@ impl Effects {
             fixtures: Vec::with_capacity(FIXTURES),
             hoses: Hoses::default(),
             bricks: Bricks::default(),
+            strays: Strays::default(),
             drawn: Vec::new(),
             melts: Vec::new(),
             pools: Vec::new(),
@@ -240,6 +242,7 @@ impl Effects {
     pub fn clear(&mut self, obstacles: &[Obstacle]) {
         self.scenery = obstacles.to_vec();
         self.obstacles = obstacles.to_vec();
+        self.strays.forget();
         self.fixtures.clear();
         self.hoses.clear();
         self.drawn.clear();
@@ -300,6 +303,9 @@ impl Effects {
             let at = vec3(real(p.at[0]), 0.0, real(p.at[1]));
             self.bricks.draw(n, at, p.amount as f32 / p.full as f32, &mut self.fixtures);
         }
+        let walkers = battle.units.iter().enumerate().filter(|(_, u)| u.figure != sim::FALLEN);
+        self.strays.update(&self.obstacles, walkers.map(|(i, u)| (battle.place(i), if matches!(u.figure & 15, 7 | 8) { 3.4 } else { 0.9 })));
+        self.strays.draw(&mut self.fixtures);
         self.point(battle);
         for (n, trail) in &self.trails {
             let end = *trail.last().unwrap();

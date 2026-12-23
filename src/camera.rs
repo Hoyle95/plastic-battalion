@@ -33,10 +33,6 @@ impl Camera {
         self.goal.focus = vec3(at[0], 1.0, at[1]);
     }
 
-    pub fn goal(&self) -> Pose {
-        self.goal
-    }
-
     pub fn ground(&self, at: [f32; 2], aspect: f32) -> Option<[f32; 2]> {
         self.level(at, aspect, 0.0)
     }

@@ -3,7 +3,7 @@ mod base;
 mod field;
 
 pub use arms::Class;
-pub use base::{Board, CAP, Duty, Flow, Gun, Hose, Kind, LEVELS, LOAD, MERGE, Make, OPEN, Pile, QUEUE, SCRAP, SITE, Site, TANK, UPGRADE, fits, walk};
+pub use base::{Board, CAP, Duty, Flow, Gun, Hose, Kind, LEVELS, LOAD, MERGE, Make, OPEN, Pile, QUEUE, SCRAP, SITE, Site, Skill, Start, TANK, UPGRADE, fits, walk};
 use base::Base;
 use arms::Blast;
 use field::{Field, Ground};
@@ -316,10 +316,10 @@ impl World {
         world
     }
 
-    pub fn with_bases(obstacles: &[Obstacle], piles: &[[i32; 2]], home: [i32; 2], seed: u64, ai: [bool; 2]) -> World {
+    pub fn with_bases(obstacles: &[Obstacle], piles: &[[i32; 2]], home: [i32; 2], seed: u64, start: Start) -> World {
         let mut world = World::new(0, obstacles, seed, Rules { roam: [false; 2], fight: true });
         world.based = true;
-        world.found(piles, home, ai);
+        world.found(piles, home, start);
         world
     }
 
@@ -447,7 +447,7 @@ impl World {
         }
     }
 
-    fn command(&mut self, order: &Order) {
+    pub(crate) fn command(&mut self, order: &Order) {
         let mut units = order.units.clone();
         units.sort_unstable();
         units.dedup();

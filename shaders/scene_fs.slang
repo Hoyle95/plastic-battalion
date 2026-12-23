@@ -36,17 +36,20 @@ float3 sun_shadow(float3 p, float3 n, float turn)
     float2 uv = s.xy * 0.5 + 0.5;
     if (any(uv < 0.002) || any(uv > 0.998))
         return float3(1.0, 0.0, 0.0);
-    float world_to_uv = 1.0 / (texel * 2048.0);
+    float part = push.globals.shadow_part;
+    uint quality = push.globals.quality;
+    uint looks = quality > 1 ? 12 : quality > 0 ? 8 : 5;
+    uint taps = quality > 1 ? 24 : quality > 0 ? 14 : 7;
+    float world_to_uv = 0.5 / push.globals.shadow_reach;
     float range = push.globals.sun_range;
     float bias = 0.005 + texel * 0.12;
     float search = 0.35 * world_to_uv;
-    // Small casters can lie entirely between taps of the blocker search.
-    float center = textures[SHADOW].SampleLevel(point_clamp, uv, 0).r;
+    float center = textures[SHADOW].SampleLevel(point_clamp, uv * part, 0).r;
     float hits = center < s.z - bias / range ? 1.0 : 0.0;
     float sum = center * hits;
-    for (uint i = 0; i < 12; i++)
+    for (uint i = 0; i < looks; i++)
     {
-        float d = textures[SHADOW].SampleLevel(point_clamp, uv + spiral(i, 12.0, turn) * search, 0).r;
+        float d = textures[SHADOW].SampleLevel(point_clamp, (uv + spiral(i, looks, turn) * search) * part, 0).r;
         if (d < s.z - (bias + 0.014) / range)
         {
             sum += d;
@@ -58,13 +61,11 @@ float3 sun_shadow(float3 p, float3 n, float turn)
     float gap = (s.z - sum / hits) * range;
     float radius = clamp(gap * 0.035, texel * 0.85, 0.6) * world_to_uv;
     float lit = 0.0;
-    for (uint i = 0; i < 16; i++)
-        lit += textures[SHADOW].SampleCmpLevelZero(shadow_compare, uv + spiral(i, 16.0, turn) * radius, s.z - bias / range);
-    return float3(lit / 16.0, gap, hits / 13.0);
+    for (uint i = 0; i < taps; i++)
+        lit += textures[SHADOW].SampleCmpLevelZero(shadow_compare, (uv + spiral(i, taps, turn) * radius) * part, s.z - bias / range);
+    return float3(lit / taps, gap, hits / (looks + 1.0));
 }
 
-// Trace the first few shadow texels towards the Sun against the depth
-// prepass. The shadow map still handles distant and off-screen occluders.
 float contact_visibility(float3 p, float3 n, float jitter)
 {
     Globals* g = push.globals;
@@ -85,8 +86,6 @@ float contact_visibility(float3 p, float3 n, float jitter)
         float z = view_depth(textures[DEPTH].Load(int3(pixel, 0)).r);
         float gap = at.w - z;
         if (gap <= 0.0 || gap >= thickness) continue;
-        // A sloped receiver can be nearer than the ray at the sampled
-        // pixel center. Reject coplanar hits to keep flat surfaces clean.
         float2 ndc = (float2(pixel) + 0.5) * 2.0 / g.resolution - 1.0;
         float3 hit = (g.forward + g.right * ndc.x - g.up * ndc.y) * z;
         float height = dot(hit - (p - g.eye), n);
@@ -99,6 +98,8 @@ float contact_visibility(float3 p, float3 n, float jitter)
 
 float screen_ao(float2 pixel, float depth)
 {
+    if (push.globals.quality == 0)
+        return 1.0;
     float2 at = (pixel - 0.5) * 0.5;
     float2 base = (floor(at) + 1.0) / push.globals.half_resolution;
     float2 f = frac(at);
@@ -185,7 +186,7 @@ float4 fragment_main(Varying v) : SV_Target
         soft = 1.0;
         float3 p = v.local;
         float seam = p.x + 0.04 * sin(p.y * 2.3) + 0.05;
-        float ridge = exp(-seam * seam * 5200.0) * step(0.24, p.y) * detail * ((item.kind & 16) != 0 ? 0.0 : 1.0);
+        float ridge = exp(-seam * seam * 5200.0) * step(0.24, p.y) * detail * ((item.kind & 16) != 0 ? 0.0 : 1.0) * saturate(1.6 - fwidth(p.x) * 70.0);
         float3 own = float3(v.index % 61, v.index % 53, v.index % 47);
         float3 cell = p * 26.0 + own;
         float speckle = value_noise(cell);
@@ -222,7 +223,7 @@ float4 fragment_main(Varying v) : SV_Target
     float turn = grain(v.clip.xy) * 2.0 * PI;
     float pane = window_light(v.world);
     float3 shade = pane > 0.001 ? sun_shadow(v.world, normalize(v.normal), turn) : float3(0.0, 1.0, 1.0);
-    if (shade.x > 0.01 && nl > 0.0)
+    if (push.globals.quality > 1 && shade.x > 0.01 && nl > 0.0)
         shade.x = min(shade.x, contact_visibility(v.world, normalize(v.normal), turn / (2.0 * PI)));
     float3 light = push.globals.sun_color * pane;
 

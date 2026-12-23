@@ -1,4 +1,4 @@
-use sim::{Act, HALF_X, HALF_Z, Kind, Make, ONE, Obstacle, Order, World};
+use sim::{Act, HALF_X, HALF_Z, Kind, Make, ONE, Obstacle, Order, Skill, Start, World};
 
 const HOME: [i32; 2] = [-118 * ONE, 34 * ONE];
 
@@ -11,8 +11,12 @@ fn piles() -> Vec<[i32; 2]> {
     [[-126, -6], [-84, 62], [-20, 50], [126, 6], [84, -62], [20, -50]].iter().map(|p| p.map(|v| v * ONE)).collect()
 }
 
+fn computers(ai: [bool; 2]) -> Start {
+    Start { ai: ai.map(|a| if a { Skill::Normal } else { Skill::Person }), ..Default::default() }
+}
+
 fn begin(ai: [bool; 2]) -> World {
-    World::with_bases(&scenery(), &piles(), HOME, 5, ai)
+    World::with_bases(&scenery(), &piles(), HOME, 5, computers(ai))
 }
 
 const TRUCKS: [u16; 3] = [12, 13, 14];
@@ -277,7 +281,7 @@ fn soldiers_step_out_of_a_new_building() {
 fn computers_finish_their_matches() {
     let matches: Vec<_> = (0..4u64).map(|n| {
         std::thread::spawn(move || {
-            let mut world = World::with_bases(&scenery(), &piles(), HOME, 31 + n * 991, [true; 2]);
+            let mut world = World::with_bases(&scenery(), &piles(), HOME, 31 + n * 991, computers([true; 2]));
             for t in 0..60000 {
                 world.step(&[]);
                 if let Some(army) = world.board().over {
@@ -302,7 +306,7 @@ fn neither_side_has_the_edge() {
         if n >= 96 {
             return;
         }
-        let mut world = World::with_bases(&scenery(), &piles(), HOME, 31 + n * 991, [true; 2]);
+        let mut world = World::with_bases(&scenery(), &piles(), HOME, 31 + n * 991, computers([true; 2]));
         let end = (0..60000).find_map(|t| {
             world.step(&[]);
             world.board().over.map(|army| (t / 1200, army))
@@ -484,5 +488,73 @@ fn the_trail_goes_round_things() {
     for p in trail.windows(2) {
         assert!((p[0][0] - p[1][0]).abs() <= 2 * ONE && (p[0][1] - p[1][1]).abs() <= 2 * ONE);
         assert!(scenery().iter().all(|o| !o.covers(p[0][0], p[0][1], 0)), "{:?}", p[0]);
+    }
+}
+
+#[test]
+#[ignore]
+fn harder_computers_win_more() {
+    for (weak, strong) in [(Skill::Easy, Skill::Normal), (Skill::Normal, Skill::Hard)] {
+        let next = std::sync::atomic::AtomicU64::new(0);
+        let ends = std::sync::Mutex::new(Vec::new());
+        let play = || loop {
+            let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n >= 32 {
+                return;
+            }
+            let ai = if n % 2 == 0 { [weak, strong] } else { [strong, weak] };
+            let mut world = World::with_bases(&scenery(), &piles(), HOME, 77 + n * 991, Start { ai, ..Default::default() });
+            let end = (0..60000).find_map(|t| {
+                world.step(&[]);
+                world.board().over.map(|army| (t / 1200, ai[army as usize] == strong))
+            });
+            ends.lock().unwrap().push(end);
+        };
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(play);
+            }
+        });
+        let mut ends: Vec<_> = ends.into_inner().unwrap().into_iter().flatten().collect();
+        ends.sort_unstable();
+        let won = ends.iter().filter(|e| e.1).count();
+        println!("{strong:?} beat {weak:?} {won} of {}, middle {} minutes", ends.len(), ends[ends.len() / 2].0);
+        assert!(won >= 24);
+    }
+}
+
+#[test]
+fn the_start_can_be_chosen() {
+    let start = Start { ai: [Skill::Normal; 2], plastic: 5000, most: 40 };
+    let mut world = World::with_bases(&scenery(), &piles(), HOME, 5, start);
+    assert_eq!(world.board().plastic, [5000; 2]);
+    for _ in 0..6000 {
+        world.step(&[]);
+        assert!(world.board().count.iter().all(|c| *c <= 42), "{:?}", world.board().count);
+    }
+    assert!(world.board().count.iter().any(|c| *c >= 36));
+}
+
+#[test]
+fn computers_get_nothing_for_free() {
+    for skill in [Skill::Easy, Skill::Normal, Skill::Hard] {
+        let mut world = World::with_bases(&scenery(), &[], HOME, 9, Start { ai: [Skill::Person, skill], ..Default::default() });
+        let worth = |w: &World| {
+            let board = w.board();
+            let units: i32 = (0..w.len()).filter(|&i| i >= 30).map(|i| w.kind(i).cost()).sum();
+            let sites: i32 = board.sites.iter().filter(|s| s.army == 1).map(|s| {
+                let started = if s.make == Make::Quarters && s.paid == s.make.plan().cost { 0 } else { s.paid };
+                started + s.extra + s.line[..s.queue as usize].iter().map(|k| k.cost()).sum::<i32>()
+            }).sum();
+            board.plastic[1] + units + sites
+        };
+        let first = worth(&world);
+        for t in 1..=3400 {
+            world.step(&[]);
+            let all = worth(&world);
+            assert!(all <= first + t / 10 + 1, "{skill:?} has {all} at {t}");
+        }
+        assert!(world.board().plastic[0] == 400 + 340 && worth(&world) > first);
+        assert!(world.board().sites.iter().filter(|s| s.army == 1).count() > 1);
     }
 }

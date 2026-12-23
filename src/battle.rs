@@ -1,6 +1,6 @@
 use crate::net::Link;
 use crate::scene;
-use sim::{Board, Event, FALLEN, Obstacle, Order, Rules, TICKS_PER_SECOND, UnitView, World};
+use sim::{Board, Event, FALLEN, Obstacle, Order, Rules, Start, TICKS_PER_SECOND, UnitView, World};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 const TICK: f32 = 1.0 / TICKS_PER_SECOND as f32;
@@ -44,11 +44,11 @@ pub struct Battle {
 }
 
 impl Battle {
-    pub fn new(count: usize, obstacles: &[Obstacle], version: u64, rules: Rules, seed: u64, link: Option<Link>) -> Battle {
+    pub fn new(count: usize, obstacles: &[Obstacle], version: u64, rules: Rules, start: Start, seed: u64, link: Option<Link>) -> Battle {
         let (send, work) = channel::<Work>();
         let (finish, receive) = channel::<Done>();
         let based = count == 0;
-        let mut world = if based { World::with_bases(obstacles, &scene::heaps(), scene::HOME, seed, [rules.roam[0] && link.is_none(), link.is_none()]) } else { World::new(count, obstacles, seed, rules) };
+        let mut world = if based { World::with_bases(obstacles, &scene::heaps(), scene::HOME, seed, start) } else { World::new(count, obstacles, seed, rules) };
         if based && link.is_none() && std::env::args().any(|a| a == "--rich") {
             world.gift(20000);
         }

@@ -7,15 +7,22 @@ use std::time::Duration;
 
 pub const PORT: u16 = 24680;
 pub const DELAY: u32 = 3;
-const HELLO: &[u8; 8] = b"PLASTIC4";
+const HELLO: &[u8; 8] = b"PLASTIC5";
 const LARGEST: usize = 1 << 20;
 const MOST_ORDERS: usize = 64;
 const PATIENCE: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Match {
-    pub count: u32,
     pub seed: u64,
+    pub plastic: i32,
+    pub most: u32,
+}
+
+impl Match {
+    fn fair(&self) -> bool {
+        (0..=20000).contains(&self.plastic) && (10..=sim::CAP as u32).contains(&self.most)
+    }
 }
 
 #[derive(Default)]
@@ -222,8 +229,9 @@ fn greeting(version: &str, game: Match) -> Vec<u8> {
     let size = version.len().min(24);
     name[..size].copy_from_slice(&version.as_bytes()[..size]);
     out.extend(name);
-    out.extend(game.count.to_le_bytes());
     out.extend(game.seed.to_le_bytes());
+    out.extend(game.plastic.to_le_bytes());
+    out.extend(game.most.to_le_bytes());
     out
 }
 
@@ -232,7 +240,7 @@ fn meet(stream: &mut TcpStream, version: &str, game: Match) -> Result<Match, Str
     stream.set_nonblocking(false).map_err(lost)?;
     stream.set_read_timeout(Some(PATIENCE)).map_err(lost)?;
     stream.write_all(&greeting(version, game)).map_err(lost)?;
-    let mut theirs = [0; 44];
+    let mut theirs = [0; 48];
     stream.read_exact(&mut theirs).map_err(lost)?;
     if theirs[..8] != HELLO[..] {
         return Err("That isn't a Plastic Battalion game".into());
@@ -240,14 +248,15 @@ fn meet(stream: &mut TcpStream, version: &str, game: Match) -> Result<Match, Str
     if theirs[8..32] != greeting(version, game)[8..32] {
         return Err("You both need the same version of the game".into());
     }
-    let count = u32::from_le_bytes(theirs[32..36].try_into().unwrap());
-    let seed = u64::from_le_bytes(theirs[36..44].try_into().unwrap());
-    Ok(Match { count, seed })
+    let seed = u64::from_le_bytes(theirs[32..40].try_into().unwrap());
+    let plastic = i32::from_le_bytes(theirs[40..44].try_into().unwrap());
+    let most = u32::from_le_bytes(theirs[44..].try_into().unwrap());
+    Ok(Match { seed, plastic, most })
 }
 
 pub struct Host {
     listener: TcpListener,
-    game: Match,
+    pub game: Match,
     greet: Option<Receiver<Option<Link>>>,
 }
 
@@ -287,8 +296,8 @@ pub fn join(address: &str, version: &'static str) -> Receiver<Result<(Link, Matc
             let full = if address.contains(':') { address.clone() } else { format!("{address}:{PORT}") };
             let to: SocketAddr = full.to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or("That address doesn't look right")?;
             let mut stream = TcpStream::connect_timeout(&to, PATIENCE).map_err(|_| "No game found at that address")?;
-            let game = meet(&mut stream, version, Match { count: 0, seed: 0 })?;
-            if game.count as usize > sim::MAX_UNITS {
+            let game = meet(&mut stream, version, Match { seed: 0, plastic: 0, most: 0 })?;
+            if !game.fair() {
                 return Err("That game can't be joined".to_string());
             }
             let link = start(stream, 1).map_err(|_| "The connection was lost")?;
@@ -419,5 +428,19 @@ mod tests {
     fn the_army_is_never_taken_from_the_message() {
         let data = encode(&sample());
         assert!(decode(&data[4..], 0).unwrap().orders.iter().all(|o| o.army == 0));
+    }
+
+    #[test]
+    fn the_match_reaches_the_guest_and_odd_ones_are_refused() {
+        for (game, fair) in [(Match { seed: 9, plastic: 1000, most: 200 }, true), (Match { seed: 9, plastic: -5, most: 200 }, false), (Match { seed: 9, plastic: 400, most: 90000 }, false)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let answer = join(&listener.local_addr().unwrap().to_string(), "1");
+            let mut stream = listener.accept().unwrap().0;
+            meet(&mut stream, "1", game).unwrap();
+            match answer.recv().unwrap() {
+                Ok((_, got)) => assert!(fair && got == game),
+                Err(e) => assert!(!fair && e.contains("can't be joined")),
+            }
+        }
     }
 }

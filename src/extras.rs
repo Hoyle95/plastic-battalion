@@ -56,6 +56,7 @@ impl Screen {
             input.wheel = 0.0;
         }
         for (stroke, shift, ctrl) in std::mem::take(&mut input.strokes) {
+            input.enter |= stroke == ui::edit::Stroke::Enter;
             if let Some(text) = self.ui.stroke(stroke, shift, ctrl) {
                 window::copy(&text);
             }

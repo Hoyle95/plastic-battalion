@@ -42,6 +42,10 @@ impl Values {
         self.changed |= store(&mut self.flat, name, if value { "yes" } else { "" });
     }
 
+    pub fn field(&self, name: &str) -> &str {
+        self.kept(name).unwrap_or("")
+    }
+
     pub(crate) fn kept(&self, name: &str) -> Option<&str> {
         self.flat.iter().find(|f| f.0.strip_prefix("field.") == Some(name)).map(|f| f.1.as_str())
     }

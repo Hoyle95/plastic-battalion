@@ -3,7 +3,7 @@ use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 
 pub const SLOTS: usize = 2;
-pub const TABS: [&str; 5] = ["Camera", "Army", "Base", "Battle", "Screen"];
+pub const TABS: [&str; 4] = ["Camera", "Army", "Base", "Game"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Deed {
@@ -28,9 +28,6 @@ pub enum Deed {
     Upgrade,
     Duty(usize),
     Again,
-    Army(usize),
-    Host,
-    Join,
     Keys,
     Stats,
     Vsync,
@@ -53,7 +50,7 @@ const fn entry(deed: Deed, name: &'static str, label: &'static str, tab: usize, 
     Entry { deed, name, label, tab, usual }
 }
 
-pub const COUNT: usize = 53;
+pub const COUNT: usize = 47;
 pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Up, "camera:up", "Move up", 0, "W, Up"),
     entry(Deed::Down, "camera:down", "Move down", 0, "S, Down"),
@@ -90,26 +87,21 @@ pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Train(4), "train:sniper", "Make a sniper", 2, "O"),
     entry(Deed::Train(5), "train:mortar", "Make a mortar", 2, "P"),
     entry(Deed::Undo, "cancel", "Cancel one", 2, "G"),
-    entry(Deed::Again, "battle:new", "New battle, once it is over", 3, "Return"),
-    entry(Deed::Host, "battle:host", "Host a friend", 3, "F9"),
-    entry(Deed::Join, "battle:join", "Join a friend", 3, "F10"),
-    entry(Deed::Army(0), "battle:500", "Battle with 500", 3, "F5"),
-    entry(Deed::Army(1), "battle:1000", "Battle with 1,000", 3, "F6"),
-    entry(Deed::Army(2), "battle:2500", "Battle with 2,500", 3, "F7"),
-    entry(Deed::Army(3), "battle:5000", "Battle with 5,000", 3, "F8"),
-    entry(Deed::Keys, "screen:keys", "Change the keys", 4, "K, F1"),
-    entry(Deed::Stats, "screen:stats", "Stats", 4, "F3"),
-    entry(Deed::Vsync, "screen:vsync", "Vsync", 4, "Ctrl+F2"),
-    entry(Deed::Benchmark, "screen:benchmark", "Benchmark", 4, "Ctrl+F3"),
-    entry(Deed::Mute, "sound:mute", "Sound on or off", 4, "M"),
-    entry(Deed::Louder, "sound:up", "Louder", 4, "="),
-    entry(Deed::Quieter, "sound:down", "Quieter", 4, "-"),
-    entry(Deed::Full, "screen:full", "Full screen", 4, "F11"),
-    entry(Deed::Screenshot, "screen:screenshot", "Screenshot", 4, "F2"),
-    entry(Deed::Hide, "screen:hide", "Hide everything on the screen", 4, "Alt+Z"),
-    entry(Deed::Plain, "screen:built-in", "Built-in look, no mod", 4, "F4"),
+    entry(Deed::Again, "battle:new", "Play again, once it is over", 3, "Return"),
+    entry(Deed::Keys, "screen:keys", "Change the keys", 3, "K, F1"),
+    entry(Deed::Stats, "screen:stats", "Stats", 3, "F3"),
+    entry(Deed::Vsync, "screen:vsync", "Vsync", 3, "Ctrl+F2"),
+    entry(Deed::Benchmark, "screen:benchmark", "Benchmark", 3, "Ctrl+F3"),
+    entry(Deed::Mute, "sound:mute", "Sound on or off", 3, "M"),
+    entry(Deed::Louder, "sound:up", "Louder", 3, "="),
+    entry(Deed::Quieter, "sound:down", "Quieter", 3, "-"),
+    entry(Deed::Full, "screen:full", "Full screen", 3, "F11"),
+    entry(Deed::Screenshot, "screen:screenshot", "Screenshot", 3, "F2"),
+    entry(Deed::Hide, "screen:hide", "Hide everything on the screen", 3, "Alt+Z"),
+    entry(Deed::Plain, "screen:built-in", "Built-in look, no mod", 3, "F4"),
 ];
 
+const RETIRED: [&str; 6] = ["battle:host", "battle:join", "battle:500", "battle:1000", "battle:2500", "battle:5000"];
 const MOVED: [(&str, &str); 5] = [("screen:keys", "K"), ("screen:stats", "F1"), ("screen:vsync", "F2"), ("screen:benchmark", "F3"), ("screen:screenshot", "F12")];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -167,7 +159,6 @@ pub struct Keys {
     shown: [[String; SLOTS]; COUNT],
     clash: [[bool; SLOTS]; COUNT],
     pub warning: String,
-    pub sizes: String,
     path: Option<PathBuf>,
 }
 
@@ -203,7 +194,6 @@ impl Keys {
             shown: std::array::from_fn(|_| Default::default()),
             clash: [[false; SLOTS]; COUNT],
             warning: String::new(),
-            sizes: String::new(),
             path: None,
         };
         keys.refresh();
@@ -238,7 +228,7 @@ impl Keys {
                 continue;
             };
             let name = name.trim();
-            if older && MOVED.contains(&(name, list.trim())) {
+            if RETIRED.contains(&name) || older && MOVED.contains(&(name, list.trim())) {
                 continue;
             }
             match named(name) {
@@ -309,11 +299,6 @@ impl Keys {
                 }
             }
         }
-        let sizes: Vec<Option<Bind>> = (0..4).map(|n| self.binds[index(Deed::Army(n))][0]).collect();
-        let first = sizes[0].map_or(0, |b| b.code.0);
-        let row = sizes.iter().enumerate().all(|(n, b)| b.is_some_and(|b| !b.ctrl && !b.alt && b.code.0 == first + n as i32));
-        let low = self.first(Deed::Army(0));
-        self.sizes = if row { format!("{low}-{}", self.first(Deed::Army(3))) } else { low.to_string() };
     }
 
     pub fn find(&self, code: SDL_Scancode, ctrl: bool, alt: bool) -> Option<Deed> {
@@ -393,7 +378,6 @@ mod tests {
         for (i, e) in ENTRIES.iter().enumerate() {
             assert!(ENTRIES[..i].iter().all(|o| o.name != e.name && o.deed != e.deed), "{}", e.name);
         }
-        assert_eq!(keys.sizes, "F5-F8");
     }
 
     #[test]
@@ -421,13 +405,12 @@ mod tests {
     #[test]
     fn mistakes_name_their_line_and_change_nothing() {
         let mut keys = Keys::usual();
-        let problems = keys.read("# hello\ntrain = N\nbuild:castle = Z\nscreen:stats\narmy:stop = Banana\ncancel = Escape\nbattle:host =\ncamera:up = I, O, P");
+        let problems = keys.read("# hello\ntrain = N\nbuild:castle = Z\nscreen:stats\narmy:stop = Banana\ncancel = Escape\nbattle:host = Banana\ncamera:up = I, O, P");
         let lines: Vec<&str> = problems.iter().map(|p| p.split(':').next().unwrap()).collect();
         assert_eq!(lines, ["keys.txt, line 3", "keys.txt, line 4", "keys.txt, line 5", "keys.txt, line 6", "keys.txt, line 8"]);
         assert_eq!(keys.first(Deed::Train(0)), "N");
         assert_eq!(keys.first(Deed::Halt), "H");
         assert_eq!(keys.first(Deed::Undo), "G");
-        assert_eq!(keys.first(Deed::Host), "");
         assert_eq!(keys.first(Deed::Up), "I");
     }
 

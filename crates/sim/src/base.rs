@@ -12,7 +12,48 @@ pub const REACH: i32 = 48 * ONE;
 pub const UPGRADE: i32 = 400;
 pub const LEVELS: u8 = 2;
 const STRONGER: i32 = 6000;
-const START: i32 = 400;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Skill {
+    #[default]
+    Person,
+    Easy,
+    Normal,
+    Hard,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Start {
+    pub ai: [Skill; 2],
+    pub plastic: i32,
+    pub most: usize,
+}
+
+impl Default for Start {
+    fn default() -> Start {
+        Start { ai: [Skill::Person, Skill::Normal], plastic: 400, most: CAP }
+    }
+}
+
+struct Level {
+    pause: u64,
+    trucks: (usize, usize, usize),
+    rise: u64,
+    attack: u64,
+    wave: (usize, usize, usize),
+    barracks: (usize, usize),
+}
+
+impl Skill {
+    fn level(self) -> Option<Level> {
+        match self {
+            Skill::Person => None,
+            Skill::Easy => Some(Level { pause: 60, trucks: (3, 2, 2), rise: 8, attack: 6, wave: (14, 8, 60), barracks: (4, 1) }),
+            Skill::Normal => Some(Level { pause: 20, trucks: (4, 1, 5), rise: 4, attack: 3, wave: (24, 16, 140), barracks: (2, 3) }),
+            Skill::Hard => Some(Level { pause: 10, trucks: (6, 1, 8), rise: 3, attack: 3, wave: (24, 16, 140), barracks: (2, 4) }),
+        }
+    }
+}
 const HEAP: i32 = 4000;
 pub const SCRAP: i32 = 8;
 pub const MERGE: i32 = 9 * ONE;
@@ -342,6 +383,7 @@ pub struct Board {
     pub piles: Vec<Pile>,
     pub hoses: Vec<Hose>,
     pub count: [usize; 2],
+    pub most: usize,
     pub over: Option<u8>,
 }
 
@@ -350,7 +392,7 @@ pub(crate) struct Base {
     pub board: Board,
     pub trucks: Vec<Truck>,
     fixed: Vec<Obstacle>,
-    ai: [bool; 2],
+    ai: [Skill; 2],
     wave: [u32; 2],
     stale: Vec<usize>,
 }
@@ -439,10 +481,11 @@ impl World {
         self.kind[i]
     }
 
-    pub(crate) fn found(&mut self, piles: &[[i32; 2]], home: [i32; 2], ai: [bool; 2]) {
+    pub(crate) fn found(&mut self, piles: &[[i32; 2]], home: [i32; 2], start: Start) {
         self.base.fixed = self.obstacles.clone();
-        self.base.ai = ai;
-        self.base.board.plastic = [START; 2];
+        self.base.ai = start.ai;
+        self.base.board.most = start.most.min(CAP);
+        self.base.board.plastic = [start.plastic; 2];
         self.base.board.tier = [1; 2];
         for p in piles {
             self.base.board.piles.push(Pile { at: *p, amount: HEAP, full: HEAP, scrap: false, mix: [0; 2] });
@@ -1094,7 +1137,7 @@ impl World {
             }
             let kind = site.line[0];
             site.progress += 1;
-            if site.progress < kind.ticks() || self.base.board.count[site.army as usize] >= CAP {
+            if site.progress < kind.ticks() || self.base.board.count[site.army as usize] >= self.base.board.most {
                 site.progress = site.progress.min(kind.ticks());
                 continue;
             }
@@ -1162,7 +1205,7 @@ impl World {
         }
     }
 
-    fn think(&mut self, army: u8) {
+    fn think(&mut self, army: u8, level: &Level) {
         let sites = self.base.board.sites.clone();
         let mine = |make: Make| sites.iter().filter(|s| s.army == army && s.alive() && s.make == make).count();
         let purse = |w: &World| w.base.board.plastic[army as usize];
@@ -1178,7 +1221,7 @@ impl World {
         for (n, s) in sites.iter().enumerate().filter(|(_, s)| s.army == army && s.ready()) {
             let site = n as u16;
             match s.make {
-                Make::Quarters if trucks + coming < 4 + (minutes as usize).min(5) && s.queue < 2 => self.decree(army, Act::Train { site, pick: 0 }, &[]),
+                Make::Quarters if trucks + coming < level.trucks.0 + (minutes as usize / level.trucks.1).min(level.trucks.2) && s.queue < 2 => self.command(&Order { army, units: Vec::new(), act: Act::Train { site, pick: 0 } }),
                 Make::Barracks if s.queue < 2 && (trucks + coming >= 3 || purse(self) >= 120) && purse(self) >= saving.min(100) && (!idle || purse(self) >= Kind::Tank.cost() || self.chance(4) == 0) => {
                     let better = self.base.board.tier[army as usize] >= 2;
                     let pick = match self.chance(12) {
@@ -1189,10 +1232,10 @@ impl World {
                         8 if better => 5,
                         _ => 0,
                     };
-                    self.decree(army, Act::Train { site, pick }, &[]);
+                    self.command(&Order { army, units: Vec::new(), act: Act::Train { site, pick } });
                 }
-                Make::Garage if s.queue < 1 && purse(self) >= saving.min(100) => self.decree(army, Act::Train { site, pick: 0 }, &[]),
-                Make::Quarters if s.level < LEVELS && !s.rising && minutes >= 4 && saving == 0 && purse(self) >= 120 => self.decree(army, Act::Upgrade { site }, &[]),
+                Make::Garage if s.queue < 1 && purse(self) >= saving.min(100) => self.command(&Order { army, units: Vec::new(), act: Act::Train { site, pick: 0 } }),
+                Make::Quarters if s.level < LEVELS && !s.rising && minutes >= level.rise && saving == 0 && purse(self) >= 120 => self.command(&Order { army, units: Vec::new(), act: Act::Upgrade { site } }),
                 _ => {}
             }
         }
@@ -1205,7 +1248,7 @@ impl World {
             Some(Make::Garage)
         } else if mine(Make::Tower) < (minutes as usize / 2).min(4) {
             Some(Make::Tower)
-        } else if barracks < 1 + (minutes as usize / 2).min(3) {
+        } else if barracks < 1 + (minutes as usize / level.barracks.0).min(level.barracks.1) {
             Some(Make::Barracks)
         } else {
             None
@@ -1218,7 +1261,7 @@ impl World {
                 let x = home.at[0] + (self.chance(81) as i32 - 40) * ONE;
                 let z = home.at[1] + (self.chance(81) as i32 - 40) * ONE;
                 let before = self.base.board.sites.len();
-                self.decree(army, Act::Build { make: make as u8, x, z }, &[]);
+                self.command(&Order { army, units: Vec::new(), act: Act::Build { make: make as u8, x, z } });
                 if self.base.board.sites.len() > before {
                     break;
                 }
@@ -1239,12 +1282,13 @@ impl World {
         {
             if self.tick.is_multiple_of(100) {
                 let to = self.position[i];
-                self.march(soldiers, to, true);
+                self.command(&Order { army, units: soldiers, act: Act::Hunt { x: to[0], z: to[1] } });
             }
             return;
         }
-        let wanted = 24 + self.base.wave[army as usize] as usize * 16;
-        if minutes >= 3 && self.tick.is_multiple_of(400) && soldiers.len() >= wanted.min(140) {
+        let wanted = level.wave.0 + self.base.wave[army as usize] as usize * level.wave.1;
+        let ready = wanted.min(level.wave.2).min(self.base.board.most * 2 / 3);
+        if minutes >= level.attack && self.tick.is_multiple_of(400) && soldiers.len() >= ready {
             let prey = sites.iter().filter(|s| s.army != army && s.alive()).min_by_key(|s| length((s.at[0] - home[0]) as i64, (s.at[1] - home[1]) as i64));
             if let Some(prey) = prey {
                 self.base.wave[army as usize] += 1;
@@ -1252,7 +1296,7 @@ impl World {
                 let gap = |u: u16| length((self.position[u as usize][0] - to[0]) as i64, (self.position[u as usize][1] - to[1]) as i64);
                 soldiers.sort_by_key(|&u| (gap(u), u));
                 soldiers.truncate(wanted);
-                self.march(soldiers, to, true);
+                self.command(&Order { army, units: soldiers, act: Act::Hunt { x: to[0], z: to[1] } });
             }
         }
     }
@@ -1274,8 +1318,10 @@ impl World {
         }
         self.guard();
         for army in 0..2u8 {
-            if self.base.ai[army as usize] && self.tick.is_multiple_of(20) {
-                self.think(army);
+            if let Some(level) = self.base.ai[army as usize].level()
+                && self.tick.is_multiple_of(level.pause)
+            {
+                self.think(army, &level);
             }
         }
         for army in 0..2u8 {

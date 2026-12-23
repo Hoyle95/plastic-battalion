@@ -117,13 +117,33 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .row input { width: 66px; text-align: right; }
 .row button { min-width: 34px; }
 .row .mute { width: 92px; }
+#lobby { width: 860px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+#join { width: 500px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+#benchmark { width: 640px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+#lobby .message, #join .message, #benchmark .message { height: 18px; }
+#join input { height: 34px; font-size: 18px; }
+.halves { display: flex; gap: 18px; height: 372px; }
+.half { width: 398px; display: flex; flex-direction: column; gap: 8px; }
+.seat { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 14px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+.flag { width: 16px; height: 16px; border: 1px solid #12160f; }
+.seat.green .flag { background: #4d9a2c; }
+.seat.tan .flag { background: #c9a566; }
+.row .pickone { flex-grow: 1; height: 30px; }
+.pickone.on { background: var(--button-on); }
+.address { height: 30px; padding: 4px 10px; font-size: 18px; color: var(--bright); background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+#picture { width: 398px; height: 239px; border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+.ends .go { height: 34px; padding: 0 26px; font-size: 17px; background: var(--button-on); }
+.ends .go:hover { background: #998b45; }
+.ends .go:disabled { background: var(--well); color: var(--quiet); }
+#results { height: 176px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+.result { font-size: 14px; height: 18px; }
 #keys { width: 580px; padding: 6px 10px 9px 10px; display: flex; flex-direction: column; gap: 8px; }
 .title { display: flex; align-items: center; gap: 12px; font-size: 17px; }
 .title .stripes { flex-grow: 1; }
 .title button { width: 22px; height: 20px; padding: 0; font-size: 14px; }
 .title button:active { padding: 1px 0 0 1px; }
 .page {
-  margin: 25px 0 0 0; height: 368px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px;
+  margin: 25px 0 0 0; height: 392px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px;
   border: 1px solid; border-color: var(--light) var(--shade) var(--shade) var(--light);
 }
 .tabs { position: absolute; left: 0; top: 0; display: flex; align-items: end; gap: 1px; }

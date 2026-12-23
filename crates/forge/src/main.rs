@@ -166,13 +166,13 @@ fn main() {
             s.spawn(|| sculpt("hatch", &Hatch, 0.025, &[900, 400, 160], Some(70), 0.5));
             s.spawn(|| sculpt("nozzle", &Nozzle, 0.035, &[900, 400, 160], Some(80), 0.5));
             for (name, long, wide, half, cut) in [
-                ("brick", 2, 1, 0.42, Cut::Plain),
-                ("brick_single", 1, 1, 0.42, Cut::Plain),
-                ("brick_square", 2, 2, 0.42, Cut::Plain),
-                ("brick_long", 4, 2, 0.42, Cut::Plain),
-                ("brick_flat", 4, 2, 0.14, Cut::Plain),
-                ("brick_roof", 2, 2, 0.42, Cut::Roof),
-                ("brick_round", 2, 2, 0.42, Cut::Round),
+                ("brick", 2, 1, 0.54, Cut::Plain),
+                ("brick_single", 1, 1, 0.54, Cut::Plain),
+                ("brick_square", 2, 2, 0.54, Cut::Plain),
+                ("brick_long", 4, 2, 0.54, Cut::Plain),
+                ("brick_flat", 4, 2, 0.18, Cut::Plain),
+                ("brick_roof", 2, 2, 0.54, Cut::Roof),
+                ("brick_round", 2, 2, 0.54, Cut::Round),
             ] {
                 s.spawn(move || sculpt(name, &Brick { long, wide, half, cut }, 0.03, &[2600, 900, 320], Some(110), 0.6));
             }

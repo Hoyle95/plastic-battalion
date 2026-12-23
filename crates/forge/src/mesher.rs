@@ -369,15 +369,25 @@ fn occlusion(m: &dyn Model, p: Vec3, n: Vec3, reach: f32) -> f32 {
 }
 
 fn thickness(m: &dyn Model, p: Vec3, n: Vec3, reach: f32) -> f32 {
-    let mut travel = reach * 0.01;
-    while travel < reach {
-        let d = -m.distance(p - n * travel);
-        if d < reach * 0.001 {
-            break;
+    let side = if n.y.abs() < 0.9 { Vec3::UP } else { vec3(1.0, 0.0, 0.0) };
+    let t = side.cross(n).normalize();
+    let b = n.cross(t);
+    let mut sum = 0.0;
+    for i in 0..64 {
+        let r = ((i as f32 + 0.5) / 64.0).sqrt() * 0.8;
+        let phi = i as f32 * 2.399_963;
+        let d = t * (r * phi.cos()) + b * (r * phi.sin()) - n * (1.0 - r * r).sqrt();
+        let mut travel = reach * 0.01;
+        while travel < reach {
+            let gap = -m.distance(p + d * travel);
+            if gap < reach * 0.001 {
+                break;
+            }
+            travel += gap.max(reach * 0.01);
         }
-        travel += d.max(reach * 0.01);
+        sum += travel.min(reach);
     }
-    travel.min(reach)
+    sum / 64.0
 }
 
 pub fn frame_of(m: &dyn Model) -> (Vec3, f32) {
