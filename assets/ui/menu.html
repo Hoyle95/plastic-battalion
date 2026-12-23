@@ -6,6 +6,10 @@
     </div>
     <div class="stripes"></div>
     <button repeat="menu" class="choice {state}" action="{action}"><span class="stamp">{name}</span></button>
+    <div id="crew" show="crew">
+      <div class="small">People in this battle</div>
+      <div repeat="crew" class="mate"><span class="does">{name}</span><span class="small">{does}</span><button action="crew:remove {n}">Remove</button></div>
+    </div>
     <button id="silent" class="mute off" show="silent" action="sound:mute">Muted</button>
     <div class="version stamp">Lot {version}</div>
   </div>

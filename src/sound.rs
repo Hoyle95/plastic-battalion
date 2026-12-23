@@ -417,9 +417,9 @@ impl Sound {
             return;
         }
         self.built.resize(board.sites.len(), 0);
-        let (mut done, ready) = (false, count > self.seen.2);
+        let (mut done, ready) = (false, count > self.seen.2 && !battle.watching);
         for (old, s) in self.built.iter_mut().zip(&board.sites) {
-            done |= built(s) > *old && s.army == battle.side;
+            done |= built(s) > *old && s.army == battle.side && !battle.watching;
             *old = built(s);
         }
         if done {

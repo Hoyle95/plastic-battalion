@@ -4,7 +4,7 @@ use crate::link::Said;
 use crate::mods::Mods;
 use crate::net::{Call, Found, Online};
 use crate::panel::Screen;
-use crate::table::{Ask, FRIEND, LONGEST_CHAT, MODES, MOST, PLASTIC, Table};
+use crate::table::{Ask, FRIEND, HOST, LONGEST_CHAT, MODES, MOST, PLACES, PLASTIC, Table, WATCHERS, tidy};
 use crate::window::{Input, copy};
 use sim::{ARMIES, Start};
 use ui::{Hit, Values};
@@ -15,6 +15,7 @@ pub const UNFIT: &str = "That name can't be used. Choose a different one";
 pub enum Page {
     Shut,
     Main,
+    Create,
     Lobby,
     Join,
     Benchmark,
@@ -28,6 +29,7 @@ pub enum Choice {
     Pause,
     Host,
     Join(Call),
+    Remove(usize),
     Online(bool),
     Ask(Ask),
     Say,
@@ -59,17 +61,28 @@ pub struct Menu {
     pub draft: String,
     pub lobby: String,
     pub password: String,
-    pub unlisted: bool,
+    pub reach: usize,
+    pub nick: String,
+    pub shared: bool,
+    pub guest: bool,
+    pub crew: Vec<(usize, String)>,
+    moving: Option<u8>,
+    trading: Option<usize>,
     pub online: Option<Online>,
     pub server: String,
     fresh: bool,
 }
 
-const TITLE: [(&str, &str); 5] = [("Play", "menu:play"), ("Join a friend", "menu:join"), ("Benchmark", "menu:benchmark"), ("Settings", "menu:settings"), ("Quit", "menu:quit")];
+const TITLE: [(&str, &str); 6] = [("Play alone", "menu:play"), ("Host a game", "menu:host"), ("Join a game", "menu:join"), ("Benchmark", "menu:benchmark"), ("Settings", "menu:settings"), ("Quit", "menu:quit")];
 const PAUSE: [(&str, &str); 6] = [("Carry on", "menu:back"), ("Start again", "menu:restart"), ("", "menu:pause"), ("Settings", "menu:settings"), ("Leave the battle", "menu:leave"), ("Quit", "menu:quit")];
 const SEATS: [&str; 5] = ["empty", "easy", "normal", "hard", "friend"];
-const SAYS: [&str; 5] = ["Empty", "Easy computer", "Normal computer", "Hard computer", "Waiting for a friend"];
+const SAYS: [&str; 5] = ["Empty", "Easy computer", "Normal computer", "Hard computer", "Open"];
+const REACH: [&str; 2] = ["Online", "My network only"];
 pub const CROWDS: [usize; 4] = [500, 1000, 2500, 5000];
+
+fn return_place(table: &Table, n: usize) -> String {
+    format!("Click where {} should start", if table.person(n) { table.title(n) } else { TITLES[table.seats[n].color as usize].to_string() })
+}
 
 impl Menu {
     pub fn new(open: bool) -> Menu {
@@ -82,14 +95,20 @@ impl Menu {
             message: String::new(),
             address: String::new(),
             report: String::new(),
-            table: Table::new(),
+            table: Table::new(""),
             side: 0,
             found: Vec::new(),
             silent: false,
             draft: String::new(),
             lobby: String::new(),
             password: String::new(),
-            unlisted: false,
+            reach: 0,
+            nick: String::new(),
+            shared: false,
+            guest: false,
+            crew: Vec::new(),
+            moving: None,
+            trading: None,
             online: None,
             server: String::new(),
             fresh: false,
@@ -101,30 +120,41 @@ impl Menu {
     }
 
     pub fn invite(&mut self) {
-        self.page = Page::Lobby;
-        self.table.seat(1, FRIEND);
+        self.turn(Page::Lobby);
+        self.shared = true;
+        (1..ARMIES).filter(|n| self.table.seats[*n].who > 0).collect::<Vec<_>>().into_iter().for_each(|n| self.table.seat(n, FRIEND));
     }
 
     pub fn hosting(&self) -> bool {
-        self.page == Page::Lobby && self.side == 0 && self.table.inviting()
+        self.page == Page::Lobby && !self.guest && self.shared
     }
 
     pub fn visiting(&self) -> bool {
-        self.page == Page::Lobby && self.side > 0
+        self.page == Page::Lobby && self.guest
     }
 
-    pub fn visit(&mut self, table: Table, side: u8) {
+    pub fn visit(&mut self, table: Table, side: u8, guest: bool) {
         self.turn(Page::Lobby);
-        (self.table, self.side) = (table, side as usize);
+        (self.table, self.side, self.guest) = (table, side as usize, guest);
+    }
+
+    pub fn rename(&mut self, name: &str) {
+        self.nick = tidy(name);
+        if !self.guest {
+            self.table.rename(self.table.host(), name);
+        }
     }
 
     pub fn return_home(&mut self) {
-        if self.side > 0 {
-            let name = std::mem::take(&mut self.table.seats[self.side].name);
-            (self.table, self.side) = (Table::new(), 0);
-            self.table.seats[0].name = name;
+        if self.guest || self.shared {
+            self.table = Table::new(&self.nick);
         }
+        (self.side, self.guest, self.shared) = (self.table.host(), false, false);
         self.draft.clear();
+    }
+
+    pub fn watching(&self) -> bool {
+        self.side >= ARMIES
     }
 
     fn ready(&self) -> bool {
@@ -142,10 +172,10 @@ impl Menu {
     fn turn(&mut self, page: Page) {
         self.page = page;
         self.fresh = page == Page::Join;
+        (self.moving, self.trading) = (None, None);
         self.message.clear();
         if page == Page::Main {
             self.return_home();
-            (1..ARMIES).filter(|n| self.table.seats[*n].who == FRIEND).collect::<Vec<_>>().into_iter().for_each(|n| self.table.seat(n, crate::table::NORMAL));
         }
     }
 
@@ -161,12 +191,32 @@ impl Menu {
         if self.online.is_some_and(|o| !matches!(o, Online::Refused(_))) {
             return Some(Choice::Online(false));
         }
+        self.named().then_some(Choice::Online(true))
+    }
+
+    fn named(&mut self) -> bool {
         self.message = match self.lobby.as_str() {
             "" => "Type a name for your lobby first",
             name if !meet::decent(name) => UNFIT,
             _ => "",
         }.into();
-        self.message.is_empty().then_some(Choice::Online(true))
+        self.message.is_empty()
+    }
+
+    fn create(&mut self) -> Option<Choice> {
+        if self.reach == 0 && !self.named() {
+            return None;
+        }
+        self.invite();
+        Some(Choice::Host)
+    }
+
+    fn start_at(&mut self, spot: usize) {
+        match (self.trading.take(), self.table.starts(spot)) {
+            (Some(n), _) => self.table.trade(n, spot),
+            (None, Some(n)) if !self.table.wide() => self.table.trade(n, 1 - spot.min(1)),
+            (None, n) => self.trading = n,
+        }
     }
 
     fn call(&mut self, to: &str, locked: bool, screen: &Screen) -> Option<Choice> {
@@ -180,31 +230,48 @@ impl Menu {
     }
 
     fn host_pick(&mut self, name: &str, mut pick: impl FnMut(usize) -> usize) -> Option<Choice> {
-        let before = self.table.inviting();
+        let moving = self.moving.take();
+        let trading = if name == "lobby:spot" { self.trading } else { self.trading.take() };
+        self.trading = trading;
         match name {
             "lobby:start" if self.ready() => return Some(Choice::Start),
             "lobby:seat" => self.table.seat(pick(ARMIES), pick(SEATS.len()) as u8),
-            "lobby:remove" => self.table.open(pick(ARMIES)),
+            "lobby:remove" => self.table.open(pick(PLACES)),
             "lobby:team" => {
                 let seat = pick(ARMIES);
                 self.table.join_team(seat, pick(ARMIES) as u8);
             }
             "lobby:color" => self.table.paint(pick(ARMIES)),
-            "lobby:mode" => self.table.arrange(pick(MODES.len())),
+            "lobby:mode" => self.table.arrange(pick(MODES.len()), self.shared),
             "lobby:plastic" => (self.table.plastic, _) = (pick(PLASTIC.len()), self.table.unready()),
-            "lobby:online" if self.table.inviting() => return self.go_online(),
-            "lobby:unlisted" if self.online.is_none_or(|o| matches!(o, Online::Refused(_))) => self.unlisted = !self.unlisted,
+            "lobby:online" if self.shared => return self.go_online(),
             "lobby:most" => (self.table.most, _) = (pick(MOST.len()), self.table.unready()),
+            "lobby:watch" => {
+                let seat = pick(ARMIES);
+                if self.table.watch(seat) && !self.shared {
+                    self.table.seat(seat, crate::table::NORMAL);
+                }
+            }
+            "lobby:move" => self.moving = self.table.id(pick(PLACES)).filter(|id| moving != Some(*id)),
+            "lobby:put" => {
+                let seat = pick(ARMIES);
+                moving.into_iter().for_each(|id| self.table.sit(id, seat));
+            }
+            "lobby:spot" => self.start_at(pick(ARMIES)),
             _ => return None,
         }
         self.message.clear();
-        (self.table.inviting() && !before).then_some(Choice::Host)
+        if !self.shared {
+            self.side = self.table.host();
+        }
+        None
     }
 
     fn guest_pick(&self, name: &str, mut pick: impl FnMut(usize) -> usize) -> Option<Choice> {
-        let own = pick(ARMIES) == self.side;
+        let own = !self.watching() && pick(ARMIES) == self.side;
         Some(Choice::Ask(match name {
-            "lobby:ready" => Ask::Ready(!self.table.seats[self.side].ready),
+            "lobby:watch" if own => Ask::Watch,
+            "lobby:ready" if !self.watching() => Ask::Ready(!self.table.seats[self.side].ready),
             "lobby:team" if own => Ask::Team(pick(ARMIES) as u8),
             "lobby:color" if own => Ask::Color,
             _ => return None,
@@ -216,7 +283,8 @@ impl Menu {
             return None;
         }
         if self.fresh && screen.ui.place("join").is_some() {
-            self.fresh = !screen.ui.begin();
+            self.fresh = false;
+            screen.ui.begin_in(if self.nick.is_empty() { "nick" } else { "find" });
         }
         let mut choice = None;
         let mut join = input.enter && self.page == Page::Join;
@@ -231,6 +299,16 @@ impl Menu {
             let calling = !self.playing;
             match name {
                 "menu:play" if calling => self.turn(Page::Lobby),
+                "menu:host" if calling => {
+                    self.turn(Page::Create);
+                    if self.lobby.is_empty() && !self.nick.is_empty() {
+                        self.lobby = meet::tidy(&format!("{}'s game", self.nick), meet::LONGEST_LOBBY);
+                    }
+                }
+                "create:reach" if self.page == Page::Create => self.reach = pick(REACH.len()),
+                "create:mode" if self.page == Page::Create => self.table.arrange(pick(MODES.len()), false),
+                "create:go" if self.page == Page::Create => choice = self.create(),
+                "crew:remove" if self.playing => choice = Some(Choice::Remove(pick(PLACES))),
                 "menu:join" if calling => self.turn(Page::Join),
                 "menu:benchmark" if calling => self.turn(Page::Benchmark),
                 "menu:restart" if self.playing && !self.linked => choice = Some(Choice::Restart),
@@ -239,7 +317,7 @@ impl Menu {
                 "lobby:say" if self.page == Page::Lobby => choice = Some(Choice::Say),
                 "lobby:copy" => copy(&self.address),
                 _ if name.starts_with("lobby:") && self.page == Page::Lobby => {
-                    choice = if self.side == 0 { self.host_pick(name, pick) } else { self.guest_pick(name, pick) };
+                    choice = if !self.guest { self.host_pick(name, pick) } else { self.guest_pick(name, pick) };
                 }
                 "join:go" => join = true,
                 "join:found" if self.page == Page::Join => {
@@ -295,7 +373,7 @@ impl Menu {
     }
 
     fn linked_up(&self) -> bool {
-        self.side > 0 || self.table.inviting()
+        self.guest || self.shared
     }
 
     pub fn write(&mut self, text: &str) {
@@ -317,6 +395,15 @@ impl Menu {
         values.flag("backdrop", page != Page::Shut && !self.playing);
         values.flag("menu", page == Page::Main);
         values.flag("lobby", page == Page::Lobby);
+        values.flag("create", page == Page::Create);
+        values.set("nick", format_args!("{}", self.nick));
+        values.flag("crew", page == Page::Main && self.playing && !self.crew.is_empty());
+        values.rows("crew", self.crew.len());
+        for (n, (place, name)) in self.crew.iter().enumerate() {
+            values.put("crew", n, "n", format_args!("{place}"));
+            values.put("crew", n, "name", format_args!("{name}"));
+            values.put("crew", n, "does", format_args!("{}", if *place < ARMIES { "Playing" } else { "Watching" }));
+        }
         values.flag("join", page == Page::Join);
         values.flag("benchmark", page == Page::Benchmark);
         values.set("menu.kind", format_args!("{}", if self.playing { "pause" } else { "front" }));
@@ -328,31 +415,43 @@ impl Menu {
             values.put("menu", i, "action", format_args!("{action}"));
             values.put("menu", i, "state", format_args!("{}", if i == 0 { "first" } else { "" }));
         }
-        let (table, host) = (&self.table, self.side == 0);
+        let (table, host) = (&self.table, !self.guest);
+        let moving = self.moving.filter(|_| host).and_then(|id| table.place(id));
+        let spare = table.watchers.iter().any(|w| w.is_none());
         let yes = |v: bool| if v { "yes" } else { "" };
         values.rows("seats", ARMIES);
         for (n, seat) in table.seats.iter().enumerate() {
             let color = seat.color as usize;
             let mut put = |name: &str, value: std::fmt::Arguments| values.put("seats", n, name, value);
             let (you, person) = (n == self.side, table.person(n));
+            let still = moving.is_none();
+            put("put", format_args!("{}", yes(!still)));
+            put("put.name", format_args!("{}", match moving {
+                Some(m) if person => format!("Swap {} with {}", table.title(m), table.title(n)),
+                Some(m) => format!("Put {} here", table.title(m)),
+                None => String::new(),
+            }));
+            put("watch", format_args!("{}", yes(spare && (host || you))));
+            put("open", format_args!("{}", yes(self.shared)));
             put("n", format_args!("{n}"));
             put("color", format_args!("{}", NAMES[color]));
             put("name", format_args!("{}", TITLES[color]));
-            put("you", format_args!("{}", yes(you)));
-            put("choose", format_args!("{}", yes(host && !you && !person)));
-            put("friend.here", format_args!("{}", yes(!you && person)));
+            put("you", format_args!("{}", yes(still && you)));
+            put("choose", format_args!("{}", yes(still && host && !you && !person)));
+            put("friend.here", format_args!("{}", yes(still && !you && person)));
             put("told", format_args!("{}", yes(!host && !you && !person)));
             put("remove", format_args!("{}", yes(host && !you && person)));
             put("says", format_args!("{}", SAYS[seat.who as usize]));
             put("title", format_args!("{}", table.title(n)));
             put("nick", format_args!("{}", seat.name));
-            put("mark", format_args!("{}", match (n, person) {
-                (0, _) if self.linked_up() => "Host",
-                (0, _) | (_, false) => "",
+            let boss = person && seat.id == HOST;
+            put("mark", format_args!("{}", match (boss, person) {
+                (true, _) if self.linked_up() => "Host",
+                (true, _) | (_, false) => "",
                 _ if seat.ready => "Ready",
                 _ => "Not ready",
             }));
-            put("lamp", format_args!("{}", if person && (n == 0 || seat.ready) { "on" } else { "" }));
+            put("lamp", format_args!("{}", if person && (boss || seat.ready) { "on" } else { "" }));
             put("used", format_args!("{}", yes(seat.who > 0 && if host { you || !person } else { you })));
             for (who, name) in SEATS.iter().enumerate() {
                 put(name, format_args!("{}", if seat.who as usize == who { "on" } else { "" }));
@@ -361,6 +460,35 @@ impl Menu {
                 put(name, format_args!("{}", if seat.team as usize == team && seat.who > 0 { "on" } else { "" }));
             }
         }
+        let anyone = table.watchers.iter().any(|w| w.is_some());
+        values.flag("watchers", anyone || self.linked_up());
+        values.rows("watchers", WATCHERS);
+        for n in 0..WATCHERS {
+            let place = ARMIES + n;
+            let id = table.id(place);
+            let mut put = |name: &str, value: std::fmt::Arguments| values.put("watchers", n, name, value);
+            put("n", format_args!("{place}"));
+            put("name", format_args!("{}", if id.is_some() { table.title(place) } else { "-".into() }));
+            put("kind", format_args!("{}", if id.is_none() { "nobody" } else if place == self.side { "you" } else { "" }));
+            put("move", format_args!("{}", yes(host && id.is_some())));
+            put("remove", format_args!("{}", yes(host && id.is_some_and(|id| id != HOST))));
+            put("state", format_args!("{}", if id.is_some() && self.moving == id { "on" } else { "" }));
+            put("button", format_args!("{}", if id.is_some() && self.moving == id { "Cancel" } else { "Play" }));
+        }
+        let wide = table.wide();
+        values.rows("spots", if wide { ARMIES } else { 2 });
+        for spot in 0..if wide { ARMIES } else { 2 } {
+            let seat = table.starts(spot);
+            let mut put = |name: &str, value: std::fmt::Arguments| values.put("spots", spot, name, value);
+            put("n", format_args!("{spot}"));
+            put("color", format_args!("{}", seat.map_or("nobody", |n| NAMES[table.seats[n].color as usize])));
+            put("state", format_args!("{}", if seat.is_some() && seat == self.trading { "on" } else { "" }));
+            put("name", format_args!("{}", match seat {
+                None => "Empty".to_string(),
+                Some(n) if table.person(n) => table.title(n),
+                Some(n) => ["", "Easy", "Normal", "Hard", "Open"][table.seats[n].who as usize].to_string(),
+            }));
+        }
         let mode = table.mode();
         values.rows("found", self.found.len());
         for (n, f) in self.found.iter().enumerate() {
@@ -368,9 +496,10 @@ impl Menu {
             values.put("found", n, "n", format_args!("{n}"));
             values.put("found", n, "name", format_args!("{name}"));
             values.put("found", n, "detail", format_args!("{}", match (f.same, f.people < f.places) {
-                (false, _) => "Another version of the game".to_string(),
+                (false, _) => "A different version of the game".to_string(),
                 (_, false) => "Full".to_string(),
-                _ => format!("{} of {} here", f.people, f.places),
+                _ if f.people == 1 => "1 person here".to_string(),
+                _ => format!("{} people here", f.people),
             }));
             values.put("found", n, "where", format_args!("{}", match (f.far, f.locked) {
                 (false, _) => "On your network",
@@ -391,50 +520,72 @@ impl Menu {
             }
         };
         list("modes", mode.unwrap_or(usize::MAX), &mut MODES.iter().map(|m| m.0.to_string()));
+        list("reaches", self.reach, &mut REACH.iter().map(|r| r.to_string()));
         list("plastics", table.plastic, &mut PLASTIC.iter().map(|p| p.to_string()));
         list("limits", table.most, &mut MOST.iter().map(|m| m.to_string()));
         list("crowds", usize::MAX, &mut CROWDS.iter().map(|c| c.to_string()));
         list("results", usize::MAX, &mut self.report.lines().filter(|l| !l.is_empty()).map(str::to_string));
         values.flag("measured", !self.report.is_empty());
-        let own = table.seats[self.side].ready;
+        let own = table.seats.get(self.side).is_some_and(|s| s.ready);
         values.flag("host", host);
-        values.flag("guest", !host);
-        values.flag("inviting", host && table.inviting());
+        values.flag("guest", !host && !self.watching());
+        values.flag("onlooker", !host && self.watching());
+        values.flag("inviting", host && self.shared);
+        values.set("lobby.heading", format_args!("{}", match (host, self.shared) {
+            (false, _) => format!("{}'s lobby", table.title(table.host())),
+            (_, true) => "Your lobby".into(),
+            _ => "Play alone".into(),
+        }));
+        values.flag("create.online", self.reach == 0);
+        values.set("create.says", format_args!("{}", match self.reach {
+            0 if self.password.is_empty() => "Everyone can see your lobby and join. People who join can see your internet address",
+            0 => "Everyone can see your lobby, but only people with the password can join and see your internet address",
+            _ => "Only people on your own network can see it and join",
+        }));
+        values.set("spots.say", format_args!("{}", match self.trading {
+            _ if !host => "Where everyone starts".to_string(),
+            Some(n) => return_place(table, n),
+            None if wide => "Click an army, then where it should start".into(),
+            None => "Click an army to swap sides".into(),
+        }));
         values.flag("sharing", self.linked_up());
         values.flag("ready", self.ready());
         values.set("ready.state", format_args!("{}", if own { "on" } else { "" }));
         values.set("ready.button", format_args!("{}", if own { "Ready" } else { "Ready?" }));
         values.flag("set", own);
         values.set("start.button", format_args!("{}", if !host || table.agreed() { "Start" } else { "Waiting for everyone to be ready" }));
-        values.flag("wide", self.start().armies().any(|a| a > 1));
+        values.flag("wide", wide);
         values.set("chat.draft", format_args!("{}", self.draft));
         values.set("friend.address", format_args!("{}", self.address));
         let refused = matches!(self.online, Some(Online::Refused(_)));
         let shown = self.online.is_some() && !refused;
         values.set("lobby.name", format_args!("{}", self.lobby));
         values.set("lobby.password", format_args!("{}", self.password));
-        values.flag("lobby.edit", !shown);
-        values.set("lobby.listed", format_args!("{}", if self.unlisted { "" } else { "on" }));
-        values.set("lobby.listing", format_args!("{}", if self.unlisted { "Hidden" } else { "Listed" }));
+        values.flag("lobby.offline", host && self.shared && !shown);
         values.set("lobby.state", format_args!("{}", if shown { "on" } else { "" }));
-        values.set("lobby.button", format_args!("{}", if shown { "Online" } else { "Go online" }));
+        values.set("lobby.button", format_args!("{}", if shown { "Take it offline" } else { "Put it online" }));
         values.set("lobby.warn", format_args!("{}", if refused || self.online == Some(Online::Silent) { "bad" } else { "" }));
         values.set("lobby.says", format_args!("{}", match self.online {
-            None => "To play over the internet, name your lobby and go online. People who join can see your internet address",
-            Some(Online::Asking) => "Going online...",
-            Some(Online::Up) if self.unlisted => "Online and hidden. Friends choose Join a friend, then type the lobby's name",
-            Some(Online::Up) => "Online. Friends choose Join a friend, then pick your lobby or type its name",
-            Some(Online::Silent) => "The online service isn't answering. Still trying. Your own network still works",
-            Some(Online::Refused(why)) => why,
+            None => "On your own network only. To play over the internet, name it and put it online".into(),
+            Some(Online::Asking) => "Going online...".into(),
+            Some(Online::Up) => format!("Online. Friends choose Join a game and pick: {}", self.lobby),
+            Some(Online::Silent) => "The online service isn't answering. Still trying. Your own network still works".to_string(),
+            Some(Online::Refused(why)) => why.into(),
         }));
         values.set("menu.message", format_args!("{}", self.message));
+        let waiting = table.watchers.iter().flatten().filter(|w| w.id != HOST).count();
+        let open = table.seats.iter().any(|s| s.who == FRIEND && !s.joined);
         values.set("seats.say", format_args!("{}", match (host, table.opposed()) {
+            (false, _) if self.watching() => "You are watching. The host can put you in a player's place",
             (false, _) if own => "You are ready. The host starts the battle when everyone is",
             (false, _) => "Choose your colour and team, then press Ready",
-            _ if table.people() == 1 && table.inviting() && !(1..ARMIES).any(|n| table.plays(n)) => "Waiting for a friend. An empty place stays empty if you start without them",
-            (_, true) if table.inviting() => "Changing the teams, armies or rules means everyone has to be ready again",
+            _ if moving.is_some() => "Now choose a place for them",
+            _ if self.shared && waiting > 0 && open => "Press Play beside a spectator to give them a place",
+            _ if self.shared && table.people() == 1 => "Waiting for people to join. They start as spectators, and you give them a place",
+            (_, true) if self.watching() => "You are watching this battle. Press Play beside your name to take a place",
+            (_, true) if self.shared => "Open places stay empty. A change to the battle means everyone has to be ready again",
             (_, true) => "Click a colour to change it. Computers play by the same rules as you",
-            _ => "Everyone is on your team. Put someone on another team to start",
+            _ => "Everyone is on one team. Put someone on another team to start",
         }));
         mods.show(values, keys, page == Page::Settings);
     }
@@ -478,11 +629,20 @@ mod tests {
             assert_eq!(click(&mut menu, &mut screen, action), None);
         }
         assert_eq!(click(&mut menu, &mut screen, "lobby:start"), Some(Choice::Start));
-        assert_eq!(menu.start(), Start { ai: [Skill::Person, Skill::Hard, Skill::Empty, Skill::Empty], team: [0, 1, 0, 1], plastic: 5000, most: 100 });
-        assert_eq!(click(&mut menu, &mut screen, "lobby:seat 1 4"), Some(Choice::Host));
-        assert!(menu.hosting() && !menu.ready());
+        assert_eq!(menu.start(), Start { ai: [Skill::Person, Skill::Hard, Skill::Empty, Skill::Empty], team: [0, 1, 0, 1], spot: [0, 1, 2, 3], plastic: 5000, most: 100 });
+        click(&mut menu, &mut screen, "menu:back");
+        menu.rename("Al");
+        click(&mut menu, &mut screen, "menu:host");
+        assert_eq!((menu.page, menu.lobby.as_str()), (Page::Create, "Al's game"));
+        click(&mut menu, &mut screen, "create:mode 1");
+        menu.lobby.clear();
+        assert_eq!(click(&mut menu, &mut screen, "create:go"), None);
+        assert!(!menu.message.is_empty() && menu.page == Page::Create);
+        click(&mut menu, &mut screen, "create:reach 1");
+        assert_eq!(click(&mut menu, &mut screen, "create:go"), Some(Choice::Host));
+        assert!(menu.hosting() && !menu.ready() && menu.table.seats.iter().all(|s| s.who == FRIEND));
         assert_eq!(click(&mut menu, &mut screen, "menu:back"), None);
-        assert!(menu.page == Page::Main && !menu.hosting() && !menu.table.inviting());
+        assert!(menu.page == Page::Main && !menu.hosting() && menu.table == Table::new("Al"));
     }
 
     #[test]
@@ -500,9 +660,13 @@ mod tests {
         }
         assert_eq!(menu.start().team, [0, 0, 0, 1]);
         assert!(!menu.ready());
-        assert_eq!(click(&mut menu, &mut screen, "lobby:seat 3 4"), Some(Choice::Host));
+        menu.shared = true;
+        click(&mut menu, &mut screen, "lobby:seat 3 4");
         assert_eq!(menu.start().armies().collect::<Vec<_>>(), [0, 1, 2]);
         menu.table.welcome(3, "Sam");
+        click(&mut menu, &mut screen, "lobby:move 4");
+        assert_eq!(click(&mut menu, &mut screen, "lobby:put 3"), None);
+        assert!(menu.table.person(3));
         assert!(!menu.ready());
         menu.table.ask(3, Ask::Ready(true));
         assert_eq!(click(&mut menu, &mut screen, "lobby:start"), Some(Choice::Start));
@@ -512,15 +676,37 @@ mod tests {
     }
 
     #[test]
+    fn computers_can_fight_alone() {
+        let mut screen = Screen::new().unwrap();
+        let mut menu = Menu::new(true);
+        for action in ["menu:play", "lobby:watch 0", "lobby:seat 0 3"] {
+            click(&mut menu, &mut screen, action);
+        }
+        assert!(menu.watching() && menu.ready());
+        assert_eq!(menu.start().ai[..2], [Skill::Hard, Skill::Normal]);
+        click(&mut menu, &mut screen, "lobby:move 4");
+        click(&mut menu, &mut screen, "lobby:put 1");
+        assert!(!menu.watching() && menu.side == 1 && menu.start().ai[..2] == [Skill::Hard, Skill::Person]);
+        click(&mut menu, &mut screen, "lobby:spot 0");
+        assert_eq!(menu.start().spot[..2], [1, 0]);
+        click(&mut menu, &mut screen, "lobby:mode 1");
+        click(&mut menu, &mut screen, "lobby:spot 2");
+        click(&mut menu, &mut screen, "lobby:spot 0");
+        assert_eq!(menu.start().spot, [1, 2, 0, 3]);
+    }
+
+    #[test]
     fn a_guest_only_changes_their_own_row() {
         let mut screen = Screen::new().unwrap();
         let mut menu = Menu::new(true);
-        let mut table = Table::new();
+        let mut table = Table::new("");
         (1..3).for_each(|n| {
             table.seat(n, FRIEND);
-            table.welcome(n, "Sam");
+            table.welcome(n as u8, "Sam");
+            table.sit(n as u8, n);
         });
-        menu.visit(table, 2);
+        menu.nick = "Sam".into();
+        menu.visit(table, 2, true);
         for (action, ask) in [("lobby:ready", Ask::Ready(true)), ("lobby:color 2", Ask::Color), ("lobby:team 2 3", Ask::Team(3))] {
             assert_eq!(click(&mut menu, &mut screen, action), Some(Choice::Ask(ask)));
         }
@@ -528,7 +714,7 @@ mod tests {
         for y in (0..900).step_by(6) {
             for x in (0..1600).step_by(8) {
                 if let Hit::Action(name) = screen.ui.hit([x as f32, y as f32]) {
-                    let own = ["lobby:ready", "lobby:color 2", "lobby:say", "menu:back", "lobby:name", "sound:backdrop"];
+                    let own = ["lobby:ready", "lobby:color 2", "lobby:say", "menu:back", "lobby:name", "lobby:watch 2", "sound:backdrop"];
                     assert!(own.contains(&name) || name.starts_with("lobby:team 2"), "{name}");
                 }
             }
@@ -541,7 +727,7 @@ mod tests {
     fn every_page_leads_back() {
         let mut screen = Screen::new().unwrap();
         let mut menu = Menu::new(true);
-        for (action, page) in [("menu:join", Page::Join), ("menu:benchmark", Page::Benchmark), ("menu:play", Page::Lobby), ("menu:settings", Page::Settings)] {
+        for (action, page) in [("menu:join", Page::Join), ("menu:benchmark", Page::Benchmark), ("menu:play", Page::Lobby), ("menu:host", Page::Create), ("menu:settings", Page::Settings)] {
             assert_eq!(click(&mut menu, &mut screen, "sound:backdrop"), Some(Choice::Backdrop));
             click(&mut menu, &mut screen, action);
             assert_eq!(menu.page, page);

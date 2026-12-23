@@ -1,4 +1,4 @@
-use crate::table::{Ask, FRIEND, LONGEST_CHAT, LONGEST_NAME, MOST, PLASTIC, Seat, Table, tidy};
+use crate::table::{Ask, FRIEND, HOST, LONGEST_CHAT, LONGEST_NAME, MOST, PLACES, PLASTIC, Seat, Table, Watcher, tidy};
 use sim::{ARMIES, Act, Order};
 
 pub const MOST_ORDERS: usize = 64;
@@ -139,7 +139,7 @@ fn turn_in(r: &mut Reader, army: u8) -> Option<Turn> {
 
 pub enum Message {
     Turn(u8, Turn),
-    Gone(u8),
+    Gone(u8, u8),
     Vote(u8),
     Votes(u8, bool),
     Table(Table, u8),
@@ -149,6 +149,7 @@ pub enum Message {
     Ping(u32),
     Pong(u32),
     Sorry(u8),
+    Check(u32, u64),
 }
 
 fn text_out(out: &mut Vec<u8>, text: &str) {
@@ -169,26 +170,40 @@ fn text_in(r: &mut Reader, most: usize) -> Option<String> {
 
 fn table_out(out: &mut Vec<u8>, table: &Table) {
     for s in &table.seats {
-        out.extend([s.who, s.joined as u8 | (s.ready as u8) << 1, s.color, s.team]);
+        out.extend([s.who, s.joined as u8 | (s.ready as u8) << 1, s.id, s.color, s.team, s.spot]);
         text_out(out, &s.name);
+    }
+    for w in &table.watchers {
+        out.push(w.is_some() as u8);
+        if let Some(w) = w {
+            out.push(w.id);
+            text_out(out, &w.name);
+        }
     }
     out.extend([table.plastic as u8, table.most as u8]);
 }
 
 fn table_in(r: &mut Reader) -> Option<Table> {
-    let mut table = Table::new();
-    let mut seen = 0;
+    let mut table = Table::new("");
+    let (mut seen, mut spots) = (0, 0);
     for s in &mut table.seats {
-        let [who, flags, color, team] = r.take()?;
-        if who > FRIEND || color as usize >= ARMIES || team as usize >= ARMIES {
+        let [who, flags, id, color, team, spot] = r.take()?;
+        if who > FRIEND || color as usize >= ARMIES || team as usize >= ARMIES || spot as usize >= ARMIES {
             return None;
         }
         seen |= 1 << color;
-        *s = Seat { who, joined: flags & 1 == 1, ready: flags & 2 == 2, name: tidy(&text_in(r, LONGEST_NAME)?), color, team };
+        spots |= 1 << spot;
+        *s = Seat { who, joined: flags & 1 == 1, ready: flags & 2 == 2, id, name: tidy(&text_in(r, LONGEST_NAME)?), color, team, spot };
+    }
+    for w in &mut table.watchers {
+        if r.take()? == [1] {
+            let [id] = r.take()?;
+            *w = Some(Watcher { id, name: tidy(&text_in(r, LONGEST_NAME)?) });
+        }
     }
     let [plastic, most] = r.take::<2>()?.map(|v| v as usize);
-    let fair = seen == (1 << ARMIES) - 1 && plastic < PLASTIC.len() && most < MOST.len();
-    (fair && table.person(0)).then_some(Table { plastic, most, ..table })
+    let fair = [seen, spots] == [(1 << ARMIES) - 1; 2] && plastic < PLASTIC.len() && most < MOST.len();
+    (fair && table.place(HOST).is_some()).then_some(Table { plastic, most, ..table })
 }
 
 pub fn encode(message: &Message) -> Vec<u8> {
@@ -198,7 +213,7 @@ pub fn encode(message: &Message) -> Vec<u8> {
             out.extend([1, *seat]);
             turn_out(&mut out, turn);
         }
-        Message::Gone(seat) => out.extend([2, *seat]),
+        Message::Gone(place, why) => out.extend([2, *place, *why]),
         Message::Vote(what) => out.extend([3, *what]),
         Message::Votes(who, paused) => out.extend([4, *who, *paused as u8]),
         Message::Table(table, seat) => {
@@ -214,6 +229,7 @@ pub fn encode(message: &Message) -> Vec<u8> {
             Ask::Color => out.extend([7, 0]),
             Ask::Team(team) => out.extend([7, 1, *team]),
             Ask::Ready(ready) => out.extend([7, 2, *ready as u8]),
+            Ask::Watch => out.extend([7, 4]),
             Ask::Name(name) => {
                 out.extend([7, 3]);
                 text_out(&mut out, name);
@@ -232,6 +248,11 @@ pub fn encode(message: &Message) -> Vec<u8> {
             out.extend(stamp.to_le_bytes());
         }
         Message::Sorry(why) => out.extend([11, *why]),
+        Message::Check(tick, sum) => {
+            out.push(12);
+            out.extend(tick.to_le_bytes());
+            out.extend(sum.to_le_bytes());
+        }
     }
     let size = out.len() as u32 - 4;
     out[..4].copy_from_slice(&size.to_le_bytes());
@@ -241,21 +262,22 @@ pub fn encode(message: &Message) -> Vec<u8> {
 pub fn decode(data: &[u8]) -> Option<Message> {
     let mut r = Reader(data);
     let seat = |r: &mut Reader| r.take().map(|[s]| s).filter(|s| (*s as usize) < ARMIES);
+    let place = |r: &mut Reader| r.take().map(|[p]| p).filter(|p| (*p as usize) < PLACES);
     let [kind] = r.take()?;
     let message = match kind {
         1 => {
             let seat = seat(&mut r)?;
             Message::Turn(seat, turn_in(&mut r, seat)?)
         }
-        2 => Message::Gone(seat(&mut r)?),
+        2 => Message::Gone(place(&mut r)?, r.take::<1>()?[0]),
         3 => Message::Vote(r.take::<1>()?[0]),
         4 => {
             let [who, paused] = r.take()?;
             Message::Votes(who, paused == 1)
         }
         5 => {
-            let seat = seat(&mut r)?;
-            Message::Table(table_in(&mut r)?, seat)
+            let place = place(&mut r)?;
+            Message::Table(table_in(&mut r)?, place)
         }
         6 => {
             let [delay] = r.take()?;
@@ -266,16 +288,18 @@ pub fn decode(data: &[u8]) -> Option<Message> {
             [0] => Ask::Color,
             [1] => Ask::Team(seat(&mut r)?),
             [2] => Ask::Ready(r.take()? == [1]),
+            [4] => Ask::Watch,
             [3] => Ask::Name(text_in(&mut r, LONGEST_NAME)?),
             _ => return None,
         }),
         8 => {
-            let seat = seat(&mut r)?;
-            Message::Chat(seat, text_in(&mut r, LONGEST_CHAT)?)
+            let place = place(&mut r)?;
+            Message::Chat(place, text_in(&mut r, LONGEST_CHAT)?)
         }
         9 => Message::Ping(u32::from_le_bytes(r.take()?)),
         10 => Message::Pong(u32::from_le_bytes(r.take()?)),
         11 => Message::Sorry(r.take::<1>()?[0]),
+        12 => Message::Check(u32::from_le_bytes(r.take()?), u64::from_le_bytes(r.take()?)),
         _ => return None,
     };
     r.0.is_empty().then_some(message)
@@ -335,9 +359,13 @@ mod tests {
     }
 
     fn room() -> Table {
-        let mut table = Table::new();
+        let mut table = Table::new("");
         table.seat(1, FRIEND);
-        table.welcome(1, "Zo\u{eb}");
+        table.welcome(7, "Zo\u{eb}");
+        table.welcome(9, "Jo");
+        table.sit(7, 1);
+        table.watch(0);
+        table.trade(1, 0);
         table.seats[1].ready = true;
         table.seat(3, 3);
         table.paint(0);
@@ -351,12 +379,19 @@ mod tests {
         assert!(matches!(decode(&data[4..]), Some(Message::Table(t, 1)) if t == room()));
         let data = encode(&Message::Start(7, 3, room()));
         assert!(matches!(decode(&data[4..]), Some(Message::Start(7, 3, t)) if t == room()));
-        for ask in [Ask::Color, Ask::Team(3), Ask::Ready(true), Ask::Ready(false), Ask::Name("Sam".into())] {
+        for ask in [Ask::Color, Ask::Team(3), Ask::Ready(true), Ask::Ready(false), Ask::Watch, Ask::Name("Sam".into())] {
             let data = encode(&Message::Ask(ask.clone()));
             assert!(matches!(decode(&data[4..]), Some(Message::Ask(a)) if a == ask));
         }
         let data = encode(&Message::Chat(2, "hello\nyou".into()));
         assert!(matches!(decode(&data[4..]), Some(Message::Chat(2, t)) if t == "helloyou"));
+    }
+
+    #[test]
+    fn checks_and_departures_survive_the_trip() {
+        assert!(matches!(decode(&encode(&Message::Check(80, 1 << 60))[4..]), Some(Message::Check(80, s)) if s == 1 << 60));
+        assert!(matches!(decode(&encode(&Message::Gone(6, 3))[4..]), Some(Message::Gone(6, 3))));
+        assert!(decode(&encode(&Message::Gone(PLACES as u8, 3))[4..]).is_none());
     }
 
     #[test]
@@ -378,7 +413,7 @@ mod tests {
                 random = random.wrapping_mul(1664525).wrapping_add(1013904223 + i);
                 (random >> 24) as u8
             }).collect();
-            junk[0] %= 12;
+            junk[0] %= 13;
             decode(&junk);
             random = random.wrapping_add(1);
         }

@@ -1,7 +1,7 @@
 <div class="shade" show="lobby">
   <div id="lobby" class="window">
     <div class="title">
-      <span class="stamp">Set up a battle</span>
+      <span class="stamp">{lobby.heading}</span>
       <div class="stripes"></div>
       <button action="menu:back">×</button>
     </div>
@@ -12,20 +12,23 @@
         <input value="{nick}" placeholder="Type your name" maxlength="16" action="lobby:name"/>
         <span class="does small">You</span>
         <span class="small">{mark}</span>
+        <button enabled="watch" action="lobby:watch {n}">Watch</button>
       </div>
       <div class="who" show="choose">
         <button class="pickone {empty}" action="lobby:seat {n} 0">Empty</button>
         <button class="pickone {easy}" action="lobby:seat {n} 1">Easy</button>
         <button class="pickone {normal}" action="lobby:seat {n} 2">Normal</button>
         <button class="pickone {hard}" action="lobby:seat {n} 3">Hard</button>
-        <button class="pickone {friend}" action="lobby:seat {n} 4">Friend</button>
+        <button class="pickone {friend}" show="open" action="lobby:seat {n} 4">Open</button>
       </div>
       <div class="who" show="friend.here">
         <div class="lamp {lamp}"></div>
         <span class="does">{title}</span>
         <span class="small">{mark}</span>
+        <button show="remove" enabled="watch" action="lobby:watch {n}">Watch</button>
         <button show="remove" action="lobby:remove {n}">Remove</button>
       </div>
+      <div class="who" show="put"><button class="put" action="lobby:put {n}">{put.name}</button></div>
       <div class="who" show="told"><span class="does small">{says}</span></div>
       <span class="side small">Team</span>
       <button class="team pickone {team1}" enabled="used" action="lobby:team {n} 0">1</button>
@@ -33,21 +36,27 @@
       <button class="team pickone {team3}" enabled="used" action="lobby:team {n} 2">3</button>
       <button class="team pickone {team4}" enabled="used" action="lobby:team {n} 3">4</button>
     </div>
+    <div id="watchers" show="watchers">
+      <span class="small">Spectators</span>
+      <div repeat="watchers" class="watcher {kind}">
+        <span class="does">{name}</span>
+        <button show="move" class="pickone {state}" action="lobby:move {n}">{button}</button>
+        <button show="remove" class="x" action="lobby:remove {n}">×</button>
+      </div>
+    </div>
     <div class="message">{seats.say}</div>
-    <div class="row online" show="inviting">
-      <span class="small">Lobby</span>
-      <input id="title" value="{lobby.name}" placeholder="Lobby name" maxlength="24" enabled="lobby.edit" action="lobby:title"/>
+    <div class="row call" show="inviting">
+      <div class="lamp {lobby.state}"></div>
+      <span class="does message {lobby.warn}">{lobby.says}</span>
+      <button class="wide" action="lobby:online">{lobby.button}</button>
+    </div>
+    <div class="row online" show="lobby.offline">
+      <span class="small">Name</span>
+      <input id="title" value="{lobby.name}" placeholder="Lobby name" maxlength="24" action="lobby:title"/>
       <span class="small">Password</span>
-      <input value="{lobby.password}" placeholder="If you want one" maxlength="24" enabled="lobby.edit" action="lobby:password"/>
-      <button class="pick {lobby.listed}" enabled="lobby.edit" action="lobby:unlisted">{lobby.listing}</button>
-      <button class="pick {lobby.state}" action="lobby:online"><div class="lamp {lobby.state}"></div>{lobby.button}</button>
-    </div>
-    <div class="row call" show="inviting">
-      <span class="message {lobby.warn}">{lobby.says}</span>
-    </div>
-    <div class="row call" show="inviting">
-      <span class="small">Friends on your own network see your battle by itself, or type</span>
-      <div class="address does">{friend.address}</div>
+      <input value="{lobby.password}" placeholder="If you want one" maxlength="24" action="lobby:password"/>
+      <span class="small does">Network address</span>
+      <div class="address">{friend.address}</div>
       <button action="lobby:copy">Copy</button>
     </div>
     <div class="halves">
@@ -58,10 +67,12 @@
         <div class="row"><button repeat="limits" class="pickone {state}" enabled="host" action="lobby:most {n}">{name}</button></div>
       </div>
       <div id="where" class="half">
-        <div class="part stamp" show="!wide">Map: the table</div>
-        <div class="part stamp" show="wide">Map: four corners</div>
-        <img id="picture" show="!wide" src="table.png"/>
-        <img id="picture" show="wide" src="corners.png"/>
+        <div id="picture">
+          <img show="!wide" src="table.png"/>
+          <img show="wide" src="corners.png"/>
+          <button repeat="spots" class="spot at{n} {color} {state}" enabled="host" action="lobby:spot {n}"><div></div><span>{name}</span></button>
+        </div>
+        <div class="small">{spots.say}</div>
       </div>
     </div>
     <div id="talk" show="sharing">
@@ -77,7 +88,29 @@
     <div class="ends">
       <button action="menu:back">Back</button>
       <button class="go stamp" show="host" enabled="ready" action="lobby:start">{start.button}</button>
+      <button class="go stamp" show="onlooker" enabled="no">Watching</button>
       <button class="go stamp pickone {ready.state}" show="guest" action="lobby:ready"><div class="lamp on" show="set"></div>{ready.button}</button>
+    </div>
+  </div>
+</div>
+
+<div class="shade" show="create">
+  <div id="create" class="window">
+    <div class="title">
+      <span class="stamp">Host a game</span>
+      <div class="stripes"></div>
+      <button action="menu:back">×</button>
+    </div>
+    <div class="line"><span class="part stamp">Your name</span><input value="{nick}" placeholder="Type your name" maxlength="16" action="lobby:name"/></div>
+    <div class="line"><span class="part stamp">Battle</span><div class="row does"><button repeat="modes" class="pickone {state}" action="create:mode {n}">{name}</button></div></div>
+    <div class="line"><span class="part stamp">Where</span><div class="row does"><button repeat="reaches" class="pickone {state}" action="create:reach {n}">{name}</button></div></div>
+    <div class="line" show="create.online"><span class="part stamp">Lobby name</span><input value="{lobby.name}" placeholder="Friends look for this name" maxlength="24" action="lobby:title"/></div>
+    <div class="line" show="create.online"><span class="part stamp">Password</span><input value="{lobby.password}" placeholder="If you want one" maxlength="24" action="lobby:password"/></div>
+    <div class="message">{create.says}</div>
+    <div class="message bad">{menu.message}</div>
+    <div class="ends">
+      <button action="menu:back">Back</button>
+      <button class="go stamp" action="create:go">Create lobby</button>
     </div>
   </div>
 </div>
@@ -85,18 +118,19 @@
 <div class="shade" show="join">
   <div id="join" class="window">
     <div class="title">
-      <span class="stamp">Join a friend</span>
+      <span class="stamp">Join a game</span>
       <div class="stripes"></div>
       <button action="menu:back">×</button>
     </div>
-    <div class="message">Pick a battle on your network, or a lobby online</div>
+    <div class="line"><span class="part stamp">Your name</span><input id="nick" value="{nick}" placeholder="Type your name" maxlength="16" action="lobby:name"/></div>
+    <div class="message">Pick a lobby. You join as a spectator, and the host gives you a place</div>
     <div id="found">
       <button repeat="found" class="mod" enabled="open" action="join:found {n}"><b class="does">{name}</b><span class="small">{detail}</span><span class="small">{where}</span></button>
       <div class="small" show="!found">Looking for battles...</div>
     </div>
     <div class="message bad" show="silent.online">The online service isn't answering, so only your own network is listed</div>
     <div class="message">Not in the list? Type the lobby's name, or your friend's address</div>
-    <input name="address" placeholder="Lobby name" maxlength="60"/>
+    <input id="find" name="address" placeholder="Lobby name" maxlength="60"/>
     <input id="secret" name="password" placeholder="Password, if it has one" maxlength="24"/>
     <div class="message">{menu.message}</div>
     <div class="ends">

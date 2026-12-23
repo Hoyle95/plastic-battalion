@@ -145,10 +145,10 @@ impl Screen {
                 bar(1.0, site.built as f32 / plan.ticks as f32, work);
             } else if site.rising {
                 bar(1.0, site.extra as f32 / site.price() as f32, work);
-            } else if site.queue > 0 && site.army == battle.side {
+            } else if site.queue > 0 && (battle.watching || site.army == battle.side) {
                 bar(1.0, site.progress as f32 / site.line[0].ticks() as f32, plastic);
             }
-            if site.hurt() && !site.doomed && site.army == battle.side {
+            if site.hurt() && !site.doomed && (battle.watching || site.army == battle.side) {
                 let dot = (3.0 * s).round().max(1.0);
                 let rows = if site.rising || site.queue > 0 { 2.0 } else { 1.0 };
                 let corner = [(p[0] * size.0 as f32 - dot * 6.0).round(), low[1] - rows * (tall + rim * 2.0) - dot * 12.0];
@@ -218,8 +218,16 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     let side = battle.side as usize;
     let board = &battle.board;
     values.flag("match", battle.based);
-    values.rows("counts", 2);
-    if battle.based {
+    let armies: Vec<usize> = (0..sim::ARMIES).filter(|a| board.sites.iter().any(|s| s.army as usize == *a)).collect();
+    values.rows("counts", if battle.watching { armies.len() } else { 2 });
+    if battle.watching {
+        for (i, &army) in armies.iter().enumerate() {
+            let name = NAMES[battle.colors[army] as usize];
+            values.put("counts", i, "kind", format_args!("{name}"));
+            values.put("counts", i, "name", format_args!("{name}, {} plastic", board.plastic[army]));
+            values.put("counts", i, "value", format_args!("{}", board.count[army]));
+        }
+    } else if battle.based {
         for (i, (name, kind)) in [("plastic", "plastic"), ("army", "army")].into_iter().enumerate() {
             values.put("counts", i, "kind", format_args!("{kind}"));
             values.put("counts", i, "name", format_args!("{name}"));
@@ -310,8 +318,8 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
             }
         }
     }
-    values.rows("builds", if battle.based { MENU.len() } else { 0 });
-    for (n, (make, action)) in MENU.into_iter().enumerate().filter(|_| battle.based) {
+    values.rows("builds", if battle.based && !battle.watching { MENU.len() } else { 0 });
+    for (n, (make, action)) in MENU.into_iter().enumerate().filter(|_| battle.based && !battle.watching) {
         let plan = make.plan();
         let open = board.tier[side] >= make.tier();
         values.put("builds", n, "action", format_args!("{action}"));
@@ -344,6 +352,10 @@ fn stopped(site: &Site, trucks: usize, battle: &Battle, crew: usize) -> String {
 }
 
 fn say(values: &mut Values, battle: &Battle, command: &Command) {
+    if battle.watching {
+        values.set("message.state", format_args!(""));
+        return values.set("message", format_args!("Move the camera to look around, or click the map"));
+    }
     let own = |s: &&Site| s.alive() && s.army == battle.side && (s.doomed || s.hurt());
     let bad = command.site(battle).filter(|_| battle.based && command.placing().is_none()).filter(own);
     values.set("message.state", format_args!("{}", if bad.is_some() { "warn" } else { "" }));
