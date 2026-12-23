@@ -261,7 +261,7 @@ fn same_match_every_time() {
     let (a, b) = (play(6000), play(6000));
     println!("match {:#x}, {:?}", a.checksum(), a.board().count);
     assert_eq!(a.checksum(), b.checksum());
-    assert_eq!(a.checksum(), 0x11be4d791579097b);
+    assert_eq!(a.checksum(), 0x401797293504e569);
 }
 
 #[test]

@@ -20,6 +20,7 @@ pub enum Page {
 pub enum Choice {
     Start,
     Restart,
+    Pause,
     Host,
     Join(String),
     Measure,
@@ -36,6 +37,7 @@ pub struct Menu {
     pub page: Page,
     pub playing: bool,
     pub linked: bool,
+    pub pause: &'static str,
     pub waiting: bool,
     pub message: String,
     pub address: String,
@@ -49,7 +51,7 @@ pub struct Menu {
 }
 
 const TITLE: [(&str, &str); 5] = [("Play", "menu:play"), ("Join a friend", "menu:join"), ("Benchmark", "menu:benchmark"), ("Settings", "menu:settings"), ("Quit", "menu:quit")];
-const PAUSE: [(&str, &str); 5] = [("Carry on", "menu:back"), ("Start again", "menu:restart"), ("Settings", "menu:settings"), ("Leave the battle", "menu:leave"), ("Quit", "menu:quit")];
+const PAUSE: [(&str, &str); 6] = [("Carry on", "menu:back"), ("Start again", "menu:restart"), ("", "menu:pause"), ("Settings", "menu:settings"), ("Leave the battle", "menu:leave"), ("Quit", "menu:quit")];
 const SEATS: [&str; 5] = ["empty", "easy", "normal", "hard", "friend"];
 const NORMAL: usize = 2;
 const FRIEND: usize = 4;
@@ -64,6 +66,7 @@ impl Menu {
             page: if open { Page::Main } else { Page::Shut },
             playing: !open,
             linked: false,
+            pause: "",
             waiting: false,
             message: String::new(),
             address: String::new(),
@@ -168,6 +171,7 @@ impl Menu {
                 "menu:join" if calling => self.turn(Page::Join),
                 "menu:benchmark" if calling => self.turn(Page::Benchmark),
                 "menu:restart" if self.playing && !self.linked => choice = Some(Choice::Restart),
+                "menu:pause" if self.playing && self.linked => choice = Some(Choice::Pause),
                 "menu:leave" if self.playing => choice = Some(Choice::Leave),
                 "lobby:start" if self.page == Page::Lobby && !self.friend() && self.ready() => choice = Some(Choice::Start),
                 "lobby:seat" => {
@@ -253,11 +257,11 @@ impl Menu {
         values.flag("join", page == Page::Join);
         values.flag("benchmark", page == Page::Benchmark);
         values.set("menu.kind", format_args!("{}", if self.playing { "pause" } else { "front" }));
-        let rows = if self.playing { &PAUSE } else { &TITLE };
-        let rows = || rows.iter().filter(|r| !self.linked || r.1 != "menu:restart");
+        let rows = if self.playing { &PAUSE[..] } else { &TITLE };
+        let rows = || rows.iter().filter(|r| r.1 != if self.linked { "menu:restart" } else { "menu:pause" });
         values.rows("menu", rows().count());
         for (i, (name, action)) in rows().enumerate() {
-            values.put("menu", i, "name", format_args!("{name}"));
+            values.put("menu", i, "name", format_args!("{}", if name.is_empty() { self.pause } else { name }));
             values.put("menu", i, "action", format_args!("{action}"));
             values.put("menu", i, "state", format_args!("{}", if i == 0 { "first" } else { "" }));
         }
@@ -395,6 +399,7 @@ mod tests {
         (menu.page, menu.linked) = (Page::Main, true);
         show(&menu, &mut screen);
         assert_eq!(screen.ui.values.list("menu").unwrap().1, PAUSE.len() - 1);
+        assert_eq!(click(&mut menu, &mut screen, "menu:pause"), Some(Choice::Pause));
         menu.linked = false;
         assert_eq!(click(&mut menu, &mut screen, "menu:restart"), Some(Choice::Restart));
     }

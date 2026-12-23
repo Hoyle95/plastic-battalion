@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 24680;
 const DELAYS: RangeInclusive<u32> = 2..=8;
-const HELLO: &[u8; 8] = b"PLASTIC6";
+const HELLO: &[u8; 8] = b"PLASTIC7";
 const LARGEST: usize = 1 << 18;
 const MOST_ORDERS: usize = 64;
 const AHEAD: usize = 64;
@@ -17,6 +17,8 @@ const SLACK: u128 = 35;
 const PATIENCE: Duration = Duration::from_secs(8);
 const LATE: Duration = Duration::from_millis(700);
 const GONE: Duration = Duration::from_secs(20);
+const ASK: Duration = Duration::from_secs(30);
+const REMIND: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Match {
@@ -161,12 +163,19 @@ pub fn decode(data: &[u8], army: u8) -> Option<Turn> {
     r.0.is_empty().then_some(Turn { tick, check, orders })
 }
 
+enum Message {
+    Turn(Turn),
+    Pause(bool),
+}
+
 pub struct Link {
     pub side: u8,
     delay: u32,
     heard: Instant,
     send: Sender<Vec<u8>>,
-    receive: Receiver<Turn>,
+    receive: Receiver<Message>,
+    votes: [bool; 2],
+    told: Instant,
     mine: VecDeque<Turn>,
     theirs: VecDeque<Turn>,
     sums: VecDeque<(u32, u64)>,
@@ -200,15 +209,19 @@ fn start(stream: TcpStream, side: u8, delay: u32) -> std::io::Result<Link> {
             if reader.read_exact(&mut data).is_err() {
                 break;
             }
-            let Some(turn) = decode(&data, 1 - side) else { break };
-            if deliver.send(turn).is_err() {
+            let message = match data[..] {
+                [vote] => Some(Message::Pause(vote == 1)),
+                _ => decode(&data, 1 - side).map(Message::Turn),
+            };
+            let Some(message) = message else { break };
+            if deliver.send(message).is_err() {
                 break;
             }
         }
         let _ = reader.shutdown(std::net::Shutdown::Both);
     });
     let empty = || (0..delay).map(|tick| Turn { tick, ..Default::default() }).collect();
-    Ok(Link { side, delay, heard: Instant::now(), send, receive, mine: empty(), theirs: empty(), sums: VecDeque::new(), checks: Vec::new(), trouble: None })
+    Ok(Link { side, delay, heard: Instant::now(), send, receive, votes: [false; 2], told: Instant::now(), mine: empty(), theirs: empty(), sums: VecDeque::new(), checks: Vec::new(), trouble: None })
 }
 
 impl Link {
@@ -228,16 +241,43 @@ impl Link {
     }
 
     pub fn late(&self) -> bool {
-        self.theirs.is_empty() && self.heard.elapsed() > LATE
+        !self.paused() && self.theirs.is_empty() && self.heard.elapsed() > LATE
     }
 
-    pub fn orders(&mut self, tick: u32) -> Option<Vec<Order>> {
+    pub fn votes(&self) -> [bool; 2] {
+        self.votes
+    }
+
+    pub fn paused(&self) -> bool {
+        self.votes == [true; 2] && self.trouble.is_none()
+    }
+
+    pub fn vote(&mut self) {
+        self.votes = if self.paused() { [false; 2] } else { [!self.votes[0], self.votes[1]] };
+        self.tell();
+    }
+
+    fn tell(&mut self) {
+        self.told = Instant::now();
+        let _ = self.send.send(vec![1, 0, 0, 0, self.votes[0] as u8]);
+    }
+
+    pub fn listen(&mut self) {
         loop {
             match self.receive.try_recv() {
-                Ok(turn) => {
+                Ok(message) => {
                     self.heard = Instant::now();
-                    self.checks.extend(turn.check);
-                    self.theirs.push_back(turn);
+                    match message {
+                        Message::Turn(turn) => {
+                            self.checks.extend(turn.check);
+                            self.theirs.push_back(turn);
+                        }
+                        Message::Pause(false) if self.paused() => {
+                            self.votes = [false; 2];
+                            self.tell();
+                        }
+                        Message::Pause(vote) => self.votes[1] = vote,
+                    }
                 }
                 Err(TryRecvError::Empty) => {
                     if self.theirs.is_empty() && self.heard.elapsed() > GONE {
@@ -252,6 +292,18 @@ impl Link {
                     break;
                 }
             }
+        }
+        if self.paused() && self.told.elapsed() > REMIND {
+            self.tell();
+        } else if self.votes == [true, false] && self.told.elapsed() > ASK {
+            self.vote();
+        }
+    }
+
+    pub fn orders(&mut self, tick: u32) -> Option<Vec<Order>> {
+        self.listen();
+        if self.paused() {
+            return None;
         }
         let sums = &self.sums;
         let mut differ = false;
@@ -500,6 +552,55 @@ mod tests {
         assert!(a.late() && a.orders(3).is_none() && a.trouble.is_none());
         a.heard -= GONE;
         assert!(a.orders(3).is_none() && a.trouble.unwrap().contains("stopped answering"));
+    }
+
+    fn settle(a: &mut Link, b: &mut Link) {
+        for _ in 0..4 {
+            std::thread::sleep(Duration::from_millis(20));
+            a.listen();
+            b.listen();
+        }
+    }
+
+    #[test]
+    fn both_have_to_agree_to_a_pause() {
+        let (mut a, mut b) = pair();
+        a.vote();
+        settle(&mut a, &mut b);
+        assert!(!a.paused() && !b.paused() && b.votes() == [false, true]);
+        assert!(a.orders(0).is_some() && b.orders(0).is_some());
+        b.vote();
+        settle(&mut a, &mut b);
+        assert!(a.paused() && b.paused() && a.orders(1).is_none() && b.orders(1).is_none());
+        a.heard -= LATE * 2;
+        assert!(!a.late());
+        b.vote();
+        settle(&mut a, &mut b);
+        assert!(a.votes() == [false; 2] && b.votes() == [false; 2]);
+        assert!(a.orders(1).is_some() && b.orders(1).is_some());
+    }
+
+    #[test]
+    fn a_pause_nobody_answers_is_dropped() {
+        let (mut a, mut b) = pair();
+        a.vote();
+        settle(&mut a, &mut b);
+        a.told -= ASK * 2;
+        settle(&mut a, &mut b);
+        assert!(a.votes() == [false; 2] && b.votes() == [false; 2]);
+    }
+
+    #[test]
+    fn a_frozen_friend_is_noticed_in_a_pause() {
+        let (mut a, mut b) = pair();
+        a.vote();
+        b.vote();
+        settle(&mut a, &mut b);
+        assert!(a.paused());
+        a.theirs.clear();
+        a.heard -= GONE * 2;
+        a.listen();
+        assert!(!a.paused() && a.trouble.is_some());
     }
 
     #[test]

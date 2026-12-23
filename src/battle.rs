@@ -157,12 +157,19 @@ impl Battle {
         self.working = true;
     }
 
+    pub fn paused(&self) -> bool {
+        self.link.as_ref().is_some_and(|l| l.paused())
+    }
+
     pub fn trouble(&self) -> Option<&'static str> {
         self.link.as_ref().and_then(|l| l.trouble)
     }
 
     pub fn update(&mut self, dt: f32) {
-        if self.trouble().is_some() {
+        if let Some(link) = &mut self.link {
+            link.listen();
+        }
+        if self.trouble().is_some() || self.paused() {
             return;
         }
         self.clock = (self.clock + dt).min(TICK * 4.0);

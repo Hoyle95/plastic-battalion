@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 const RATE: i32 = 48000;
+const USUAL: i32 = 80;
 const VOICES: usize = 44;
 const LOOPS: usize = 3;
 const BLOCK: usize = 512;
@@ -235,7 +236,7 @@ pub struct Sound {
 impl Sound {
     pub fn new(on: bool, tape: Option<String>, place: Option<PathBuf>) -> Sound {
         let saved = place.as_ref().and_then(|p| std::fs::read_to_string(p.join("settings.txt")).ok()).unwrap_or_default();
-        let volume = setting(&saved, "volume").and_then(|v| v.parse().ok()).unwrap_or(80).clamp(0, 100);
+        let volume = setting(&saved, "volume").and_then(|v| v.parse().ok()).unwrap_or(USUAL).clamp(0, 100);
         let mute = setting(&saved, "sound") == Some("off");
         let music = setting(&saved, "music") != Some("off");
         let mut sound = Sound { mixer: None, stream: std::ptr::null_mut(), tape: tape.map(|t| (t.into(), Vec::new())), place, volume, mute, music, random: 0x1234_5677, seen: (0, 0, 0, false), built: Vec::new() };
@@ -276,8 +277,15 @@ impl Sound {
         }
     }
 
+    pub fn off(&self) -> bool {
+        self.mute || self.volume == 0
+    }
+
     pub fn silence(&mut self) {
-        self.mute = !self.mute;
+        self.mute = !self.off();
+        if !self.mute && self.volume == 0 {
+            self.volume = USUAL;
+        }
         self.keep();
     }
 
@@ -299,7 +307,7 @@ impl Sound {
     }
 
     pub fn says(&self) -> String {
-        if self.mute || self.volume == 0 { "Sound: off".into() } else { format!("Sound: {}%", self.volume) }
+        if self.off() { "Sound: off".into() } else { format!("Sound: {}%", self.volume) }
     }
 
     fn chance(&mut self) -> f32 {

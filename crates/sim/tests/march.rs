@@ -38,7 +38,7 @@ fn same_result_every_time() {
     let sums = [march(1000, 400).checksum(), march(1000, 400).checksum()];
     assert_eq!(sums[0], sums[1]);
     println!("checksum {:#x}", sums[0]);
-    assert_eq!(sums[0], 0x19147decf38da30b);
+    assert_eq!(sums[0], 0xb1c0e9cb61ff51d1);
 }
 
 #[test]
@@ -73,11 +73,11 @@ fn soldiers_keep_apart() {
 fn an_ordered_army_arrives() {
     let world = march(400, 1000);
     let goal = [60 * ONE, 20 * ONE];
-    let near = (0..world.len()).filter(|i| i / 48 % 2 == 0).filter(|&i| {
+    let near = (0..world.len()).filter(|&i| world.army(i) == 0).filter(|&i| {
         let p = world.positions()[i];
         (p[0] - goal[0]).abs() < 40 * ONE && (p[1] - goal[1]).abs() < 40 * ONE
     });
-    let army = (0..world.len()).filter(|i| i / 48 % 2 == 0).count();
+    let army = (0..world.len()).filter(|&i| world.army(i) == 0).count();
     assert!(near.count() * 100 >= army * 97);
 }
 
@@ -99,7 +99,7 @@ fn same_battle_every_time() {
     let (a, b) = (war(1200), war(1200));
     assert_eq!(a.checksum(), b.checksum());
     println!("battle {:#x}, left {} and {}", a.checksum(), living(&a, 0), living(&a, 1));
-    assert_eq!(a.checksum(), 0x2844809551bd9eaf);
+    assert_eq!(a.checksum(), 0x25b860a67697518e);
 }
 
 #[test]

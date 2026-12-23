@@ -368,6 +368,18 @@ fn run() -> Result<(), String> {
         }
         let over = battle.trouble().is_some() || battle.won().is_some();
         input.again &= over && menu.playing;
+        menu.pause = "";
+        if let Some(link) = battle.link.as_mut().filter(|_| !over) {
+            if input.pause || choice == Some(Choice::Pause) {
+                link.vote();
+            }
+            menu.pause = match link.votes() {
+                [false, false] => "Ask to pause",
+                [true, false] => "Stop asking",
+                [false, true] => "Agree to pause",
+                [true, true] => "End the pause",
+            };
+        }
         if battle.link.is_some() {
             wanted = None;
         }
@@ -456,7 +468,7 @@ fn run() -> Result<(), String> {
             battle = Battle::new(Setup::new(CROWD, BACKDROP), scene, battle.version + 1, None);
         }
         let covered = settings.open || menu.open();
-        let flow = if (settings.open || menu.open() && menu.playing) && battle.link.is_none() { 0.0 } else { dt };
+        let flow = if (settings.open || menu.open() && menu.playing) && battle.link.is_none() || battle.paused() { 0.0 } else { dt };
         battle.update(flow);
         for event in std::mem::take(&mut battle.events) {
             effects.take(event, &battle);
@@ -521,6 +533,8 @@ fn run() -> Result<(), String> {
             values.put("help", i, "key", format_args!("{}", keys.first(*key)));
         }
         values.set("help.keys", format_args!("{}", keys.first(Deed::Keys)));
+        values.set("pause", format_args!("{}", menu.pause));
+        values.set("pause.state", format_args!("{}", if matches!(menu.pause, "Agree to pause" | "End the pause") { "on" } else { "" }));
         settings.show(values, &keys);
         menu.show(values, &mods, &keys, settings.open || benchmark.is_some());
         banner.clear();
@@ -536,6 +550,9 @@ fn run() -> Result<(), String> {
                 _ if won == Some(true) => banner.extend([("big", "You won!".into()), ("", press("play again"))]),
                 _ if won.is_some() => banner.extend([("big", "You lost".into()), ("", press("play again"))]),
                 Some(trouble) => banner.extend([("", trouble.to_string()), ("", press("carry on alone"))]),
+                _ if battle.paused() => banner.extend([("big", "Paused".into()), ("", "Either of you can end the pause".into())]),
+                _ if menu.pause == "Agree to pause" => banner.push(("", "Your friend wants to pause".into())),
+                _ if menu.pause == "Stop asking" => banner.push(("", "You asked to pause. Waiting for your friend to agree".into())),
                 _ if battle.link.as_ref().is_some_and(|l| l.late()) => banner.push(("", "Waiting for your friend".into())),
                 _ if battle.based && !battle.board.stands(battle.side) => banner.push(("", "Your base is gone, but your team fights on".into())),
                 _ if battle.link.is_some() => banner.push(("", format!("You are the {army} army"))),
@@ -550,10 +567,11 @@ fn run() -> Result<(), String> {
         values.flag("banner", !banner.is_empty());
         panel::show(values, &battle, &command, &keys, alive);
         values.set("sound.volume", format_args!("{}", sound.volume));
-        values.set("sound.state", format_args!("{}", if sound.mute { "off" } else { "" }));
-        values.set("sound.button", format_args!("{}", if sound.mute { "Sound on" } else { "Mute" }));
+        values.set("sound.state", format_args!("{}", if sound.off() { "off" } else { "" }));
+        values.set("sound.button", format_args!("{}", if sound.off() { "Muted" } else { "Mute" }));
+        values.flag("silent", sound.off());
         values.set("music.state", format_args!("{}", if sound.music { "" } else { "off" }));
-        values.set("music.button", format_args!("{}", if sound.music { "Music off" } else { "Music on" }));
+        values.set("music.button", format_args!("{}", if sound.music { "Mute" } else { "Muted" }));
         values.rows("graphics", LOOKS.len());
         for (n, name) in LOOKS.iter().enumerate() {
             values.put("graphics", n, "n", format_args!("{n}"));

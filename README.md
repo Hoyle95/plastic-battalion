@@ -67,7 +67,7 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 - Choose soldiers: left click one, or drag a box around them. Hold Shift to add more, or Shift and click one to leave them out
 - Choose every soldier of the same kind in view: double click one
 - Choose the whole army: Ctrl and A
-- Send them: right click. They keep marching, and shoot at what is in front of them
+- Send them: right click. They stop to shoot at enemy soldiers and vehicles in their way. Send them away from the enemy and they keep running
 - Attack: right click an enemy, or hold Ctrl and right click the table. They stop to fight whoever they meet on the way
 - Build: click a button at the bottom or press Z, X, C, V or B, then click near your base. Hold Shift to place more than one
 - Upgrade: click your headquarters, then press J
@@ -85,7 +85,7 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 - Sound: - and = change the volume, and M turns it off or on. It is in Settings too
 - Change the keys: press K, or click "Change keys" on the right or in Settings. These are the keys the game starts with
 - Hide everything on the screen, for a clear view: Alt and Z. Press it again, or Esc, to bring it back
-- F1 all the keys, F2 screenshot, F3 stats, F11 full screen, Ctrl and F2 vsync, Ctrl and F3 benchmark (from the menu), Home resets the view, F4 goes back to the built-in look, Esc opens the menu
+- F1 all the keys, F2 screenshot, F3 stats, F11 full screen, Ctrl and F2 vsync, Ctrl and F3 benchmark (from the menu), Home resets the view, F4 goes back to the built-in look, Esc opens the menu, Pause asks a friend for a pause
 
 Keys you change are saved in `keys.txt`, in `%APPDATA%\Plastic Battalion` on Windows and `~/.local/share/Plastic Battalion` on Linux. It is plain text, so you can edit it (then start the game again) or give it to a friend. Delete it to go back to the usual keys.
 
