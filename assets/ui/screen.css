@@ -81,6 +81,7 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 #line { display: flex; gap: 7px; }
 #work .panel { appearance: none; background: var(--well); border: 1px solid; border-color: #14170f #78826a #78826a #14170f; padding: 5px 10px; }
 #says { min-width: 330px; flex-grow: 1; color: #c9d3a0; }
+#says.warn { background: #7a2a1b; color: #ffffff; }
 #chosen { display: flex; align-items: center; gap: 12px; }
 .meter { width: 150px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); padding: 1px; }
 .health { height: 9px; background: var(--good); }

@@ -76,7 +76,7 @@ void piece(uint id)
     if (item.scale <= 0.0)
         return;
     uint figure = item.kind & 255;
-    item.kind = (item.kind >> 8 & 3) | (item.kind & 0xffff0000) | (figure > SHARD ? 24 : 8);
+    item.kind = (item.kind >> 8 & 3) | (figure > SHARD ? item.kind & 0xfffffc00 : 0) | (figure > SHARD ? 24 : 8);
     uint slot = push.globals.prop_count + BUCKET + id;
     push.instances[slot] = item;
     if (figure >= HOSE && figure < TOWER)

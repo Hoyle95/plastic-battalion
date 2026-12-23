@@ -1,10 +1,10 @@
-use crate::base::{Job, Truck};
+use crate::base::Job;
 use crate::*;
 
 const FLAME: i64 = 9 * ONE as i64;
 const NEAR_BY: i64 = 18 * ONE as i64;
 const WALL: i32 = 9 * ONE;
-const ALARM: i64 = 32 * ONE as i64;
+pub const ALARM: i64 = 32 * ONE as i64;
 const SCORCH: u64 = 5;
 const CROWD: usize = 2;
 const CALM: u32 = 60;
@@ -191,30 +191,53 @@ impl World {
             return i < self.position.len() && self.alive[i] && self.foes(self.army_of[i], army);
         }
         let n = (prey & !SITE) as usize;
-        self.base.board.sites.get(n).is_some_and(|s| s.alive() && self.foes(s.army, army)) || self.base.board.meltable(n, army)
+        self.base.board.sites.get(n).is_some_and(|s| s.alive() && (self.foes(s.army, army) || s.army == army && s.doomed))
     }
 
     pub(crate) fn ignite(&mut self, army: u8, units: &[u16], prey: u16) {
+        let n = (prey & !SITE) as usize;
+        if prey & SITE != 0 && self.base.board.sites.get(n).is_some_and(|s| s.army == army && s.alive()) {
+            return self.condemn(army, units, n);
+        }
         if !self.fuel(prey, army) {
             return;
         }
-        let mut crew: Vec<u16> = self.base.trucks.iter().map(|t| t.unit).filter(|u| units.contains(u)).collect();
-        if units.is_empty() {
-            let busy = |t: &&mut Truck| t.prey == prey && self.army_of[t.unit as usize] == army;
-            let mut stopped = false;
-            for t in self.base.trucks.iter_mut().filter(busy) {
-                (t.job, t.prey, t.flame, t.since) = (Job::Look, ALONE, None, 20);
-                self.target[t.unit as usize] = ALONE;
-                stopped = true;
-            }
-            if stopped {
-                return;
-            }
-            let at = self.base.board.sites.get((prey & !SITE) as usize).map_or([0; 2], |s| s.at);
-            let own = self.base.trucks.iter().filter(|t| self.army_of[t.unit as usize] == army && t.job != Job::Burning);
-            crew.extend(own.min_by_key(|t| (t.work.is_some(), self.away(t.unit as usize, at), t.unit)).map(|t| t.unit));
+        self.scald(units, prey);
+    }
+
+    fn condemn(&mut self, army: u8, units: &[u16], n: usize) {
+        let site = self.base.board.sites[n];
+        if site.doomed && units.is_empty() {
+            return self.spare(n);
         }
-        for t in self.base.trucks.iter_mut().filter(|t| crew.contains(&t.unit)) {
+        if !site.doomed && !self.base.board.meltable(n, army) {
+            return;
+        }
+        if site.unfinished() && site.paid == 0 {
+            let queue: i32 = site.line[..site.queue as usize].iter().map(|k| k.cost()).sum();
+            self.base.board.plastic[army as usize] += queue;
+            let site = &mut self.base.board.sites[n];
+            (site.health, site.queue) = (0, 0);
+            return self.rebuild();
+        }
+        self.base.board.sites[n].doomed = true;
+        self.scald(units, n as u16 | SITE);
+        if units.is_empty() {
+            self.appoint(army, site.at);
+        }
+    }
+
+    pub(crate) fn spare(&mut self, n: usize) {
+        self.base.board.sites[n].doomed = false;
+        let (prey, army) = (n as u16 | SITE, self.base.board.sites[n].army);
+        for t in self.base.trucks.iter_mut().filter(|t| t.prey == prey && self.army_of[t.unit as usize] == army) {
+            (t.job, t.prey, t.flame, t.since) = (Job::Look, ALONE, None, 20);
+            self.target[t.unit as usize] = ALONE;
+        }
+    }
+
+    pub(crate) fn scald(&mut self, units: &[u16], prey: u16) {
+        for t in self.base.trucks.iter_mut().filter(|t| units.contains(&t.unit)) {
             (t.job, t.prey, t.bidden, t.work, t.flame, t.since) = (Job::Burning, prey, true, None, None, 1000);
         }
     }

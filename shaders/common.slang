@@ -200,27 +200,6 @@ float3 pull(uint index, Vertex v, float3 p, bool way)
     return o;
 }
 
-float3 mould(Instance i, float3 local)
-{
-    if (i.kind >> 16 != 0)
-        local.y = min(local.y, float(i.kind >> 16) * 0.01);
-    return local;
-}
-
-float3 place(Instance i, float3 local)
-{
-    local = mould(i, local);
-    return i.position + rotate(i.rotation, local * i.scale);
-}
-
-float3 stand(uint index, Instance i, Vertex v)
-{
-    precise float3 local = vertex_local(v);
-    if (posed(i))
-        local = pull(index, v, local, false);
-    precise float3 world = place(i, local);
-    return world;
-}
 
 float grain(float2 pixel)
 {
@@ -251,6 +230,58 @@ float value_noise(float3 p)
     float4 c = lerp(a, b, f.z);
     float2 d = lerp(c.xz, c.yw, f.x);
     return lerp(d.x, d.y, f.y);
+}
+
+uint damage(Instance i)
+{
+    return i.kind >> 10 & 3;
+}
+
+float broken(Instance i, float2 at)
+{
+    uint stage = damage(i);
+    float side = float(i.kind >> 12 & 15);
+    float tall = float(i.kind >> 16) * 0.01;
+    float seed = hash(i.position.xz);
+    uint bites = stage == 1 ? 1 : stage == 2 ? 2 : 4;
+    float top = tall + 2.0;
+    for (uint n = 0; n < bites; n++)
+    {
+        float turn = 0.785398 + 1.570796 * (floor(seed * 4.0) + float(n * 2 + n / 2));
+        float2 center = float2(cos(turn), sin(turn)) * side * 1.25;
+        float own = frac(seed * 7.0 + n * 0.37);
+        float reach = side * (0.42 + 0.1 * stage + 0.2 * own);
+        float floor_at = tall * (0.82 - 0.18 * stage + 0.16 * own);
+        top = min(top, floor_at + max(length(at - center) - reach, 0.0) * 3.2);
+    }
+    float rough = (value_noise(float3(at * 1.6, seed * 40.0)) - 0.5) * 1.5 + (value_noise(float3(at * 4.6, seed * 90.0)) - 0.5) * 0.5;
+    return max(top + rough, 0.5);
+}
+
+float3 mould(Instance i, float3 local)
+{
+    if (i.kind >> 16 != 0)
+    {
+        local.y = min(local.y, float(i.kind >> 16) * 0.01);
+        if (damage(i) != 0)
+            local.y = min(local.y, broken(i, local.xz));
+    }
+    return local;
+}
+
+float3 place(Instance i, float3 local)
+{
+    local = mould(i, local);
+    return i.position + rotate(i.rotation, local * i.scale);
+}
+
+float3 stand(uint index, Instance i, Vertex v)
+{
+    precise float3 local = vertex_local(v);
+    if (posed(i))
+        local = pull(index, v, local, false);
+    precise float3 world = place(i, local);
+    return world;
 }
 
 float3 squeeze(float3 c)

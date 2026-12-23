@@ -45,7 +45,7 @@
       <div class="meter"><div class="health {site.state}" width="{site.part}"></div></div>
       <span class="small">{site.health} of {site.most}</span>
     </div>
-    <div id="says" class="panel">{message}</div>
+    <div id="says" class="panel {message.state}">{message}</div>
     </div>
     <div id="builds" show="match">
       <button repeat="builds" class="crate {state}" action="{action}" enabled="able">

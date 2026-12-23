@@ -4,7 +4,7 @@ use crate::colors::NAMES;
 use crate::command::Command;
 use crate::keys::{Deed, Keys};
 use kit::math::vec3;
-use sim::{Duty, FALLEN, HALF_X, HALF_Z, Make, ONE};
+use sim::{Duty, FALLEN, HALF_X, HALF_Z, Make, ONE, Site};
 use ui::font::Font;
 use ui::picture::Store;
 use ui::{Hit, Quad, Ui, Values};
@@ -21,6 +21,20 @@ pub const ICONS: &[u8] = include_bytes!("../assets/ui/icons.png");
 pub const LETTERS: &[u8] = include_bytes!("../assets/ui/pixel.png");
 const SETTINGS: &str = include_str!("../assets/ui/settings.html");
 const MENUS: &str = concat!(include_str!("../assets/ui/menu.html"), "\n", include_str!("../assets/ui/lobby.html"));
+const WRENCH: [&str; 12] = [
+    "..kkkkkkkk..",
+    ".kkykkkkykk.",
+    "kkyykkkkyykk",
+    "kkyyykkyyykk",
+    "kkkyyyyyykkk",
+    "kkkkyyyykkkk",
+    "kkkkkyykkkkk",
+    "kkkkkyykkkkk",
+    "kkkkkyykkkkk",
+    "kkkkyyyykkkk",
+    ".kkkyyyykkk.",
+    "..kkkkkkkk..",
+];
 const HEIGHTS: [f32; 5] = [13.0, 6.0, 7.5, 11.8, 11.5];
 
 pub enum Press {
@@ -106,7 +120,7 @@ impl Screen {
 
     pub fn bars(&mut self, size: (u32, u32), battle: &Battle, command: &Command, camera: &Camera) {
         let s = self.ui.scale();
-        let [dark, good, bad, work, plastic] = ["--dark", "--good", "--bad", "--work", "--plastic"].map(|n| self.ui.color(n));
+        let [dark, good, bad, work, plastic, white] = ["--dark", "--good", "--bad", "--work", "--plastic", "--view"].map(|n| self.ui.color(n));
         for (n, site) in battle.board.sites.iter().enumerate().filter(|(_, s)| s.alive()) {
             let plan = site.make.plan();
             let picked = command.picked_site() == Some(n as u16);
@@ -133,6 +147,21 @@ impl Screen {
                 bar(1.0, site.extra as f32 / site.price() as f32, work);
             } else if site.queue > 0 && site.army == battle.side {
                 bar(1.0, site.progress as f32 / site.line[0].ticks() as f32, plastic);
+            }
+            if site.hurt() && !site.doomed && site.army == battle.side {
+                let dot = (3.0 * s).round().max(1.0);
+                let rows = if site.rising || site.queue > 0 { 2.0 } else { 1.0 };
+                let corner = [(p[0] * size.0 as f32 - dot * 6.0).round(), low[1] - rows * (tall + rim * 2.0) - dot * 12.0];
+                for (y, line) in WRENCH.iter().enumerate() {
+                    let mut from = 0;
+                    for run in line.as_bytes().chunk_by(|a, b| a == b) {
+                        let color = if run[0] == b'k' { bad } else { white };
+                        if run[0] != b'.' {
+                            self.under.push(Quad::fill([corner[0] + from as f32 * dot, corner[1] + y as f32 * dot], [run.len() as f32 * dot, dot], 0.0, color));
+                        }
+                        from += run.len();
+                    }
+                }
             }
         }
     }
@@ -219,13 +248,12 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     say(values, battle, command);
 
     let trucks = battle.picked().iter().filter(|&&u| battle.truck(u as usize)).count();
-    let open = site.is_some_and(|s| s.unfinished());
-    let trains = site.filter(|s| s.ready()).map_or(&[][..], |s| s.make.trains());
-    let rises = site.is_some_and(|s| s.ready() && s.level < s.make.top() && !s.rising && s.melted == 0);
+    let trains = site.filter(|s| !s.doomed).map_or(&[][..], |s| s.make.trains());
+    let rises = site.is_some_and(|s| s.ready() && s.level < s.make.top() && !s.rising && !s.doomed);
     let guard = site.and_then(|s| s.guard);
-    let undo = site.is_some_and(|s| s.ready() && (s.queue > 0 || s.rising));
+    let undo = site.is_some_and(|s| !s.doomed && (s.queue > 0 || s.rising));
     let melts = command.picked_site().is_some_and(|n| board.meltable(n as usize, battle.side));
-    values.rows("commands", site.map_or(if trucks > 0 { 2 } else { 0 }, |_| open as usize + trains.len() + rises as usize + guard.is_some() as usize + undo as usize + melts as usize));
+    values.rows("commands", site.map_or(if trucks > 0 { 2 } else { 0 }, |_| trains.len() + rises as usize + guard.is_some() as usize + undo as usize + melts as usize));
     let mut count = 0;
     let mut put = |action: &str, key: &str, name: &str, picture: &str, detail: std::fmt::Arguments, able: bool, on: bool| {
         values.put("commands", count, "action", format_args!("{action}"));
@@ -241,9 +269,6 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     let barracks = board.sites.iter().any(|s| s.army == battle.side && s.make == Make::Barracks && s.ready());
     match site {
         Some(site) => {
-            if open {
-                put("cancel", keys.first(Deed::Undo), "Cancel", "cancel", format_args!("{} plastic back", site.paid), true, false);
-            }
             for (n, kind) in trains.iter().enumerate() {
                 let open = board.tier[side] >= kind.tier();
                 let able = open && plastic >= kind.cost() && (site.queue as usize) < sim::QUEUE;
@@ -267,8 +292,8 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
                 put("cancel", keys.first(Deed::Undo), "Cancel", "cancel", detail, true, false);
             }
             if melts {
-                let on = command.picked_site().is_some_and(|n| battle.melting(n) > 0);
-                let detail = if on { "on".to_string() } else { format!("{} plastic back", site.paid / 2) };
+                let on = site.doomed;
+                let detail = if on { "marked".to_string() } else { format!("{} plastic back", site.paid / 2) };
                 put("melt", keys.first(Deed::Melt), "Melt down", "melt down", format_args!("{detail}"), true, on);
             }
         }
@@ -295,7 +320,34 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     }
 }
 
+fn stopped(site: &Site, trucks: usize, battle: &Battle, crew: usize) -> String {
+    let work = |doing: &str| match crew {
+        0 => "Waiting for a truck set to Build".to_string(),
+        1 => format!("1 truck {doing}"),
+        n => format!("{n} trucks {doing}"),
+    };
+    let makes = !site.make.trains().is_empty();
+    if site.doomed {
+        let stop = if makes { "Marked to melt down, so it makes nothing" } else { "Marked to melt down" };
+        return format!("{stop}. {}", work("melting"));
+    }
+    let stop = match makes {
+        true if site.make == Make::Quarters && trucks == 0 => "Damaged. It can make one truck to repair it",
+        true => "Damaged, so it makes nothing until repaired",
+        false => "Damaged",
+    };
+    format!("{stop}. {}", if battle.besieged(site) { "Enemies are too close to repair it".to_string() } else { work("repairing") })
+}
+
 fn say(values: &mut Values, battle: &Battle, command: &Command) {
+    let own = |s: &&Site| s.alive() && s.army == battle.side && (s.doomed || s.hurt());
+    let bad = command.site(battle).filter(|_| battle.based && command.placing().is_none()).filter(own);
+    values.set("message.state", format_args!("{}", if bad.is_some() { "warn" } else { "" }));
+    if let Some((site, n)) = bad.zip(command.picked_site()) {
+        let crew = if site.doomed { battle.melting(n) } else { battle.board.hoses.iter().filter(|h| h.work == Some(n)).count() };
+        let trucks = battle.board.hoses.iter().filter(|h| battle.units[h.unit as usize].army & 127 == battle.side).count();
+        return values.set("message", format_args!("{}", stopped(site, trucks, battle, crew)));
+    }
     let count = battle.count();
     if !battle.based {
         return match count {
@@ -308,13 +360,12 @@ fn say(values: &mut Values, battle: &Battle, command: &Command) {
         return values.set("message", format_args!("Click near your base to place the {}. Esc to stop", make.plan().name));
     }
     if let Some(site) = command.site(battle) {
-        let crew = command.picked_site().map_or(0, |n| battle.melting(n));
-        if crew > 0 {
-            return values.set("message", format_args!("Melting down, trucks at work: {crew}. The pool holds {} plastic", site.paid / 2));
-        }
         let more = match site.make {
             _ if site.unfinished() => {
                 let (paid, cost) = (site.paid, site.make.plan().cost);
+                if site.queue > 0 {
+                    return values.set("message", format_args!("{paid} of {cost} plastic. {} waiting until it is built", site.queue));
+                }
                 return match battle.board.hoses.iter().filter(|h| h.work == command.picked_site()).count() {
                     0 => values.set("message", format_args!("{paid} of {cost} plastic. Waiting for a truck set to Build")),
                     1 => values.set("message", format_args!("{paid} of {cost} plastic, 1 truck building")),
