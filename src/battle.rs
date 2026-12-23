@@ -245,6 +245,12 @@ impl Battle {
         self.board.hoses.iter().filter(|h| h.prey == Some(site | sim::SITE) && self.units[h.unit as usize].army & 127 == self.side).count()
     }
 
+    pub fn besieged(&self, site: &sim::Site) -> bool {
+        let at = site.at.map(|v| v as f32 / sim::ONE as f32);
+        let reach = sim::ALARM as f32 / sim::ONE as f32;
+        self.units.iter().any(|u| u.figure != FALLEN && u.figure & 15 != 7 && self.foe(u.army) && (u.to[0] - at[0]).hypot(u.to[1] - at[1]) < reach)
+    }
+
     pub fn winner(&self) -> Option<u8> {
         if self.based {
             return self.board.over;

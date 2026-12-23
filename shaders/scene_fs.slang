@@ -170,6 +170,22 @@ float4 fragment_main(Varying v) : SV_Target
         albedo = lerp(albedo, albedo * 1.18 + 0.01, ridge * 0.6);
         float edge = saturate(baked * 1.6 - 0.75);
         albedo *= 0.86 + 0.2 * edge;
+        uint stage = (item.kind & 16) != 0 && item.kind >> 16 != 0 ? damage(item) : 0;
+        if (stage != 0)
+        {
+            float top = broken(item, p.xz);
+            float under = max(top - p.y, 0.0);
+            float raw = 1.0 - smoothstep(0.12, 0.3, under);
+            float2 slope = float2(broken(item, p.xz + float2(0.12, 0.0)), broken(item, p.xz + float2(0.0, 0.12))) - top;
+            n = normalize(lerp(n, rotate(item.rotation, normalize(float3(-slope.x, 0.12, -slope.y))), raw));
+            float cloud = value_noise(p * 0.55 + own) * 0.68 + value_noise(p * 2.4 + own) * 0.32;
+            float burnt = smoothstep(0.74 - 0.12 * stage, 0.92 - 0.12 * stage, cloud);
+            burnt = saturate(burnt + exp(-under * 0.9) * (0.45 + 0.6 * cloud));
+            float crack = 1.0 - smoothstep(0.004, 0.02 + fwidth(p.y) * 0.3, abs(value_noise(p * 0.9 + own * 2.0) - 0.5));
+            burnt = max(burnt, crack * (0.4 + 0.2 * stage));
+            albedo = lerp(albedo, albedo * 0.1 + 0.008, burnt * 0.78);
+            rough = lerp(rough, 0.75, burnt);
+        }
     }
     else if (team > 0.5)
     {

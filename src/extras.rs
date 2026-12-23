@@ -127,6 +127,8 @@ impl Screen {
                 values.put("bases", row, "deep", format_args!("{:.1}", real(plan.half[1] * 2)));
                 values.put("bases", row, "health", format_args!("{}", (s.health as i64 * 100 / s.most().max(1) as i64).clamp(0, 100)));
                 values.put("bases", row, "building", format_args!("{}", if s.unfinished() { "yes" } else { "" }));
+                values.put("bases", row, "damaged", format_args!("{}", if s.hurt() { "yes" } else { "" }));
+                values.put("bases", row, "melting", format_args!("{}", if s.doomed { "yes" } else { "" }));
                 let rally = s.rally.filter(|_| own);
                 values.put("bases", row, "rally", format_args!("{}", if rally.is_some() { "yes" } else { "" }));
                 let to = rally.unwrap_or(s.at).map(real);

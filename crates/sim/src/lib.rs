@@ -5,6 +5,7 @@ mod field;
 mod tower;
 
 pub use arms::Class;
+pub use burner::ALARM;
 pub use base::{ARMIES, Board, CAP, Duty, Flow, Gun, Hose, Kind, LOAD, MERGE, Make, OPEN, Pile, QUEUE, SCRAP, SITE, Site, Skill, Start, TANK, fits, walk, ways};
 pub use tower::{BEHIND, CLIMB, DECK};
 use base::Base;

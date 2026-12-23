@@ -126,19 +126,20 @@ fn building_uses_exactly_its_price() {
 }
 
 #[test]
-fn a_site_can_be_cancelled() {
+fn a_half_built_site_can_be_melted() {
     let mut world = begin([false; 2]);
     world.step(&[crew(&TRUCKS, barracks())]);
     while world.board().sites[2].paid < 60 {
         world.step(&[]);
     }
-    let (paid, before) = (world.board().sites[2].paid, world.board().plastic[0]);
     world.step(&[give(Act::Cancel { site: 2 })]);
-    assert!(!world.board().sites[2].alive());
-    assert!(world.board().plastic[0] >= before + paid - 6);
-    for _ in 0..200 {
+    assert!(world.board().sites[2].alive());
+    let paid = world.board().sites[2].paid;
+    world.step(&[give(Act::Burn { target: 2 | SITE })]);
+    for _ in 0..600 {
         world.step(&[]);
     }
+    assert!(!world.board().sites[2].alive() && world.board().sites[2].paid == paid);
     assert!(world.board().hoses.iter().all(|h| h.work.is_none()));
 }
 
@@ -284,7 +285,7 @@ fn same_match_every_time() {
     let (a, b) = (play(6000), play(6000));
     println!("match {:#x}, {:?}", a.checksum(), a.board().count);
     assert_eq!(a.checksum(), b.checksum());
-    assert_eq!(a.checksum(), 0x3026987d354b9df6);
+    assert_eq!(a.checksum(), 0xc59699855405a48);
 }
 
 #[test]
@@ -641,10 +642,115 @@ fn melting_can_be_stopped() {
     world.step(&[crew(&TRUCKS, barracks())]);
     until_ready(&mut world, 2);
     let burning = |w: &World| w.board().hoses.iter().filter(|h| h.prey == Some(2 | SITE)).count();
-    world.step(&[give(Act::Burn { target: 2 | SITE })]);
-    assert_eq!(burning(&world), 1);
-    world.step(&[give(Act::Burn { target: 2 | SITE })]);
-    assert_eq!(burning(&world), 0);
+    world.step(&[give(Act::Burn { target: 2 | SITE }), give(Act::Train { site: 2, pick: 0 })]);
+    assert!(world.board().sites[2].doomed && world.board().sites[2].queue == 0);
+    while world.board().sites[2].melted < 2000 {
+        world.step(&[]);
+        assert!((0..=2).contains(&burning(&world)));
+    }
+    world.step(&[give(Act::Burn { target: 2 | SITE }), give(Act::Train { site: 2, pick: 0 })]);
+    let count = world.board().count[0];
+    assert_eq!((burning(&world), world.board().sites[2].queue), (0, 1));
+    let mut mended = false;
+    for _ in 0..2000 {
+        let whole = !world.board().sites[2].hurt();
+        world.step(&[]);
+        assert!(whole || world.board().count[0] == count, "a damaged barracks made a soldier");
+        mended |= whole;
+    }
+    let site = world.board().sites[2];
+    assert!(mended && site.melted == 0 && site.health == 6000 && world.board().count[0] == count + 1);
+}
+
+fn hit(world: &mut World, site: usize, part: i32) {
+    let soldiers: Vec<u16> = (0..world.len()).filter(|&i| world.army(i) == 1 && world.kind(i) != Kind::Truck).map(|i| i as u16).collect();
+    let [x, z] = world.board().sites[site].at;
+    let most = world.board().sites[site].most();
+    world.step(&[Order { army: 1, units: soldiers.clone(), act: Act::Hunt { x, z } }]);
+    for _ in 0..12000 {
+        if world.board().sites[site].health <= most * part / 100 {
+            world.step(&[Order { army: 1, units: soldiers, act: Act::March { x: 118 * ONE, z: -34 * ONE } }]);
+            return;
+        }
+        world.step(&[]);
+    }
+    panic!("never hit: {:?}", world.board().sites[site]);
+}
+
+#[test]
+fn builders_repair_before_they_build() {
+    let start = Start { plastic: 3000, ..computers([false; 2]) };
+    let mut world = World::with_bases(&scenery(), &piles(), HOME, 5, start);
+    world.step(&[crew(&TRUCKS, barracks())]);
+    until_ready(&mut world, 2);
+    let soldiers: Vec<u16> = (0..12).collect();
+    world.step(&[crew(&soldiers, Act::March { x: -140 * ONE, z: -80 * ONE }), crew(&TRUCKS, Act::Duty { what: 0 }), give(Act::Train { site: 2, pick: 0 })]);
+    hit(&mut world, 2, 60);
+    let queue = world.board().sites[2].queue;
+    world.step(&[give(Act::Train { site: 2, pick: 0 })]);
+    let (count, health) = (world.board().count[0], world.board().sites[2].health);
+    for _ in 0..900 {
+        world.step(&[]);
+    }
+    let site = world.board().sites[2];
+    assert!(site.health <= health && site.queue == queue + 1 && world.board().count[0] <= count, "nobody was told to repair it");
+    world.step(&[crew(&TRUCKS[1..], Act::Halt), crew(&TRUCKS[..1], Act::Duty { what: 1 }), give(Act::Build { make: Make::Tower as u8, x: -130 * ONE, z: 60 * ONE })]);
+    let worth = |w: &World| w.board().plastic[0] + w.board().hoses.iter().filter(|h| TRUCKS.contains(&h.unit)).map(|h| h.load).sum::<i32>();
+    let (full, mut spent) = (worth(&world), 0);
+    while world.board().sites[2].hurt() {
+        world.step(&[]);
+        assert!(!world.board().sites[2].hurt() || world.board().sites[3].paid == 0);
+        spent = full - worth(&world);
+        assert!(spent < 400);
+    }
+    let lost = 6000 - site.health;
+    assert!(spent <= lost / 60 + 60, "{spent} plastic to repair {lost}");
+    until_ready(&mut world, 3);
+    let site = world.board().sites[2];
+    assert!(site.health == 6000 && site.paid == 200 && site.queue == 0);
+}
+
+#[test]
+fn units_can_be_queued_before_the_barracks_is_built() {
+    let mut world = begin([false; 2]);
+    world.step(&[crew(&TRUCKS, barracks())]);
+    world.step(&[give(Act::Train { site: 2, pick: 0 }), give(Act::Train { site: 2, pick: 0 })]);
+    assert_eq!((world.board().sites[2].queue, world.board().plastic[0] / 10), (2, 35));
+    let count = world.board().count[0];
+    while !world.board().sites[2].ready() {
+        assert_eq!((world.board().sites[2].progress, world.board().count[0]), (0, count));
+        world.step(&[]);
+    }
+    for _ in 0..120 {
+        world.step(&[]);
+    }
+    assert_eq!(world.board().count[0], count + 2);
+}
+
+#[test]
+fn a_damaged_headquarters_can_replace_the_last_truck() {
+    let mut world = begin([false; 2]);
+    let soldiers: Vec<u16> = (0..12).collect();
+    world.step(&[crew(&soldiers, Act::March { x: -140 * ONE, z: -80 * ONE }), crew(&TRUCKS, Act::March { x: 0, z: 60 * ONE })]);
+    let foes: Vec<u16> = (0..world.len()).filter(|&i| world.army(i) == 1).map(|i| i as u16).collect();
+    for t in 0..12000 {
+        let hunt = Order { army: 1, units: foes.clone(), act: Act::Hunt { x: 0, z: 60 * ONE } };
+        world.step(&if t % 400 == 399 { vec![hunt, crew(&TRUCKS, Act::Halt)] } else { Vec::new() });
+        if TRUCKS.iter().all(|&t| !world.alive(t as usize)) {
+            break;
+        }
+    }
+    let mut view = Vec::new();
+    world.view(&mut view);
+    assert!(TRUCKS.iter().all(|&t| !world.alive(t as usize)), "{:?} {:?}", TRUCKS.map(|t| view[t as usize].to), foes.iter().filter(|&&f| world.alive(f as usize)).map(|&f| view[f as usize].to).collect::<Vec<_>>());
+    hit(&mut world, 0, 90);
+    let count = world.board().count[0];
+    world.step(&[give(Act::Train { site: 0, pick: 0 }), give(Act::Train { site: 0, pick: 0 })]);
+    for _ in 0..400 {
+        world.step(&[]);
+    }
+    assert!(world.board().sites[0].hurt());
+    assert_eq!((world.board().count[0], world.board().sites[0].queue), (count + 1, 1), "one truck, and no more until it is repaired");
 }
 
 #[test]
@@ -755,7 +861,7 @@ fn buildings_that_are_gone_leave_room_for_more() {
         let site = world.board().sites.len() as u16;
         world.step(&[give(barracks())]);
         assert_eq!(world.board().sites.len(), site as usize + 1);
-        world.step(&[give(Act::Cancel { site })]);
+        world.step(&[give(Act::Burn { target: site | SITE })]);
         assert!(!world.board().sites[site as usize].alive());
     }
     assert!(world.board().plastic[0] >= 400);

@@ -21,6 +21,7 @@ const RUN: f32 = 1.3;
 const SPILLS: usize = 500;
 const MAX_PUFFS: usize = 700;
 const BUSY: usize = 1400;
+const SMOKE: [f32; 4] = [0.0, 0.0, 7.0, 16.0];
 const HAND: Vec3 = vec3(-0.5, 4.72, 0.72);
 const BARREL: Vec3 = vec3(-0.48, 4.1, 2.1);
 const TUBE: Vec3 = vec3(0.0, 2.55, 1.68);
@@ -298,7 +299,19 @@ impl Effects {
             if picked == Some(n as u16) {
                 self.chosen = [real(s.at[0]), real(s.at[1]), real(plan.half[0]).hypot(real(plan.half[1])) + 0.9];
             }
-            let mark = if picked == Some(n as u16) { 2 } else { 0 };
+            let part = (s.health + s.melted) as f32 / s.most() as f32;
+            let stage = if !s.ready() || part >= 0.75 { 0 } else if part >= 0.5 { 1 } else if part >= 0.25 { 2 } else { 3 };
+            let half = plan.half.map(real);
+            let whole = if s.make != Make::Tower && s.level > 1 { ANNEX_TALL } else { high };
+            let broken = |cut: u32| if stage > 0 && cut == 0 { ((whole + 0.5) * 100.0) as u32 } else { cut };
+            let (height, taller) = (broken(height), if s.level > 1 { broken(taller) } else { taller });
+            let mark = if picked == Some(n as u16) { 2 } else { 0 } | stage << 2 | (((half[0] + half[1]) * 0.5) as u32).min(15) << 4;
+            if self.chance().abs() < SMOKE[stage as usize] * dt {
+                let side = [self.chance(), self.chance()].map(|v| if v < 0.0 { -0.5 } else { 0.5 });
+                let at = vec3(real(s.at[0]) + side[0] * half[0], high * (0.95 - 0.2 * stage as f32), real(s.at[1]) + side[1] * half[1]);
+                let (drift, wide, life) = (self.scatter(1.6), 1.1 + 0.4 * self.chance(), 1.7 + 0.5 * self.chance());
+                self.puff(at, vec3(3.0, 9.0, 1.0) + drift, wide, life, if stage == 3 { 1.0 } else { 0.0 }, vec3(0.05, 0.05, 0.05));
+            }
             self.fixtures.push(Instance {
                 position: vec3(real(s.at[0]), 0.0, real(s.at[1])),
                 scale: 1.0,
@@ -326,7 +339,7 @@ impl Effects {
                     self.mounts[n] = now;
                     let kick = man.map_or(0.0, |u| ((u.figure >> 4) as f32 / 7.0).powi(2));
                     let rotation = Quat::axis_angle(Vec3::UP, now[0].atan2(now[1]));
-                    self.fixtures.push(Instance { position: house.position + vec3(0.0, UP_THERE, 0.0) + rotation.rotate(vec3(0.0, 0.0, -0.09 * kick)), rotation, kind: MOUNT | mark << 8, ..house });
+                    self.fixtures.push(Instance { position: house.position + vec3(0.0, UP_THERE, 0.0) + rotation.rotate(vec3(0.0, 0.0, -0.09 * kick)), rotation, kind: MOUNT | (mark & 3) << 8, ..house });
                 }
             } else if s.rising || s.level > 1 {
                 let house = *self.fixtures.last().unwrap();
@@ -353,22 +366,21 @@ impl Effects {
         self.strays.update(&self.obstacles, walkers.map(|(i, u)| (battle.place(i), if matches!(u.figure & 15, 7 | 8) { 3.4 } else { 0.9 })));
         self.strays.draw(&mut self.fixtures);
         self.point(battle);
-        for (n, trail) in &self.trails {
+        for (_, trail) in self.trails.iter().filter(|t| picked == Some(t.0)) {
             let end = *trail.last().unwrap();
             self.fixtures.push(Instance {
                 position: end,
                 scale: 1.0,
                 rotation: Quat::axis_angle(Vec3::UP, 0.35),
                 tint: battle.tints[battle.side as usize],
-                kind: FLAG | if picked == Some(*n) { 2 << 8 } else { 0 },
+                kind: FLAG | 2 << 8,
             });
-            let bright = if picked == Some(*n) { 1.0 } else { 0.45 };
             for (i, pair) in trail.windows(2).enumerate() {
                 let along = (i as f32 - self.march * 7.0).rem_euclid(3.0);
                 let fade = (1.0 - (along - 1.0).abs()).max(0.0);
                 if fade > 0.0 && self.sparks.len() < MAX_SPARKS {
                     let color = vec3(1.1, 2.1, 0.5);
-                    self.sparks.push(Spark { a: pair[0], width: 0.3, b: pair[1], strength: fade * bright, color, spare: 0.0 });
+                    self.sparks.push(Spark { a: pair[0], width: 0.3, b: pair[1], strength: fade, color, spare: 0.0 });
                 }
             }
         }
@@ -772,9 +784,16 @@ impl Effects {
                 }
                 let count = (half[0] * half[1] * 3.4) as usize;
                 self.noises.push((Noise::Crash, at, 1.0));
-                for _ in 0..3 {
-                    let c = self.scatter(0.6);
-                    self.blast(at + vec3(c.x * half[0], 2.0, c.z * half[1]), (s.army & 127) as usize, true, 1.3);
+                self.blast(at + vec3(0.0, 3.0, 0.0), (s.army & 127) as usize, true, 2.6);
+                for _ in 0..4 {
+                    let c = self.scatter(0.8);
+                    self.blast(at + vec3(c.x * half[0], 2.0, c.z * half[1]), (s.army & 127) as usize, true, 1.5);
+                }
+                for i in 0..26 {
+                    let c = self.scatter(0.5);
+                    let rise = vec3(c.x * 8.0, 9.0 + i as f32 * 1.1, c.z * 8.0);
+                    let (wide, life) = (2.0 + 0.8 * self.chance(), 2.0 + 0.7 * self.chance());
+                    self.puff(at + vec3(c.x * half[0], 2.0 + i as f32 * 0.25, c.z * half[1]), rise, wide, life, 1.0, vec3(0.06, 0.055, 0.05));
                 }
                 for _ in 0..count {
                     let c = self.scatter(1.0);

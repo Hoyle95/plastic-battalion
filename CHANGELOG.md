@@ -8,7 +8,11 @@ What changed in each version of Plastic Battalion, newest first.
 
 - A proper lobby for friends on the same network: up to four players, with computers in any other places. Everyone types a name and picks their own colour and team, there is a chat, and the battle starts when everyone is ready.
 - Battles on your network show up by themselves under Join a friend. You can still type an address.
-- Melt down a building you no longer want: click it, then Melt down (Delete). A truck burns it into a pool worth half its price, then trucks collect the pool. Press it again to stop. You can't melt your last building.
+- Melt down a building you no longer want, finished or not: click it, then Melt down (Delete). It stays marked, and trucks on Build burn it into a pool worth half of what was put in, then trucks collect the pool. Press it again to stop, and they repair it. You can't melt your last building.
+- Buildings show their damage: scorched at first, then broken corners and smoke, then a burning wreck. They go up in a big explosion when they are destroyed.
+- Trucks on Build repair damaged buildings, before they build anything new. A full repair costs half the building's price. They wait while enemy soldiers are close. A wrench floats over each of your buildings that needs repair.
+- A damaged building makes nothing until it is fully repaired, and neither does one marked to melt down. Click it and a red message says why, and what it is waiting for. A headquarters can still make one truck if you have none left.
+- Queue up soldiers, trucks and tanks while the building is still going up. They start when it is finished.
 - Trucks can fight with their burner. By themselves they only go for a soldier or two close by, and drive home from anything else: tanks, crowds, or shots from far away. Right click an enemy with trucks to attack anything, buildings too.
 - Towers have three levels, and need a soldier inside to shoot. Choose a soldier and right click the tower to send them up. Click the tower to upgrade it, or to make the soldier leave (Space).
   - **Level 1**, 80 plastic: a bare platform. The soldier has no cover, and the tower can only be damaged once it is empty.
@@ -18,9 +22,12 @@ What changed in each version of Plastic Battalion, newest first.
 - After a battle, everyone goes back to the lobby together for another.
 - If a friend leaves in the middle of a battle, a computer takes over their army and the battle goes on.
 - Pause a battle with friends: ask with the button on the screen, in the Esc menu or with the Pause key. It stops once more than half of you agree, and anyone can end it.
+- A log for when something goes wrong: `plastic-battalion-log.txt`, next to the game. It shows what the game was doing and which graphics card and driver you have, and nothing personal. Send it to us if the game crashes.
 
 ### Changed
 
+- The Cancel button on an unfinished building is gone: use Melt down instead. If nothing has been put into it yet, it just goes.
+- The flag that shows where new soldiers gather only appears while its building is selected.
 - Towers are new models, with the real soldier standing in them, and cost 80 plastic instead of 120. The computer has to send soldiers up and pay for upgrades too.
 - All seven soldiers are new models, with proper faces, hands, uniforms and kit. They hold their weapons properly, with a finger at the trigger.
 - The tank, the truck with its hoses and burner, every building, the flag, grenades, rockets, shells and broken bits are new models too.
@@ -50,6 +57,7 @@ What changed in each version of Plastic Battalion, newest first.
 - A mod with a very narrow text box or a gigantic scrolling panel no longer crashes the game.
 - You can keep building in a very long battle: buildings that were gone still counted towards the limit.
 - A battle paused by the Esc menu stays paused when you minimise the game, and the truck hoses go quiet.
+- The benchmark results are always saved next to the game, as it says.
 
 ## 0.6.0-pre-alpha (2026-12-23)
 

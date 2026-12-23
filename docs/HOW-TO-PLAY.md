@@ -39,13 +39,20 @@ An empty tower does nothing. Choose a soldier, then right click the tower to sen
 
 Click the tower to upgrade it, or to make the soldier leave.
 
+## Damaged buildings
+
+A wrench floats over a building that needs repair. **It makes nothing until it is fully repaired**, and neither does one marked to melt down. Click it to see what it is waiting for. With no trucks left, a damaged headquarters can still make one.
+
+You can queue units while a building is still going up. They start when it is finished.
+
 ## Trucks
 
 Each truck is set to **Collect** or **Build**, and starts on Collect.
 
 - **Build:** trucks fill up with plastic at your base and squirt it onto the building. Buildings go up in the order you placed them. If you run out of plastic, they fetch some and use it straight away. With nothing to build, they collect.
 - If no truck is on Build when you place something, the nearest one switches over.
-- **Melting down:** trucks can melt one of your own buildings into a pool worth half its price, then collect it. Your last building can't be melted.
+- **Repairs:** trucks on Build repair damaged buildings first, before anything new. A full repair costs half the building's price. They wait while enemy soldiers are close.
+- **Melting down:** mark one of your buildings with **Melt down**, and trucks on Build melt it into a pool worth half of what was put in, then collect it. Press it again to stop. Your last building can't be melted.
 - **Danger:** trucks run away by themselves, but burn a soldier who comes close.
 
 ## Playing with friends
@@ -108,8 +115,7 @@ These are the keys the game starts with. Press **K** to change them.
 | Upgrade the headquarters or a tower | Click it, then J |
 | Put a soldier in a tower | Choose the soldier, then right click the tower |
 | Make the soldier leave | Click the tower, then Space |
-| Cancel an unfinished building and get the plastic back | Click it, then G |
-| Melt down a building | Click it, then Delete. Or choose trucks, then Ctrl + right click it |
+| Melt down a building, finished or not | Click it, then Delete. Again to stop. Or choose trucks, then Ctrl + right click it |
 
 ### Making units
 
@@ -125,7 +131,7 @@ Click the building first. Hold Shift to make five.
 | Mortar | P |
 | Cancel one | G |
 
-To choose where new soldiers gather, click the barracks, then right click the table. A flag marks the place.
+To choose where new soldiers gather, click the barracks, then right click the table. A flag marks the place while the building is selected.
 
 ### Trucks
 
@@ -136,7 +142,7 @@ Choose the trucks first.
 | Set to Collect | N |
 | Set to Build | L |
 | Collect from a pile | Right click the pile |
-| Help with a building site | Right click the site |
+| Help build or repair | Right click the building |
 | Take their load home | Right click your headquarters |
 | Attack | Right click an enemy or an enemy building |
 
@@ -160,6 +166,8 @@ Choose the trucks first.
 | Play again after a battle | Enter |
 
 **Running slowly?** Turn **Shadows** down in Settings.
+
+**Did it crash?** Send us `plastic-battalion-log.txt`, next to the game. It lists your version of Windows or Linux, your graphics card and driver, and what the game was doing. It has no names, folders, chat or network addresses in it, and it never leaves your computer unless you send it. If you have started the game again since, send `plastic-battalion-log-before.txt`.
 
 **Want a huge battle?** The Benchmark page has battles without bases, with up to 5,000 soldiers.
 

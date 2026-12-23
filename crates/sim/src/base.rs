@@ -74,6 +74,8 @@ pub const MERGE: i32 = 4 * ONE;
 const RIPE: u64 = 50;
 const CREW: usize = 6;
 const WORTHWHILE: i32 = 10;
+const MENDING: u64 = 4;
+const MELTERS: usize = 2;
 const LOADING: u16 = 36;
 const GULP: i32 = 2;
 const UNLOADING: u16 = 16;
@@ -255,6 +257,7 @@ pub struct Site {
     pub rising: bool,
     pub extra: i32,
     pub melted: i32,
+    pub doomed: bool,
     asked: u32,
     pub progress: i32,
     pub rally: Option<[i32; 2]>,
@@ -294,14 +297,28 @@ impl Site {
 
     pub fn wants(&self) -> i32 {
         match self.rising {
+            _ if self.doomed => 0,
             _ if self.unfinished() => self.make.plan().cost - self.paid,
+            _ if self.hurt() => (self.most() - self.health + self.mend() - 1) / self.mend(),
             true if self.alive() => self.price() - self.extra,
             _ => 0,
         }
     }
 
     pub fn needy(&self) -> bool {
-        self.unfinished() || self.alive() && self.rising
+        !self.doomed && (self.unfinished() || self.hurt() || self.alive() && self.rising)
+    }
+
+    pub fn hurt(&self) -> bool {
+        self.ready() && self.health < self.most()
+    }
+
+    pub fn working(&self) -> bool {
+        self.ready() && !self.hurt() && !self.doomed
+    }
+
+    fn mend(&self) -> i32 {
+        (self.most() * 2 / self.paid.max(1)).max(1)
     }
 
     pub fn unfinished(&self) -> bool {
@@ -460,8 +477,8 @@ impl Board {
     }
 
     pub fn meltable(&self, n: usize, army: u8) -> bool {
-        let own = |s: &Site| s.army == army && s.ready();
-        self.sites.get(n).is_some_and(own) && self.sites.iter().filter(|s| own(s)).count() > 1
+        let other = |(m, s): (usize, &Site)| m != n && s.army == army && s.ready() && !s.doomed;
+        self.sites.get(n).is_some_and(|s| s.army == army && s.alive()) && self.sites.iter().enumerate().any(other)
     }
 
     pub fn stands(&self, army: u8) -> bool {
@@ -580,6 +597,7 @@ impl World {
                 rising: false,
                 extra: 0,
                 melted: 0,
+                doomed: false,
                 asked: 0,
                 progress: 0,
                 rally: None,
@@ -604,7 +622,7 @@ impl World {
         }
     }
 
-    fn rebuild(&mut self) {
+    pub(crate) fn rebuild(&mut self) {
         self.obstacles = blocks(&self.base.fixed, &self.base.board);
         self.ground = Ground::new(&self.obstacles);
         self.base.stale = (WAYPOINTS..self.fields.len()).rev().filter(|&f| self.users[f] > 0).collect();
@@ -707,6 +725,7 @@ impl World {
                     rising: false,
                     extra: 0,
                     melted: 0,
+                    doomed: false,
                     asked: self.tick as u32,
                     progress: 0,
                     rally: None,
@@ -753,6 +772,10 @@ impl World {
                     if t.job == Job::Parked || t.duty == Duty::Collect && t.work.is_some() {
                         (t.work, t.job, t.since) = (None, Job::Look, 20);
                     }
+                    let own = |prey: u16| prey != ALONE && prey & SITE != 0 && self.base.board.sites.get((prey & !SITE) as usize).is_some_and(|s| s.army == army);
+                    if t.duty == Duty::Collect && t.job == Job::Burning && own(t.prey) {
+                        (t.job, t.prey, t.flame, t.since) = (Job::Look, ALONE, None, 20);
+                    }
                 }
             }
             Act::Upgrade { site } => {
@@ -760,7 +783,7 @@ impl World {
                 let Some(n) = self.site(site, army).filter(|&n| self.base.board.sites[n].make != Make::Quarters || ready(Make::Barracks)) else { return };
                 let tier = self.base.board.tier[purse];
                 let site = &mut self.base.board.sites[n];
-                if !site.ready() || site.rising || !site.rises(tier) || site.melted > 0 {
+                if !site.ready() || site.rising || !site.rises(tier) || site.doomed {
                     return;
                 }
                 (site.rising, site.asked) = (true, self.tick as u32);
@@ -773,7 +796,7 @@ impl World {
                 let Some(n) = self.site(site, army) else { return };
                 let site = &mut self.base.board.sites[n];
                 let Some(&kind) = site.make.trains().get(pick as usize) else { return };
-                if tier >= kind.tier() && site.ready() && (site.queue as usize) < QUEUE && self.base.board.plastic[purse] >= kind.cost() {
+                if tier >= kind.tier() && !site.doomed && (site.queue as usize) < QUEUE && self.base.board.plastic[purse] >= kind.cost() {
                     site.line[site.queue as usize] = kind;
                     site.queue += 1;
                     self.base.board.plastic[purse] -= kind.cost();
@@ -782,12 +805,6 @@ impl World {
             Act::Cancel { site } => {
                 let Some(n) = self.site(site, army) else { return };
                 let site = &mut self.base.board.sites[n];
-                if site.unfinished() {
-                    site.health = 0;
-                    self.base.board.plastic[purse] += site.paid;
-                    self.rebuild();
-                    return;
-                }
                 if site.queue > 0 {
                     site.queue -= 1;
                     if site.queue == 0 {
@@ -1109,7 +1126,7 @@ impl World {
         }
     }
 
-    fn appoint(&mut self, army: u8, at: [i32; 2]) {
+    pub(crate) fn appoint(&mut self, army: u8, at: [i32; 2]) {
         let own = |t: &&mut Truck| self.army_of[t.unit as usize] == army;
         if self.base.trucks.iter_mut().filter(own).any(|t| t.duty == Duty::Build) {
             return;
@@ -1209,10 +1226,14 @@ impl World {
                 }
             }
             _ => {
+                let slow = (self.tick + i as u64).is_multiple_of(MENDING);
                 let site = &mut self.base.board.sites[n];
                 let plan = site.make.plan();
-                let gave = 1.min(load).min(site.wants());
-                if site.rising {
+                let gave = if site.hurt() && !slow { 0 } else { 1.min(load).min(site.wants()) };
+                if site.hurt() {
+                    site.health = (site.health + gave * site.mend()).min(site.most());
+                    site.melted = site.melted.min(site.most() - site.health);
+                } else if site.rising {
                     site.extra += gave;
                     let price = site.price();
                     if site.extra >= price {
@@ -1242,22 +1263,56 @@ impl World {
     }
 
     fn dispatch(&mut self, army: u8) {
-        let mut open: Vec<usize> = (0..self.base.board.sites.len()).filter(|&n| self.base.board.sites[n].army == army && self.base.board.sites[n].needy()).collect();
-        open.sort_by_key(|&n| (self.base.board.sites[n].asked, n));
+        for n in 0..self.base.board.sites.len() {
+            let site = self.base.board.sites[n];
+            if site.army != army || !site.alive() {
+                continue;
+            }
+            if site.doomed && !self.base.board.meltable(n, army) {
+                self.spare(n);
+            }
+            if site.hurt() && self.guarded(site.at, army) {
+                for t in self.base.trucks.iter_mut().filter(|t| t.work == Some(n)) {
+                    (t.work, t.job, t.since) = (None, Job::Look, 20);
+                }
+            }
+        }
+        let sites = &self.base.board.sites;
+        let calls = |s: &Site| s.army == army && s.alive() && (s.doomed || s.needy()) && !(s.hurt() && !s.doomed && self.guarded(s.at, army));
+        let mut open: Vec<usize> = (0..sites.len()).filter(|&n| calls(&sites[n])).collect();
+        let urgency = |s: &Site| if s.doomed { 1 } else if s.hurt() { 0 } else { 2 };
+        open.sort_by_key(|&n| (urgency(&sites[n]), sites[n].asked, n));
         for n in open {
-            let at = self.base.board.sites[n].at;
-            while self.short(n) > 0 && self.base.trucks.iter().filter(|t| t.work == Some(n)).count() < CREW {
+            let site = self.base.board.sites[n];
+            let (at, first) = (site.at, urgency(&site));
+            let prey = n as u16 | SITE;
+            loop {
+                let busy = self.base.trucks.iter().filter(|t| t.work == Some(n) || site.doomed && t.prey == prey && self.army_of[t.unit as usize] == army).count();
+                let enough = match first {
+                    0 => busy >= CREW.min(((site.wants() + TANK - 1) / TANK) as usize),
+                    1 => busy >= MELTERS,
+                    _ => busy >= CREW || self.short(n) <= 0,
+                };
+                if enough {
+                    break;
+                }
                 let pick = (0..self.base.trucks.len()).filter(|&k| {
                     let t = &self.base.trucks[k];
-                    t.duty == Duty::Build && self.army_of[t.unit as usize] == army && t.work.is_none() && !matches!(t.job, Job::Parked | Job::Unloading(_) | Job::Burning | Job::Fleeing)
+                    let free = t.work.is_none_or(|w| first < 2 && urgency(&self.base.board.sites[w]) == 2);
+                    t.duty == Duty::Build && self.army_of[t.unit as usize] == army && free && !matches!(t.job, Job::Parked | Job::Unloading(_) | Job::Burning | Job::Fleeing)
                 });
                 let best = pick.min_by_key(|&k| {
-                    let p = self.position[self.base.trucks[k].unit as usize];
-                    (length((p[0] - at[0]) as i64, (p[1] - at[1]) as i64), k)
+                    let t = &self.base.trucks[k];
+                    let p = self.position[t.unit as usize];
+                    (t.work.is_some(), length((p[0] - at[0]) as i64, (p[1] - at[1]) as i64), k)
                 });
                 let Some(k) = best else { break };
                 let unit = self.base.trucks[k].unit;
-                self.assign(&[unit], n);
+                if site.doomed {
+                    self.scald(&[unit], prey);
+                } else {
+                    self.assign(&[unit], n);
+                }
             }
         }
     }
@@ -1281,10 +1336,8 @@ impl World {
             if site.make == Make::Quarters && site.built >= plan.ticks && self.tick.is_multiple_of(10) {
                 self.base.board.plastic[site.army as usize] += 1;
             }
-            if site.built < plan.ticks {
-                continue;
-            }
-            if site.queue == 0 {
+            let rescue = site.make == Make::Quarters && site.ready() && !site.doomed && !self.base.trucks.iter().any(|t| self.army_of[t.unit as usize] == site.army);
+            if site.queue == 0 || !site.working() && !rescue {
                 continue;
             }
             let kind = site.line[0];
@@ -1340,7 +1393,7 @@ impl World {
         }
         let minutes = self.tick / 1200;
         let idle = sites.iter().any(|s| s.army == army && s.ready() && s.make == Make::Garage && s.queue == 0);
-        for (n, s) in sites.iter().enumerate().filter(|(_, s)| s.army == army && s.ready()) {
+        for (n, s) in sites.iter().enumerate().filter(|(_, s)| s.army == army && (s.working() || s.ready() && trucks == 0)) {
             let site = n as u16;
             match s.make {
                 Make::Quarters if trucks + coming < level.trucks.0 + (minutes as usize / level.trucks.1).min(level.trucks.2) && s.queue < 2 => self.command(&Order { army, units: Vec::new(), act: Act::Train { site, pick: 0 } }),
@@ -1550,6 +1603,7 @@ impl World {
             add(s.built);
             add(s.paid);
             add(s.extra + s.level as i32 * 1000);
+            add(s.melted * 2 + s.doomed as i32);
             add(s.queue as i32 * 1000 + s.progress);
             add(s.guard.map_or(-1, |u| u as i32) * 256 + s.climb as i32 * 2 + s.leaving as i32);
         }

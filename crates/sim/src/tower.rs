@@ -27,7 +27,7 @@ impl Site {
     }
 
     pub fn welcomes(&self) -> bool {
-        self.make == Make::Tower && self.ready() && self.guard.is_none() && self.melted == 0
+        self.make == Make::Tower && self.ready() && self.guard.is_none() && !self.doomed
     }
 
     fn foot(&self) -> [i32; 2] {
