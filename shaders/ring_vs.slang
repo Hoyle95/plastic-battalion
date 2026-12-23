@@ -15,7 +15,7 @@ RingVarying vertex_main(uint id : SV_VulkanVertexID, uint index : SV_VulkanInsta
     {
         if (g.marker_age < 1.0)
             radius = lerp(6.0, 1.6, sqrt(g.marker_age));
-        o.shape = float2(0.16, 1.0 - g.marker_age * g.marker_age);
+        o.shape = float2(0.16, (1.0 - g.marker_age * g.marker_age) * (g.marker_kind > 0.0 ? -1.0 : 1.0));
     }
     else
     {

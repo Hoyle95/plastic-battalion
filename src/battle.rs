@@ -1,17 +1,22 @@
-use sim::{Obstacle, Order, TICKS_PER_SECOND, UnitView, World};
+use crate::net::Link;
+use sim::{Event, FALLEN, Obstacle, Order, Rules, TICKS_PER_SECOND, UnitView, World};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 const TICK: f32 = 1.0 / TICKS_PER_SECOND as f32;
+pub const SEED: u64 = 20261222;
 
 struct Work {
+    events: Vec<Event>,
     space: Vec<UnitView>,
     orders: Vec<Order>,
 }
 
 struct Done {
+    events: Vec<Event>,
     units: Vec<UnitView>,
     orders: Vec<Order>,
     cost: f32,
+    check: Option<(u32, u64)>,
 }
 
 pub struct Battle {
@@ -20,53 +25,126 @@ pub struct Battle {
     orders: Vec<Order>,
     chosen: Vec<bool>,
     pub units: Vec<UnitView>,
+    pub events: Vec<Event>,
     pub version: u64,
     pub cost: f32,
     clock: f32,
+    pub link: Option<Link>,
+    pub side: u8,
+    tick: u32,
+    planned: u32,
+    working: bool,
+    check: Option<(u32, u64)>,
+    spare: Option<(Vec<UnitView>, Vec<Order>, Vec<Event>)>,
 }
 
 impl Battle {
-    pub fn new(count: usize, obstacles: &[Obstacle], version: u64, roam: [bool; 2]) -> Battle {
+    pub fn new(count: usize, obstacles: &[Obstacle], version: u64, rules: Rules, seed: u64, link: Option<Link>) -> Battle {
         let (send, work) = channel::<Work>();
         let (finish, receive) = channel::<Done>();
-        let mut world = World::new(count, obstacles, 20261222, roam);
+        let mut world = World::new(count, obstacles, seed, rules);
         let mut units = Vec::with_capacity(count);
         world.view(&mut units);
         std::thread::spawn(move || {
-            while let Ok(Work { space: mut units, mut orders }) = work.recv() {
+            let mut tick = 0;
+            while let Ok(Work { space: mut units, mut orders, mut events }) = work.recv() {
                 let start = std::time::Instant::now();
                 world.step(&orders);
                 world.view(&mut units);
                 orders.clear();
+                events.clear();
+                events.extend_from_slice(world.events());
+                let check = (tick % 20 == 0).then(|| (tick, world.checksum()));
+                tick += 1;
                 let cost = start.elapsed().as_secs_f32() * 1000.0;
-                if finish.send(Done { units, orders, cost }).is_err() {
+                if finish.send(Done { units, orders, events, cost, check }).is_err() {
                     break;
                 }
             }
         });
-        let _ = send.send(Work { space: Vec::with_capacity(count), orders: Vec::with_capacity(8) });
-        Battle { send, receive, orders: Vec::with_capacity(8), chosen: vec![false; count], units, version, cost: 0.0, clock: 0.0 }
+        let side = link.as_ref().map_or(0, |l| l.side);
+        let mut battle = Battle {
+            send,
+            receive,
+            orders: Vec::with_capacity(8),
+            chosen: vec![false; count],
+            units,
+            events: Vec::new(),
+            version,
+            cost: 0.0,
+            clock: 0.0,
+            link,
+            side,
+            tick: 0,
+            planned: 0,
+            working: false,
+            check: None,
+            spare: Some((Vec::with_capacity(count), Vec::with_capacity(8), Vec::new())),
+        };
+        battle.dispatch();
+        battle
     }
 
     pub fn order(&mut self, order: Order) {
         self.orders.push(order);
     }
 
+    fn dispatch(&mut self) {
+        let next = match &mut self.link {
+            None => None,
+            Some(link) => {
+                if self.planned == self.tick {
+                    link.plan(self.tick, std::mem::take(&mut self.orders), self.check.take());
+                    self.planned += 1;
+                }
+                match link.orders(self.tick) {
+                    Some(orders) => Some(orders),
+                    None => return,
+                }
+            }
+        };
+        let Some((space, empty, events)) = self.spare.take() else { return };
+        let orders = next.unwrap_or_else(|| std::mem::replace(&mut self.orders, empty));
+        let _ = self.send.send(Work { space, orders, events });
+        self.tick += 1;
+        self.working = true;
+    }
+
+    pub fn trouble(&self) -> Option<&'static str> {
+        self.link.as_ref().and_then(|l| l.trouble)
+    }
+
     pub fn update(&mut self, dt: f32) {
+        if self.trouble().is_some() {
+            return;
+        }
         self.clock = (self.clock + dt).min(TICK * 4.0);
         while self.clock >= TICK {
+            if !self.working {
+                self.dispatch();
+                if !self.working {
+                    self.clock = TICK;
+                    return;
+                }
+            }
             let Ok(done) = self.receive.recv() else { return };
+            self.working = false;
             self.clock -= TICK;
+            self.events.extend_from_slice(&done.events);
             self.cost += (done.cost - self.cost) * 0.1;
+            if done.check.is_some() {
+                self.check = done.check;
+            }
             let space = std::mem::replace(&mut self.units, done.units);
-            let orders = std::mem::replace(&mut self.orders, done.orders);
-            let _ = self.send.send(Work { space, orders });
+            self.spare = Some((space, done.orders, done.events));
             self.mark();
+            self.dispatch();
         }
     }
 
     fn mark(&mut self) {
-        for (u, chosen) in self.units.iter_mut().zip(&self.chosen) {
+        for (u, chosen) in self.units.iter_mut().zip(&mut self.chosen) {
+            *chosen &= u.figure != FALLEN;
             u.army = u.army & 127 | (*chosen as u8) << 7;
         }
         self.version += 1;
@@ -87,6 +165,10 @@ impl Battle {
         self.mark();
     }
 
+    pub fn living(&self, army: u8) -> usize {
+        self.units.iter().filter(|u| u.army & 127 == army && u.figure != FALLEN).count()
+    }
+
     pub fn chosen(&self, unit: u16) -> bool {
         self.chosen[unit as usize]
     }
@@ -105,6 +187,6 @@ impl Battle {
     }
 
     pub fn blend(&self) -> f32 {
-        self.clock / TICK
+        (self.clock / TICK).min(1.0)
     }
 }

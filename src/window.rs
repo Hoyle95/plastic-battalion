@@ -26,6 +26,13 @@ pub struct Input {
     pub shift: bool,
     pub everyone: bool,
     pub halt: bool,
+    pub hunt: bool,
+    pub again: bool,
+    pub host: bool,
+    pub join: bool,
+    pub cancel: bool,
+    pub typed: String,
+    pub erase: usize,
     pub group: Option<(usize, bool)>,
 }
 
@@ -95,6 +102,30 @@ impl Window {
         unsafe { SDL_Delay(30) };
     }
 
+    unsafe fn typing(key: &SDL_KeyboardEvent, typed: &mut String) {
+        if key.scancode == SDL_SCANCODE_V && (key.r#mod & SDL_KMOD_CTRL).0 != 0 {
+            unsafe {
+                let text = SDL_GetClipboardText();
+                if !text.is_null() {
+                    typed.extend(CStr::from_ptr(text).to_string_lossy().chars().take(60).filter(|c| c.is_ascii_graphic()));
+                    SDL_free(text.cast());
+                }
+            }
+            return;
+        }
+        let pad = [
+            SDL_SCANCODE_KP_0, SDL_SCANCODE_KP_1, SDL_SCANCODE_KP_2, SDL_SCANCODE_KP_3, SDL_SCANCODE_KP_4,
+            SDL_SCANCODE_KP_5, SDL_SCANCODE_KP_6, SDL_SCANCODE_KP_7, SDL_SCANCODE_KP_8, SDL_SCANCODE_KP_9,
+        ];
+        if let Some(n) = pad.iter().position(|p| *p == key.scancode) {
+            typed.push((b'0' + n as u8) as char);
+        } else if key.scancode == SDL_SCANCODE_KP_PERIOD {
+            typed.push('.');
+        } else if let Some(c) = char::from_u32(key.key.0).filter(|c| c.is_ascii_digit() || *c == '.') {
+            typed.push(c);
+        }
+    }
+
     pub fn pretend(&self, act: &str, x: f32, y: f32) {
         unsafe {
             let (mut w, mut h) = (1, 1);
@@ -128,6 +159,7 @@ impl Window {
                     let name = std::ffi::CString::new(code).unwrap_or_default();
                     event.key.r#type = SDL_EVENT_KEY_DOWN;
                     event.key.scancode = SDL_GetScancodeFromName(name.as_ptr());
+                    event.key.key = SDL_GetKeyFromScancode(event.key.scancode, SDL_KMOD_NONE, false);
                     event.key.r#mod = held;
                 }
             }
@@ -164,8 +196,13 @@ impl Window {
                     SDL_EVENT_MOUSE_BUTTON_UP if event.button.button as i32 == SDL_BUTTON_LEFT as i32 => {
                         input.release = Some(at(event.button.x, event.button.y));
                     }
-                    SDL_EVENT_KEY_DOWN if !event.key.repeat => match event.key.scancode {
-                        SDL_SCANCODE_ESCAPE => input.quit = true,
+                    SDL_EVENT_KEY_DOWN if event.key.scancode == SDL_SCANCODE_BACKSPACE => input.erase += 1,
+                    SDL_EVENT_KEY_DOWN if !event.key.repeat => {
+                        Self::typing(&event.key, &mut input.typed);
+                        match event.key.scancode {
+                        SDL_SCANCODE_ESCAPE => input.cancel = true,
+                        SDL_SCANCODE_F9 => input.host = true,
+                        SDL_SCANCODE_F10 => input.join = true,
                         SDL_SCANCODE_F1 => input.stats = true,
                         SDL_SCANCODE_F2 => input.vsync = true,
                         SDL_SCANCODE_F3 => input.benchmark = true,
@@ -174,6 +211,7 @@ impl Window {
                         SDL_SCANCODE_F6 => input.army = Some(1),
                         SDL_SCANCODE_F7 => input.army = Some(2),
                         SDL_SCANCODE_F8 => input.army = Some(3),
+                        SDL_SCANCODE_RETURN => input.again = true,
                         SDL_SCANCODE_H => input.halt = true,
                         SDL_SCANCODE_A if (event.key.r#mod & SDL_KMOD_CTRL).0 != 0 => input.everyone = true,
                         code if (SDL_SCANCODE_1.0..=SDL_SCANCODE_9.0).contains(&code.0) => {
@@ -183,7 +221,8 @@ impl Window {
                         SDL_SCANCODE_F12 => input.screenshot = true,
                         SDL_SCANCODE_HOME => input.reset = true,
                         _ => {}
-                    },
+                    }
+                    }
                     _ => {}
                 }
             }
@@ -195,7 +234,8 @@ impl Window {
             input.tilt = held(SDL_SCANCODE_R, SDL_SCANCODE_R) - held(SDL_SCANCODE_F, SDL_SCANCODE_F);
             input.shift = (SDL_GetModState() & SDL_KMOD_SHIFT).0 != 0;
             input.fast = input.shift;
-            if (SDL_GetModState() & SDL_KMOD_CTRL).0 != 0 {
+            input.hunt = (SDL_GetModState() & SDL_KMOD_CTRL).0 != 0;
+            if input.hunt {
                 input.pan = [0.0; 2];
             }
         }

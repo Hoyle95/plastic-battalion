@@ -20,9 +20,10 @@ pub enum Model {
     Mug,
 }
 
-pub const FIGURES: usize = 2;
+pub const FIGURES: usize = 8;
+pub const SOLDIERS: usize = 2;
 pub const FIRST_FIGURE: usize = 5;
-pub const MESHES: [&[u8]; 7] = [
+pub const MESHES: [&[u8]; 13] = [
     include_bytes!("../assets/meshes/table.mesh"),
     include_bytes!("../assets/meshes/book.mesh"),
     include_bytes!("../assets/meshes/block.mesh"),
@@ -30,6 +31,12 @@ pub const MESHES: [&[u8]; 7] = [
     include_bytes!("../assets/meshes/mug.mesh"),
     include_bytes!("../assets/meshes/rifleman.mesh"),
     include_bytes!("../assets/meshes/charger.mesh"),
+    include_bytes!("../assets/meshes/rifleman_legs.mesh"),
+    include_bytes!("../assets/meshes/rifleman_chest.mesh"),
+    include_bytes!("../assets/meshes/rifleman_head.mesh"),
+    include_bytes!("../assets/meshes/charger_legs.mesh"),
+    include_bytes!("../assets/meshes/charger_chest.mesh"),
+    include_bytes!("../assets/meshes/charger_head.mesh"),
 ];
 
 const WHITE: Vec3 = vec3(1.0, 1.0, 1.0);

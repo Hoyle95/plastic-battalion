@@ -251,3 +251,50 @@ impl Model for Soldier {
         (vec3(-1.4, -0.08, -1.65), vec3(1.4, 4.85, 2.7))
     }
 }
+
+#[derive(Clone, Copy)]
+pub enum Part {
+    Legs,
+    Chest,
+    Head,
+}
+
+pub struct Broken {
+    pub whole: Soldier,
+    pub part: Part,
+}
+
+impl Broken {
+    fn waist(p: Vec3) -> f32 {
+        p.y - 2.68 - noise(vec3(p.x * 3.1, 1.0, p.z * 3.1)) * 0.13
+    }
+
+    fn skull(&self, p: Vec3) -> f32 {
+        let neck = 3.86 + noise(vec3(p.x * 5.0, 4.0, p.z * 5.0)) * 0.07 - p.y;
+        smax((p - self.whole.head.from(Vec3::ZERO) - vec3(0.0, 0.05, 0.0)).length() - 0.57, neck, 0.02)
+    }
+}
+
+impl Model for Broken {
+    fn distance(&self, p: Vec3) -> f32 {
+        let d = self.whole.distance(p);
+        match self.part {
+            Part::Legs => smax(d, Self::waist(p), 0.03),
+            Part::Chest => smax(smax(d, -Self::waist(p), 0.03), -self.skull(p), 0.03),
+            Part::Head => smax(d, self.skull(p), 0.03),
+        }
+    }
+
+    fn paint(&self, p: Vec3) -> (u32, Paint) {
+        self.whole.paint(p)
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        let c = self.whole.head.from(Vec3::ZERO);
+        match self.part {
+            Part::Legs => (vec3(-1.4, -0.08, -1.65), vec3(1.4, 2.95, 1.8)),
+            Part::Chest => (vec3(-1.4, 2.45, -1.0), vec3(0.9, 4.4, 2.7)),
+            Part::Head => (c - vec3(0.68, 0.55, 0.68), c + vec3(0.68, 0.68, 0.68)),
+        }
+    }
+}

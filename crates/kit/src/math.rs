@@ -94,6 +94,15 @@ pub struct Quat {
 impl Quat {
     pub const IDENTITY: Quat = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
 
+    pub fn rotate(self, v: Vec3) -> Vec3 {
+        let u = Vec3 { x: self.x, y: self.y, z: self.z };
+        let t = u.cross(v) * 2.0;
+        v + t * self.w + u.cross(t)
+    }
+    pub fn normalize(self) -> Quat {
+        let s = 1.0 / (self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w).sqrt();
+        Quat { x: self.x * s, y: self.y * s, z: self.z * s, w: self.w * s }
+    }
     pub fn axis_angle(axis: Vec3, angle: f32) -> Quat {
         let (s, c) = (angle * 0.5).sin_cos();
         let a = axis.normalize() * s;

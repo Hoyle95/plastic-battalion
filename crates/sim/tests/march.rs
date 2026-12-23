@@ -1,4 +1,4 @@
-use sim::{Act, HALF_X, HALF_Z, ONE, Obstacle, Order, SPACING, World};
+use sim::{Act, HALF_X, HALF_Z, ONE, Obstacle, Order, Rules, SPACING, World};
 
 fn clutter() -> Vec<Obstacle> {
     vec![
@@ -6,6 +6,14 @@ fn clutter() -> Vec<Obstacle> {
         Obstacle::Circle { x: 40 * ONE, z: -30 * ONE, radius: 4 * ONE },
         Obstacle::Rect { x: 10 * ONE, z: -5 * ONE, half_x: 11 * ONE, half_z: 8 * ONE, cos: 1003, sin: 203 },
     ]
+}
+
+const PEACE: Rules = Rules { roam: [true; 2], fight: false };
+const HOLD: Rules = Rules { roam: [false; 2], fight: false };
+const WAR: Rules = Rules { roam: [false, true], fight: true };
+
+fn living(world: &World, side: usize) -> usize {
+    army(world, side).iter().filter(|&&u| world.alive(u as usize)).count()
 }
 
 fn army(world: &World, army: usize) -> Vec<u16> {
@@ -17,7 +25,7 @@ fn send(units: Vec<u16>, x: i32, z: i32) -> Order {
 }
 
 fn march(units: usize, ticks: u32) -> World {
-    let mut world = World::new(units, &clutter(), 7, [true; 2]);
+    let mut world = World::new(units, &clutter(), 7, PEACE);
     for t in 0..ticks {
         let orders = if t == 100 { vec![send(army(&world, 0), 60, 20)] } else { Vec::new() };
         world.step(&orders);
@@ -30,12 +38,12 @@ fn same_result_every_time() {
     let sums = [march(1000, 400).checksum(), march(1000, 400).checksum()];
     assert_eq!(sums[0], sums[1]);
     println!("checksum {:#x}", sums[0]);
-    assert_eq!(sums[0], 0x119d4f03aa2a6e0e);
+    assert_eq!(sums[0], 0xabe66594a6f3370e);
 }
 
 #[test]
 fn nobody_enters_an_obstacle_or_leaves_the_table() {
-    let mut world = World::new(2000, &clutter(), 3, [true; 2]);
+    let mut world = World::new(2000, &clutter(), 3, PEACE);
     for _ in 0..600 {
         world.step(&[]);
         for p in world.positions() {
@@ -73,9 +81,43 @@ fn an_ordered_army_arrives() {
     assert!(near.count() * 100 >= army * 97);
 }
 
+fn war(ticks: u32) -> World {
+    let mut world = World::new(1000, &clutter(), 7, WAR);
+    for t in 0..ticks {
+        let orders = if t == 60 {
+            vec![Order { army: 0, units: army(&world, 0), act: Act::Hunt { x: 60 * ONE, z: 20 * ONE } }]
+        } else {
+            Vec::new()
+        };
+        world.step(&orders);
+    }
+    world
+}
+
+#[test]
+fn same_battle_every_time() {
+    let (a, b) = (war(1200), war(1200));
+    assert_eq!(a.checksum(), b.checksum());
+    println!("battle {:#x}, left {} and {}", a.checksum(), living(&a, 0), living(&a, 1));
+    assert_eq!(a.checksum(), 0xef8c446d35f61ba8);
+}
+
+#[test]
+fn battles_end() {
+    let world = war(8000);
+    println!("left {} and {}", living(&world, 0), living(&world, 1));
+    assert!(living(&world, 0) == 0 || living(&world, 1) == 0);
+}
+
+#[test]
+fn nobody_dies_in_peace() {
+    let world = march(1000, 600);
+    assert!((0..world.len()).all(|i| world.alive(i)));
+}
+
 #[test]
 fn only_the_chosen_go() {
-    let mut world = World::new(400, &clutter(), 7, [false; 2]);
+    let mut world = World::new(400, &clutter(), 7, HOLD);
     let before = world.positions().to_vec();
     let chosen: Vec<u16> = (3..40).step_by(3).collect();
     let mut asked = chosen.clone();
@@ -96,7 +138,7 @@ fn only_the_chosen_go() {
 
 #[test]
 fn halted_soldiers_stay() {
-    let mut world = World::new(400, &clutter(), 7, [false; 2]);
+    let mut world = World::new(400, &clutter(), 7, HOLD);
     let all = army(&world, 0);
     world.step(&[send(all.clone(), 100, 0)]);
     for _ in 0..80 {
@@ -117,7 +159,7 @@ fn halted_soldiers_stay() {
 #[test]
 fn everyone_arrives_everywhere() {
     for (x, z) in [(10, -5), (148, 88), (-148, 0), (0, -88), (22, -5), (-20, 10)] {
-        let mut world = World::new(1500, &clutter(), 7, [false; 2]);
+        let mut world = World::new(1500, &clutter(), 7, HOLD);
         let all = army(&world, 0);
         let count = all.len();
         world.step(&[send(all.clone(), x, z)]);
@@ -133,8 +175,8 @@ fn everyone_arrives_everywhere() {
 #[test]
 #[ignore]
 fn speed() {
-    for n in [1000, 5000, 10000] {
-        let mut world = World::new(n, &clutter(), 3, [true; 2]);
+    for (n, rules) in [(1000, PEACE), (5000, PEACE), (1000, WAR), (5000, WAR), (10000, WAR)] {
+        let mut world = World::new(n, &clutter(), 3, rules);
         let start = std::time::Instant::now();
         for _ in 0..400 {
             world.step(&[]);

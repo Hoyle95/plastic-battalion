@@ -1,8 +1,9 @@
 #include "common.slang"
 
-static const uint FIGURES = 2;
+static const uint FIGURES = 8;
 static const uint LEVELS = 4;
 static const uint BUCKET = 16384;
+static const uint FALLEN = 15;
 
 float2 snorm2(uint v)
 {
@@ -19,47 +20,15 @@ float4 spin(float3 axis, float angle)
     return float4(axis * sin(angle * 0.5), cos(angle * 0.5));
 }
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void main(uint id : SV_DispatchThreadID)
+void sort(uint slot, uint figure, float3 middle, float radius)
 {
     Globals* g = push.globals;
-    if (id >= g.unit_count)
-        return;
-    Unit u = ((Unit*)push.vertices)[id];
     Draw* draws = (Draw*)push.list;
-    uint* lists = (uint*)(push.list + 256);
-
-    float t = g.tick_blend;
-    float2 at = lerp(u.from, u.to, t);
-    float2 facing = normalize(lerp(snorm2(u.facing_from), snorm2(u.facing_to), t) + 1e-5);
-    float stride = lerp(float(u.stride & 0xffff), float(u.stride >> 16), t) / 2048.0;
-    float gait = lerp(float(u.info & 255), float(u.info >> 8 & 255), t) / 255.0;
-    uint army = u.info >> 16 & 127;
-    uint figure = min(u.info >> 24, FIGURES - 1);
-
-    float swing = sin(stride * 2.0 * PI);
-    float hop = abs(swing);
-    float lean = swing * 0.17 * gait;
-    float3 position = float3(at.x, hop * 0.3 * gait + abs(sin(lean)) * 0.9, at.y);
-    float4 turn = spin(float3(0, 1, 0), atan2(facing.x, facing.y) + cos(stride * 2.0 * PI) * 0.1 * gait);
-    float4 rock = multiply(spin(float3(0, 0, 1), lean), spin(float3(1, 0, 0), 0.05 * gait));
-    Instance item;
-    item.position = position;
-    item.scale = 1.0;
-    item.rotation = multiply(turn, rock);
-    float shade = 0.92 + 0.16 * hash(float2(id, 3.0));
-    item.tint = (army == 0 ? float3(0.075, 0.17, 0.04) : float3(0.56, 0.36, 0.165)) * shade;
-    item.kind = (u.info >> 23 & 1) * 2;
-    uint slot = g.prop_count + id;
-    push.instances[slot] = item;
-
-    float3 middle = position + float3(0, 2.4, 0);
+    uint* lists = (uint*)(push.list + 512);
     float3 to = middle - g.eye;
     float along = dot(to, g.forward);
     float3 right = normalize(g.right);
     float3 up = normalize(g.up);
-    float radius = 3.2;
     bool seen = along > -radius
         && abs(dot(to, right)) < along * g.side_slope + radius * sqrt(1.0 + g.side_slope * g.side_slope)
         && abs(dot(to, up)) < along * g.up_slope + radius * sqrt(1.0 + g.up_slope * g.up_slope);
@@ -81,4 +50,65 @@ void main(uint id : SV_DispatchThreadID)
         InterlockedAdd(draws[bucket].instance_count, 1, spot);
         lists[bucket * BUCKET + spot] = slot;
     }
+}
+
+void piece(uint id)
+{
+    if (id >= push.target)
+        return;
+    Instance item = ((Instance*)push.vertices)[id];
+    if (item.scale <= 0.0)
+        return;
+    uint figure = item.kind;
+    item.kind = 0;
+    uint slot = push.globals.prop_count + BUCKET + id;
+    push.instances[slot] = item;
+    sort(slot, figure, item.position + rotate(item.rotation, float3(0, 3, 0)), 3.4);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void main(uint id : SV_DispatchThreadID)
+{
+    Globals* g = push.globals;
+    if (push.source != 0)
+    {
+        piece(id);
+        return;
+    }
+    if (id >= g.unit_count)
+        return;
+    Unit u = ((Unit*)push.vertices)[id];
+    uint slot = g.prop_count + id;
+    uint figure = u.info >> 24 & 15;
+    if (figure == FALLEN)
+    {
+        push.instances[slot].kind = 0;
+        return;
+    }
+    float t = g.tick_blend;
+    float2 at = lerp(u.from, u.to, t);
+    float2 facing = normalize(lerp(snorm2(u.facing_from), snorm2(u.facing_to), t) + 1e-5);
+    float stride = lerp(float(u.stride & 0xffff), float(u.stride >> 16), t) / 2048.0;
+    float gait = lerp(float(u.info & 255), float(u.info >> 8 & 255), t) / 255.0;
+    uint army = u.info >> 16 & 127;
+    float kick = max(float(u.info >> 28) - t, 0.0) / 7.0;
+
+    float swing = sin(stride * 2.0 * PI);
+    float hop = abs(swing);
+    float lean = swing * 0.17 * gait;
+    float3 position = float3(at.x, hop * 0.3 * gait + abs(sin(lean)) * 0.9, at.y);
+    float4 turn = spin(float3(0, 1, 0), atan2(facing.x, facing.y) + cos(stride * 2.0 * PI) * 0.1 * gait);
+    kick *= kick;
+    position.xz -= facing * (kick * 0.35);
+    float4 rock = multiply(spin(float3(0, 0, 1), lean), spin(float3(1, 0, 0), 0.05 * gait - 0.2 * kick));
+    Instance item;
+    item.position = position;
+    item.scale = 1.0;
+    item.rotation = multiply(turn, rock);
+    float shade = 0.92 + 0.16 * hash(float2(id, 3.0));
+    item.tint = (army == 0 ? float3(0.075, 0.17, 0.04) : float3(0.56, 0.36, 0.165)) * shade;
+    item.kind = (u.info >> 23 & 1) * 2;
+    push.instances[slot] = item;
+    sort(slot, figure, position + float3(0, 2.4, 0), 3.2);
 }
