@@ -31,7 +31,7 @@ impl Site {
     }
 
     fn foot(&self) -> [i32; 2] {
-        [self.at[0] + ways(self.army)[0] * (self.make.plan().half[0] + ONE / 2), self.at[1]]
+        [self.at[0] + ways(self.spot)[0] * (self.make.plan().half[0] + ONE / 2), self.at[1]]
     }
 }
 
@@ -117,7 +117,7 @@ impl World {
                 continue;
             }
             (site.guard, site.leaving) = (None, false);
-            let (i, step, side) = (u as usize, site.step, ways(site.army)[0]);
+            let (i, step, side) = (u as usize, site.step, ways(site.spot)[0]);
             self.post[i] = ALONE;
             self.position[i] = step;
             self.aim[i] = step;
@@ -146,11 +146,11 @@ impl World {
         let (climb, foot) = (site.climb as i32, site.foot());
         let mix = |a: [i32; 2], b: [i32; 2], part: i32, whole: i32| [0, 1].map(|k| a[k] + (b[k] - a[k]) * part / whole);
         let look = if climb < CLIMB as i32 {
-            [-ways(site.army)[0] * ONE, 0]
+            [-ways(site.spot)[0] * ONE, 0]
         } else if let Some(p) = self.aimed(&self.previous, site.at, self.target[i]) {
             unit((p[0] - site.at[0]) as i64, (p[1] - site.at[1]) as i64)
         } else {
-            [ways(site.army)[0] * ONE, 0]
+            [ways(site.spot)[0] * ONE, 0]
         };
         self.turn(i, look);
         let stand = if site.mounted() { [0, 1].map(|k| site.at[k] - self.facing[i][k] * BEHIND / ONE) } else { site.at };

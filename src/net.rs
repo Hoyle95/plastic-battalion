@@ -1,5 +1,5 @@
 use crate::stream::Stream;
-use crate::table::{LONGEST_NAME, Table, tidy};
+use crate::table::{HOST, LONGEST_NAME, Table, tidy};
 use crate::wire::{Message, decode, encode};
 use meet::talk::{self, Ask, Notice, Tell};
 use meet::{LONGEST_LOBBY, LONGEST_PASSWORD};
@@ -40,6 +40,9 @@ const MISSES: u32 = 4;
 const KNOCK: u8 = 0xD1;
 const WELCOME: u8 = 0xD2;
 const DATA: u8 = 0xD5;
+const REFUSED: u64 = 0;
+const BARRED: u64 = 1;
+const MOST_BARRED: usize = 64;
 const HOLE: [u8; 9] = [0xD0; 9];
 
 pub const FULL: u8 = 0;
@@ -55,7 +58,7 @@ pub fn sorry(why: u8) -> &'static str {
     match why {
         FULL => "That battle is full",
         STARTED => "That battle has already started",
-        REMOVED => "The host has taken you out of the battle",
+        REMOVED => "The host has removed you",
         DIFFERS => "Your game stopped matching the others, so your battle has ended",
         _ => "That game can't be joined",
     }
@@ -202,6 +205,8 @@ struct State {
     shown: Option<Shown>,
     holes: Vec<(SocketAddrV4, Instant)>,
     dug: Option<Instant>,
+    barred: Vec<Ipv4Addr>,
+    passes: VecDeque<(u64, Ipv4Addr)>,
 }
 
 struct Hub {
@@ -246,6 +251,19 @@ impl Hub {
 }
 
 impl State {
+    fn whose(&self, path: Path) -> Option<Ipv4Addr> {
+        match path {
+            Path::Straight(at) => Some(*at.ip()),
+            Path::Relay(pass) => self.passes.iter().find(|p| p.0 == pass).map(|p| p.1),
+        }
+    }
+
+    fn bar(&mut self, ip: Ipv4Addr) {
+        if self.barred.len() < MOST_BARRED && !self.barred.contains(&ip) {
+            self.barred.push(ip);
+        }
+    }
+
     fn hear(&mut self, socket: &UdpSocket, from: SocketAddrV4, data: &[u8]) {
         let post = Post { socket, server: self.server };
         if self.server == Some(from) {
@@ -286,7 +304,8 @@ impl State {
                 let same = body[..8 + VERSION] == own[..8 + VERSION];
                 let known = self.peers.iter().map(|p| (p.own, p.their)).chain(self.greets.iter().map(|g| (g.own, g.their))).find(|k| k.1 == token);
                 let answer = match known {
-                    _ if !same => 0,
+                    _ if !same => REFUSED,
+                    None if self.whose(path).is_some_and(|ip| self.barred.contains(&ip)) => BARRED,
                     Some((own, _)) => own,
                     None => {
                         if self.greets.len() >= GREETS {
@@ -322,7 +341,13 @@ impl State {
                     shown.how = if how == talk::UP { Online::Up } else { Online::Refused(refusal(how)) };
                 }
             }
-            Tell::Guest { to, near, .. } if self.door.is_some() => {
+            Tell::Guest { pass, to, near } if self.door.is_some() => {
+                if self.passes.iter().all(|p| p.0 != pass) {
+                    self.passes.push_back((pass, *to.ip()));
+                    if self.passes.len() > MOST_BARRED {
+                        self.passes.pop_front();
+                    }
+                }
                 for to in [Some(to), near].into_iter().flatten() {
                     let room = self.holes.len() < HOLES;
                     match self.holes.iter_mut().find(|h| h.0 == to) {
@@ -442,6 +467,14 @@ impl Line {
         self.trips.iter().copied().max().unwrap_or(0)
     }
 
+    pub fn bar(&self) {
+        let mut state = self.hub.state();
+        let path = state.peers.iter().find(|p| p.own == self.own).map(|p| p.path);
+        if let Some(ip) = path.and_then(|p| state.whose(p)).filter(|ip| !ip.is_loopback()) {
+            state.bar(ip);
+        }
+    }
+
     pub fn relayed(&self) -> bool {
         self.hub.state().peers.iter().any(|p| p.own == self.own && matches!(p.path, Path::Relay(_)))
     }
@@ -539,6 +572,11 @@ impl Door {
         let mut state = self.hub.state();
         state.card = Some(reply);
         Self::change(&mut state, false, people as u8, places as u8);
+    }
+
+    #[cfg(test)]
+    pub fn bar(&self, ip: Ipv4Addr) {
+        self.hub.state().bar(ip);
     }
 
     pub fn hush(&self) {
@@ -841,8 +879,11 @@ impl Visit {
             }
             let their = u64::from_le_bytes(inner[9..17].try_into().unwrap());
             let wanted = card(version, "");
-            if inner[17..17 + 8 + VERSION] != wanted[..8 + VERSION] || their == 0 {
+            if inner[17..17 + 8 + VERSION] != wanted[..8 + VERSION] || their == REFUSED {
                 return Err(SAME_VERSION);
+            }
+            if their == BARRED {
+                return Err(sorry(REMOVED));
             }
             return Ok(Peer::new(own, their, path));
         }
@@ -878,7 +919,7 @@ pub fn enter(call: &Call, version: &str, name: &str) -> Joined {
     while start.elapsed() < PATIENCE {
         line.beat();
         match line.next() {
-            Ok(Some(Message::Table(table, seat))) if seat > 0 && table.person(seat as usize) => return Ok((line, table, seat)),
+            Ok(Some(Message::Table(table, seat))) if table.id(seat as usize).is_some_and(|id| id != HOST) => return Ok((line, table, seat)),
             Ok(Some(Message::Sorry(why))) => return Err(sorry(why).into()),
             Ok(Some(_)) => return Err(sorry(u8::MAX).into()),
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),

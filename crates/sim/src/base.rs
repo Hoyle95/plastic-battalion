@@ -28,13 +28,14 @@ pub enum Skill {
 pub struct Start {
     pub ai: [Skill; ARMIES],
     pub team: [u8; ARMIES],
+    pub spot: [u8; ARMIES],
     pub plastic: i32,
     pub most: usize,
 }
 
 impl Default for Start {
     fn default() -> Start {
-        Start { ai: [Skill::Person, Skill::Normal, Skill::Empty, Skill::Empty], team: [0, 1, 2, 3], plastic: 400, most: CAP }
+        Start { ai: [Skill::Person, Skill::Normal, Skill::Empty, Skill::Empty], team: [0, 1, 2, 3], spot: [0, 1, 2, 3], plastic: 400, most: CAP }
     }
 }
 
@@ -45,8 +46,8 @@ impl Start {
     }
 }
 
-pub fn ways(army: u8) -> [i32; 2] {
-    [[1, 1], [-1, -1], [1, -1], [-1, 1]][army as usize % ARMIES]
+pub fn ways(spot: u8) -> [i32; 2] {
+    [[1, 1], [-1, -1], [1, -1], [-1, 1]][spot as usize % ARMIES]
 }
 
 struct Level {
@@ -247,6 +248,7 @@ impl Kind {
 pub struct Site {
     pub make: Make,
     pub army: u8,
+    pub spot: u8,
     pub at: [i32; 2],
     pub health: i32,
     pub built: i32,
@@ -275,7 +277,7 @@ impl Site {
     }
 
     pub fn door(&self) -> [i32; 2] {
-        let side = ways(self.army)[0];
+        let side = ways(self.spot)[0];
         [self.at[0] + side * (self.make.plan().half[0] + 3 * ONE), self.at[1]]
     }
 
@@ -450,6 +452,7 @@ pub struct Gun {
 pub struct Board {
     pub guns: Vec<Gun>,
     pub team: [u8; ARMIES],
+    pub spot: [u8; ARMIES],
     pub tier: [u8; ARMIES],
     pub plastic: [i32; ARMIES],
     pub sites: Vec<Site>,
@@ -575,18 +578,21 @@ impl World {
         self.base.ai = start.ai;
         self.base.board.most = start.most.min(CAP);
         self.base.board.team = start.team;
+        self.base.board.spot = start.spot;
         self.base.board.plastic = start.ai.map(|a| if a == Skill::Empty { 0 } else { start.plastic });
         self.base.board.tier = [1; ARMIES];
         for p in piles {
             self.base.board.piles.push(Pile { at: *p, amount: HEAP, full: HEAP, scrap: false, mix: [0; ARMIES], ripe: 0 });
         }
-        let place = |army: u8| [0, 1].map(|i| home[i] * ways(army)[i]);
+        let way = |army: u8| ways(start.spot[army as usize]);
+        let place = |army: u8| [0, 1].map(|i| home[i] * way(army)[i]);
         for army in start.armies() {
             let at = place(army);
             let make = Make::Quarters;
             self.base.board.sites.push(Site {
                 make,
                 army,
+                spot: start.spot[army as usize],
                 at,
                 health: make.plan().health,
                 built: make.plan().ticks,
@@ -611,7 +617,7 @@ impl World {
         }
         self.rebuild();
         for army in start.armies() {
-            let ([side, up], at) = (ways(army), place(army));
+            let ([side, up], at) = (way(army), place(army));
             for i in 0..12 {
                 let spot = [at[0] + side * (16 * ONE + (i / 4) * SLOT), at[1] + (i % 4 * 2 - 3) * SLOT / 2];
                 self.spawn(army, if i == 5 || i == 6 { Kind::Grenadier } else { Kind::Soldier }, spot);
@@ -629,13 +635,17 @@ impl World {
         self.blind.fill(0);
     }
 
+    pub(crate) fn ways(&self, army: u8) -> [i32; 2] {
+        ways(self.base.board.spot[army as usize])
+    }
+
     fn spawn(&mut self, army: u8, kind: Kind, at: [i32; 2]) -> Option<usize> {
         let i = self.position.len();
         if i >= MAX_UNITS {
             return None;
         }
         let at = self.open_spot(at, 0);
-        let facing = [ways(army)[0] * ONE, 0];
+        let facing = [self.ways(army)[0] * ONE, 0];
         self.position.push(at);
         self.previous.push(at);
         self.velocity.push([0; 2]);
@@ -716,6 +726,7 @@ impl World {
                 self.base.board.sites.push(Site {
                     make,
                     army,
+                    spot: self.base.board.spot[army as usize],
                     at: [x, z],
                     health,
                     built: 0,
@@ -977,7 +988,7 @@ impl World {
             let (u, i) = (t.unit, t.unit as usize);
             let here = self.position[i];
             let army = self.army_of[i];
-            let (rank, [side, up]) = (self.rank[i] as i32, ways(army));
+            let (rank, [side, up]) = (self.rank[i] as i32, self.ways(army));
             let since = t.since + 1;
             let work = t.work.filter(|&n| self.base.board.sites[n].needy());
             (self.base.trucks[k].since, self.base.trucks[k].work) = (since, work);
@@ -1352,7 +1363,7 @@ impl World {
             site.line.rotate_left(1);
             site.sent += 1;
             let site = *site;
-            let side = ways(site.army)[0];
+            let side = ways(site.spot)[0];
             let door = site.door();
             let Some(u) = self.spawn(site.army, kind, door) else { continue };
             if kind == Kind::Tank {

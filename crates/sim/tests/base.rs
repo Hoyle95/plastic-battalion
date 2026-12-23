@@ -968,3 +968,18 @@ fn attacks_on_friends_or_nothing_are_ignored() {
     }
     assert!(own.iter().all(|&u| (world.positions()[u as usize][0] - before[u as usize][0]).abs() < 4 * ONE));
 }
+
+#[test]
+fn armies_start_where_they_are_told() {
+    let start = Start { spot: [3, 2, 0, 1], ..computers([true; 2]) };
+    let mut world = World::with_bases(&scenery(), &piles(), HOME, 5, start);
+    let at = |world: &World, army: usize| world.board().sites[army].at;
+    assert_eq!((at(&world, 0), at(&world, 1)), ([-HOME[0], HOME[1]], [HOME[0], -HOME[1]]));
+    assert_eq!(world.board().sites[1].door()[0], at(&world, 1)[0] + (world.board().sites[1].door()[0] - at(&world, 1)[0]).abs());
+    for _ in 0..4000 {
+        world.step(&[]);
+    }
+    for army in 0..2 {
+        assert!(world.board().sites.iter().filter(|s| s.army == army).count() > 1);
+    }
+}

@@ -1158,7 +1158,7 @@ impl World {
             }
             let foe = self.target[i];
             let truck = self.kind[i].class() == Class::Vehicle;
-            let hand = ways(self.army_of[i]).iter().product::<i32>() as i64;
+            let hand = self.ways(self.army_of[i]).iter().product::<i32>() as i64;
             let top = match self.kind[i] {
                 Kind::Truck => DRIVE,
                 Kind::Tank => ROLL,

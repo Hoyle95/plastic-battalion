@@ -160,8 +160,8 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .seat .side { padding: 0 2px 0 14px; }
 .seat .team { width: 34px; height: 28px; padding: 0; }
 .row .pickone { flex-grow: 1; height: 30px; }
-.online input { width: 170px; height: 30px; text-align: left; font-size: 16px; }
-.online #title { width: 210px; }
+.online input { width: 158px; height: 30px; text-align: left; font-size: 16px; }
+.online #title { width: 170px; }
 .online button { width: 92px; height: 30px; }
 .online .lamp { margin: 0 7px 0 0; }
 .pick.on { background: var(--button-on); color: #ffffff; }
@@ -169,9 +169,42 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .pickone.on { background: var(--button-on); }
 .pickone.on:disabled { background: #5f5730; color: #c9c7a4; }
 .address { height: 30px; padding: 4px 10px; font-size: 18px; color: var(--bright); background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+.watcher { display: flex; align-items: center; gap: 4px; width: 181px; height: 32px; padding: 0 4px 0 9px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+.watcher.nobody { color: #7f8a76; }
+.watcher.you { color: var(--bright); }
+.watcher button { width: 56px; height: 24px; padding: 0; font-size: 13px; }
+.watcher .x { width: 24px; }
+#watchers { display: flex; align-items: center; gap: 5px; }
+#watchers > .small { width: 70px; }
+.seat .who .put { width: 444px; background: var(--button-on); }
+.seat .who .put:hover { background: #998b45; }
+.call .message { height: 18px; }
+.call .lamp { margin: 0 4px 0 2px; }
+.row .wide { width: 130px; height: 30px; }
+#create { width: 660px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+#create .message { height: 18px; }
+.window .line { display: flex; align-items: center; gap: 10px; height: 34px; }
+.window .line > .part { width: 150px; }
+.window .line > input { flex-grow: 1; height: 32px; font-size: 16px; }
+.spot { position: absolute; width: 104px; height: 26px; padding: 0 7px; gap: 7px; justify-content: start; font-size: 13px; }
+.spot:active { padding: 0 7px; }
+.spot div { width: 12px; height: 12px; border: 1px solid #12160f; }
+.spot.green div { background: #4d9a2c; }
+.spot.tan div { background: #c9a566; }
+.spot.grey div { background: #8b939b; }
+.spot.blue div { background: #3b66cc; }
+.spot.at0 { left: 8px; bottom: 8px; }
+.spot.at1 { right: 8px; top: 8px; }
+.spot.at2 { left: 8px; top: 8px; }
+.spot.at3 { right: 8px; bottom: 8px; }
+.spot:disabled { color: var(--ink); }
+#crew { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 0 0; }
+.mate { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 4px 0 10px; background: var(--well); }
+.mate button { height: 24px; padding: 0 10px; }
 #choose { width: 509px; }
 #where { width: 288px; }
-#picture { width: 288px; height: 173px; border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+#picture { width: 288px; height: 173px; }
+#picture img { position: absolute; left: 0; top: 0; width: 288px; height: 173px; border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
 .ends .go { height: 34px; padding: 0 26px; font-size: 17px; background: var(--button-on); }
 .ends .go:hover { background: #998b45; }
 .ends .go:disabled { background: var(--well); color: var(--quiet); }

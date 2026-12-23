@@ -315,7 +315,7 @@ impl Effects {
             self.fixtures.push(Instance {
                 position: vec3(real(s.at[0]), 0.0, real(s.at[1])),
                 scale: 1.0,
-                rotation: Quat::axis_angle(Vec3::UP, s.army as f32 * std::f32::consts::PI),
+                rotation: Quat::axis_angle(Vec3::UP, s.spot as f32 * std::f32::consts::PI),
                 tint: battle.tints[s.army as usize],
                 kind: if s.make == Make::Tower { TOWERS[s.level as usize - 1] } else { BUILDING + make as u32 } | mark << 8 | height << 16,
             });
@@ -327,7 +327,7 @@ impl Effects {
                 self.mounts.resize(board.sites.len().max(self.mounts.len()), [0.0; 2]);
                 if s.mounted() && s.melted == 0 {
                     let man = s.guard.filter(|_| s.manned()).map(|u| &battle.units[u as usize]);
-                    let look = man.map_or([sim::ways(s.army)[0] as f32, 0.0], |u| {
+                    let look = man.map_or([sim::ways(s.spot)[0] as f32, 0.0], |u| {
                         let t = battle.blend();
                         let way = [0, 1].map(|k| u.facing_from[k] as f32 + (u.facing_to[k] - u.facing_from[k]) as f32 * t);
                         let l = way[0].hypot(way[1]).max(1.0);
@@ -388,7 +388,7 @@ impl Effects {
             self.fixtures.push(Instance {
                 position: vec3(at[0], 0.0, at[1]),
                 scale: 1.0,
-                rotation: Quat::axis_angle(Vec3::UP, battle.side as f32 * std::f32::consts::PI),
+                rotation: Quat::axis_angle(Vec3::UP, battle.board.spot[battle.side as usize] as f32 * std::f32::consts::PI),
                 tint: if good { vec3(0.12, 0.7, 0.1) } else { vec3(0.9, 0.06, 0.03) },
                 kind: BUILDING + make as u32 | 3 << 8,
             });
@@ -584,7 +584,7 @@ impl Effects {
 
     fn point(&mut self, battle: &Battle) {
         let board = &battle.board;
-        let own = |s: &sim::Site| s.alive() && s.army == battle.side;
+        let own = |s: &sim::Site| s.alive() && s.army == battle.side && !battle.watching;
         let mut key: Vec<(u16, [i32; 2])> = Vec::new();
         for (n, s) in board.sites.iter().enumerate().filter(|(_, s)| own(s)) {
             if let Some(rally) = s.rally {

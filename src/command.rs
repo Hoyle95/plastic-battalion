@@ -189,6 +189,16 @@ impl Command {
         }
     }
 
+    pub fn watch(&mut self, input: &mut Input, screen: &mut Screen, camera: &mut Camera, size: (u32, u32)) {
+        self.mapping |= input.press.is_some();
+        if let Some(at) = input.mouse.or(input.press.map(|p| p.0)).filter(|_| self.mapping)
+            && let Press::Map(at) = screen.press(at, size)
+        {
+            camera.look(at);
+        }
+        self.mapping &= input.release.is_none();
+    }
+
     fn haul(&self, at: [f32; 2], camera: &Camera, aspect: f32, battle: &Battle) -> Option<u16> {
         if let Some(n) = self.building(at, camera, aspect, battle) {
             return (battle.board.sites[n as usize].army == battle.side).then_some(u16::MAX);

@@ -57,16 +57,20 @@ Each truck is set to **Collect** or **Build**, and starts on Collect.
 
 ## Playing with friends
 
-Up to four people, on the same network or over the internet, with the same version of the game.
+Up to four people can play and four more can watch, on the same network or over the internet. Everyone needs exactly the same version of the game: compare the code after **Lot** on the main menu.
 
-1. One of you chooses **Play**, then **Friend** in each place a friend will take. If Windows asks, let the game use private networks.
-2. **On the same network:** the others choose **Join a friend** and pick the battle. If it isn't listed, they type the address the host sees.
-   **Over the internet:** the host types a name for the lobby and presses **Go online**. The others choose **Join a friend**, then pick the lobby or type its name.
-3. Everyone picks a colour and a team, then presses **Ready**. The host starts the battle.
+1. One of you chooses **Host a game**, picks **Online** or **My network only**, then **Create lobby**. If Windows asks, let the game use private networks.
+2. The others choose **Join a game** and pick the lobby. If it isn't listed, they type its name, or the network address the host sees.
+3. Everyone joins as a spectator. The host presses **Play** beside a spectator, then the place they should have. Choosing a place someone already has swaps the two.
+4. Players pick a colour and a team, then press **Ready**. The host starts the battle.
 
-The host sets the starting plastic and army size, and can fill other places with computers. If a friend leaves, a computer takes over their army.
+**The host** also sets the starting plastic and army size, fills places with computers, and can remove anyone, in the lobby or from the pause menu (**Esc**) in a battle. Someone who is removed can't come back to that lobby. If a player leaves, a computer takes over their army.
 
-**Keeping it private:** give your lobby a password, or press **Listed** to change it to **Hidden**, so only people who know its name can join. Set these before you go online. People on your own network don't need the password.
+**Where you start:** the host clicks an army on the little map, then where it should start. With two armies, one click swaps them.
+
+**Watching:** spectators see the whole battle and give no orders. The host can watch too: press **Watch** beside your name. It also works in **Play alone**, so you can watch computers fight each other. Nobody can join once a battle has started.
+
+**Keeping it private:** give your lobby a password when you create it. It stays in the list, but people online need the password to join. People on your own network don't.
 
 **Names:** offensive names are blocked, for players and lobbies.
 

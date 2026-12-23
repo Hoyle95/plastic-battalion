@@ -6,14 +6,21 @@ What changed in each version of Plastic Battalion, newest first.
 
 ### Added
 
-- Play with friends over the internet, with no account and nothing to change on your router. Name your lobby, press Go online, and friends pick it under Join a friend or type its name.
-- A lobby can have a password, and can be hidden so that only people who know its name can join.
+- Play with friends over the internet, with no account and nothing to change on your router. Choose Host a game, name your lobby, and friends pick it under Join a game.
+- A lobby can have a password. It still shows in the list, marked as needing one.
+- Spectators: up to four people can watch a battle. Everyone joins as a spectator, and the host gives them a place or swaps people around.
+- The host can watch too, and you can watch computers fight each other in Play alone.
+- Choose who starts where: click an army on the lobby's map, then its starting place.
+- The host can remove people during a battle as well as in the lobby, and they can't come back to that lobby.
 - Attack move: press Tab, or the new button, then right click where to go. Your soldiers head there and fight whoever they meet first.
 - Mute just the battle behind the menus with the small button at the bottom right. Settings now has separate switches for that, the sounds in the game, and the music. The volume and M still cover everything.
 - Offensive names are blocked, for players and lobbies. If someone gets round it, everyone else sees "Player 2" instead.
 
 ### Changed
 
+- The main menu has Play alone, Host a game and Join a game, and there is a page for setting up a lobby.
+- The game now checks that everyone has exactly the same rules, not just the same version number. The code after Lot on the main menu shows yours.
+- If someone's game stops matching the others, it now says whose.
 - Right click an enemy and your soldiers go for that one. They pass closer enemies, follow if it moves, and stop when it is gone.
 - The truck's hose is one bending pipe, and you can see lumps of plastic travel along it.
 - Everything you send is now repeated until it arrives, so a poor connection causes fewer and shorter pauses.

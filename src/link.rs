@@ -1,5 +1,5 @@
 use crate::net::{self, DIFFERS, Door, FULL, Line, REMOVED, STARTED};
-use crate::table::{Ask, FRIEND, LONGEST_CHAT, Table};
+use crate::table::{Ask, HOST, LONGEST_CHAT, PLACES, Table};
 use crate::wire::{MOST_ORDERS, Message, Turn};
 use sim::{ARMIES, Act, Order};
 use std::collections::VecDeque;
@@ -17,6 +17,9 @@ const ASK: Duration = Duration::from_secs(30);
 const WITHDRAW: u8 = 0;
 const WANT: u8 = 1;
 const END: u8 = 2;
+const LEFT: u8 = u8::MAX;
+const BUFFER: usize = AHEAD * 60;
+const CLOSE: usize = 6;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Said {
@@ -36,23 +39,25 @@ struct Play {
     queues: [Option<Queue>; ARMIES],
     sums: VecDeque<(u32, u64)>,
     checks: Vec<(u8, u32, u64)>,
-    votes: [bool; ARMIES],
+    votes: [bool; PLACES],
+    most: usize,
     paused: bool,
     asked: Instant,
     moved: Instant,
 }
 
 impl Play {
-    fn new(delay: u32, table: &Table) -> Play {
+    fn new(delay: u32, table: &Table, watching: bool) -> Play {
         let queues = std::array::from_fn(|n| {
             let turns = (0..delay).map(|tick| Turn { tick, ..Default::default() }).collect();
             table.person(n).then_some(Queue { turns, next: delay, left: false })
         });
-        Play { delay, queues, sums: VecDeque::new(), checks: Vec::new(), votes: [false; ARMIES], paused: false, asked: Instant::now(), moved: Instant::now() }
+        Play { delay, queues, sums: VecDeque::new(), checks: Vec::new(), votes: [false; PLACES], most: if watching { BUFFER } else { AHEAD }, paused: false, asked: Instant::now(), moved: Instant::now() }
     }
 
     fn take(&mut self, seat: u8, turn: Turn, checked: bool) -> bool {
-        let Some(q) = self.queues[seat as usize].as_mut().filter(|q| !q.left && q.next == turn.tick && q.turns.len() < AHEAD) else { return false };
+        let most = self.most;
+        let Some(q) = self.queues.get_mut(seat as usize).and_then(|q| q.as_mut()).filter(|q| !q.left && q.next == turn.tick && q.turns.len() < most) else { return false };
         if checked && let Some((at, sum)) = turn.check {
             self.checks.push((seat, at, sum));
         }
@@ -64,7 +69,7 @@ impl Play {
     fn leave(&mut self, seat: u8) {
         self.votes[seat as usize] = false;
         self.checks.retain(|c| c.0 != seat);
-        if let Some(q) = self.queues[seat as usize].as_mut().filter(|q| !q.left) {
+        if let Some(q) = self.queues.get_mut(seat as usize).and_then(|q| q.as_mut()).filter(|q| !q.left) {
             q.left = true;
             q.turns.push_back(Turn { tick: q.next, check: None, orders: vec![Order { army: seat, units: Vec::new(), act: Act::Leave }] });
         }
@@ -73,6 +78,8 @@ impl Play {
 
 pub struct Link {
     pub side: u8,
+    host: bool,
+    last: u8,
     version: &'static str,
     door: Option<Door>,
     lines: Vec<(u8, Line)>,
@@ -92,7 +99,7 @@ fn delay(there_and_back: u32) -> u32 {
 
 impl Link {
     pub fn host(door: Door, table: &Table, version: &'static str) -> Link {
-        Link { door: Some(door), ..Self::empty(0, table, version) }
+        Link { door: Some(door), host: true, ..Self::empty(table.host() as u8, table, version) }
     }
 
     pub fn guest(line: Line, table: Table, seat: u8, version: &'static str) -> Link {
@@ -100,11 +107,15 @@ impl Link {
     }
 
     fn empty(side: u8, table: &Table, version: &'static str) -> Link {
-        Link { side, version, door: None, lines: Vec::new(), table: table.clone(), chat: VecDeque::new(), heard: 0, news: Vec::new(), trouble: None, play: None, ready: None }
+        Link { side, host: false, last: HOST, version, door: None, lines: Vec::new(), table: table.clone(), chat: VecDeque::new(), heard: 0, news: Vec::new(), trouble: None, play: None, ready: None }
     }
 
     pub fn hosting(&self) -> bool {
-        self.side == 0
+        self.host
+    }
+
+    pub fn watching(&self) -> bool {
+        self.side as usize >= ARMIES
     }
 
     pub fn door(&self) -> Option<&Door> {
@@ -118,8 +129,7 @@ impl Link {
 
     pub fn show(&self, server: &str, name: &str, password: &str, listed: bool) {
         if let Some(door) = &self.door {
-            let places = self.table.seats.iter().filter(|s| s.who == FRIEND).count();
-            door.show(server, self.version, name, password, listed, self.table.people(), places);
+            door.show(server, self.version, name, password, listed, self.table.people(), self.table.places());
         }
     }
 
@@ -146,19 +156,23 @@ impl Link {
     fn hear_chat(&mut self, seat: u8, text: String) {
         let n = seat as usize;
         let text = text.trim().to_string();
-        if !text.is_empty() && self.table.person(n) {
-            self.note(Said { color: Some(self.table.seats[n].color), name: self.table.title(n), text });
+        if !text.is_empty() && self.table.id(n).is_some() {
+            self.note(Said { color: self.table.seats.get(n).map(|s| s.color), name: self.table.title(n), text });
         }
     }
 
     fn adopt(&mut self, table: Table) {
-        for n in 1..ARMIES {
-            let (before, after) = (self.table.person(n), table.person(n));
-            if before != after {
-                let text = if after { format!("{} joined", table.title(n)) } else { format!("{} left", self.table.title(n)) };
-                self.note(Said { color: None, name: String::new(), text });
-            }
-        }
+        let old = &self.table;
+        let new = (0..PLACES).filter_map(|p| Some((table.id(p)?, p)));
+        let news = new.filter_map(|(id, p)| match old.place(id) {
+            None => Some(format!("{} joined", table.title(p))),
+            Some(was) if was < ARMIES && p >= ARMIES => Some(format!("{} is watching", table.title(p))),
+            Some(was) if was >= ARMIES && p < ARMIES => Some(format!("{} is playing", table.title(p))),
+            _ => None,
+        });
+        let gone = (0..PLACES).filter(|p| old.id(*p).is_some_and(|id| table.place(id).is_none())).map(|p| format!("{} left", old.title(p)));
+        let news: Vec<String> = news.chain(gone).collect();
+        news.into_iter().for_each(|text| self.note(Said { color: None, name: String::new(), text }));
         self.table = table;
     }
 
@@ -169,7 +183,7 @@ impl Link {
         }
         self.tell(&Message::Chat(self.side, text.clone()));
         if self.hosting() {
-            self.hear_chat(0, text);
+            self.hear_chat(self.side, text);
         }
     }
 
@@ -183,13 +197,15 @@ impl Link {
         }
         self.listen_with(table);
         if self.hosting() {
-            self.lines.retain(|(seat, line)| {
-                let stays = table.person(*seat as usize);
+            self.lines.retain(|(id, line)| {
+                let stays = table.place(*id).is_some();
                 if !stays {
                     line.send(&Message::Sorry(REMOVED));
+                    line.bar();
                 }
                 stays
             });
+            self.side = table.host() as u8;
             if *table != self.table {
                 self.share(table);
             }
@@ -201,37 +217,42 @@ impl Link {
 
     fn share(&mut self, table: &Table) {
         self.adopt(table.clone());
-        for (seat, line) in &self.lines {
-            line.send(&Message::Table(self.table.clone(), *seat));
+        for (id, line) in &self.lines {
+            if let Some(place) = self.table.place(*id) {
+                line.send(&Message::Table(self.table.clone(), place as u8));
+            }
         }
     }
 
     fn welcome(&mut self, table: &mut Table) {
         let Some(door) = &mut self.door else { return };
-        let (name, playing) = (table.title(0), self.play.is_some());
+        let (name, playing) = (table.title(table.host()), self.play.is_some());
         if !playing {
-            let places = table.seats.iter().filter(|s| s.who == FRIEND).count();
-            door.answer(self.version, &name, table.people(), places);
+            door.answer(self.version, &name, table.people(), table.places());
         }
         if playing {
             door.hush();
         }
         let Some((line, guest)) = door.knock(self.version, &name) else { return };
-        match table.free().filter(|_| !playing) {
-            None => line.send(&Message::Sorry(if playing { STARTED } else { FULL })),
-            Some(n) => {
-                table.welcome(n, &guest);
-                self.lines.push((n as u8, line));
+        if playing {
+            return line.send(&Message::Sorry(STARTED));
+        }
+        let id = (1..u8::MAX).map(|n| (self.last as u16 + n as u16 - 1) as u8 % (u8::MAX - 1) + 1).find(|id| table.place(*id).is_none() && self.lines.iter().all(|l| l.0 != *id));
+        match id.filter(|id| table.welcome(*id, &guest).is_some()) {
+            None => line.send(&Message::Sorry(FULL)),
+            Some(id) => {
+                self.last = id;
+                self.lines.push((id, line));
             }
         }
     }
 
     pub fn begin(&mut self, seed: u64) {
-        let mut trips: Vec<u32> = self.lines.iter().map(|l| l.1.trip().min(5000)).collect();
+        let mut trips: Vec<u32> = self.lines.iter().filter(|l| self.table.place(l.0).is_some_and(|p| p < ARMIES)).map(|l| l.1.trip().min(5000)).collect();
         trips.sort_unstable_by(|a, b| b.cmp(a));
         let delay = delay(trips.iter().take(2).sum());
         self.tell(&Message::Start(seed, delay as u8, self.table.clone()));
-        self.play = Some(Play::new(delay, &self.table));
+        self.play = Some(Play::new(delay, &self.table, self.watching()));
         self.news.clear();
     }
 
@@ -242,19 +263,45 @@ impl Link {
         self.share(&table);
     }
 
-    fn lost(&mut self, seat: u8, why: Option<u8>, table: &mut Table) {
-        let name = table.title(seat as usize);
-        if let Some(n) = self.lines.iter().position(|l| l.0 == seat) {
+    fn depart(&mut self, place: u8, why: u8) {
+        let Some(play) = &mut self.play else { return };
+        let name = self.table.title(place as usize);
+        let how = match why {
+            REMOVED => "was removed by the host",
+            DIFFERS => "was dropped, because their game stopped matching the others",
+            _ => "has left",
+        };
+        let after = if (place as usize) < ARMIES { ". A computer has taken over their army" } else { "" };
+        play.leave(place);
+        self.news.push(format!("{name} {how}{after}"));
+        let mut table = self.table.clone();
+        table.open(place as usize);
+        self.adopt(table);
+    }
+
+    fn lost(&mut self, id: u8, why: u8, table: &mut Table) {
+        if let Some(n) = self.lines.iter().position(|l| l.0 == id) {
             let (_, line) = self.lines.remove(n);
-            why.iter().for_each(|w| line.send(&Message::Sorry(*w)));
+            if why != LEFT {
+                line.send(&Message::Sorry(why));
+            }
+            if why == REMOVED {
+                line.bar();
+            }
         }
-        table.open(seat as usize);
-        if let Some(play) = &mut self.play {
-            play.leave(seat);
-            self.news.push(format!("{name} has left. A computer has taken over their army"));
-            self.adopt(table.clone());
-            self.tell(&Message::Gone(seat));
+        let Some(place) = table.place(id) else { return };
+        table.open(place);
+        if self.play.is_some() {
+            self.depart(place as u8, why);
+            self.tell(&Message::Gone(place as u8, why));
             self.count();
+        }
+    }
+
+    pub fn remove(&mut self, place: usize) {
+        if let Some(id) = self.table.id(place).filter(|id| self.host && *id != HOST) {
+            let mut table = self.table.clone();
+            self.lost(id, REMOVED, &mut table);
         }
     }
 
@@ -267,13 +314,13 @@ impl Link {
     }
 
     fn listen_with(&mut self, table: &mut Table) {
-        let seats: Vec<u8> = self.lines.iter().map(|l| l.0).collect();
-        for seat in seats {
+        let ids: Vec<u8> = self.lines.iter().map(|l| l.0).collect();
+        for id in ids {
             for _ in 0..EACH {
-                let Some((_, line)) = self.lines.iter_mut().find(|l| l.0 == seat) else { break };
+                let Some((_, line)) = self.lines.iter_mut().find(|l| l.0 == id) else { break };
                 match line.next() {
                     Ok(None) => break,
-                    Ok(Some(message)) if self.side == 0 => self.serve(seat, message, table),
+                    Ok(Some(message)) if self.host => self.serve(id, message, table),
                     Ok(Some(message)) => {
                         let playing = self.play.is_some();
                         self.follow(message);
@@ -281,8 +328,8 @@ impl Link {
                             break;
                         }
                     }
-                    Err(()) if self.side == 0 => {
-                        self.lost(seat, None, table);
+                    Err(()) if self.host => {
+                        self.lost(id, LEFT, table);
                         break;
                     }
                     Err(()) => {
@@ -298,28 +345,29 @@ impl Link {
         }
         self.lines.iter_mut().for_each(|l| l.1.beat());
         if self.hosting() && self.play.as_ref().is_some_and(|p| p.votes.contains(&true) && p.asked.elapsed() > ASK) {
-            self.play.iter_mut().for_each(|p| p.votes = [false; ARMIES]);
+            self.play.iter_mut().for_each(|p| p.votes = [false; PLACES]);
             self.count();
         }
     }
 
-    fn serve(&mut self, seat: u8, message: Message, table: &mut Table) {
+    fn serve(&mut self, id: u8, message: Message, table: &mut Table) {
+        let Some(place) = table.place(id) else { return };
         match message {
-            Message::Ask(ask) if self.play.is_none() => table.ask(seat as usize, ask),
+            Message::Ask(ask) if self.play.is_none() => table.ask(place, ask),
             Message::Chat(_, text) => {
-                self.tell(&Message::Chat(seat, text.clone()));
-                self.hear_chat(seat, text);
+                self.tell(&Message::Chat(place as u8, text.clone()));
+                self.hear_chat(place as u8, text);
             }
-            Message::Vote(what) => self.vote_from(seat, what),
-            Message::Turn(_, mut turn) => {
+            Message::Vote(what) if place < ARMIES => self.vote_from(place as u8, what),
+            Message::Turn(_, mut turn) if place < ARMIES => {
                 let Some(play) = &mut self.play else { return };
-                turn.orders.iter_mut().for_each(|o| o.army = seat);
-                if !play.take(seat, turn.clone(), true) {
-                    return self.lost(seat, None, table);
+                turn.orders.iter_mut().for_each(|o| o.army = place as u8);
+                if !play.take(place as u8, turn.clone(), true) {
+                    return self.lost(id, LEFT, table);
                 }
                 turn.check = None;
-                for (_, line) in self.lines.iter().filter(|l| l.0 != seat) {
-                    line.send(&Message::Turn(seat, turn.clone()));
+                for (_, line) in self.lines.iter().filter(|l| l.0 != id) {
+                    line.send(&Message::Turn(place as u8, turn.clone()));
                 }
             }
             _ => {}
@@ -328,13 +376,13 @@ impl Link {
 
     fn follow(&mut self, message: Message) {
         match message {
-            Message::Table(table, seat) if seat > 0 && table.person(seat as usize) => {
+            Message::Table(table, place) if table.id(place as usize).is_some_and(|id| id != HOST) => {
                 self.play = None;
-                self.side = seat;
+                self.side = place;
                 self.adopt(table);
             }
-            Message::Start(seed, delay, table) if self.play.is_none() && table.person(self.side as usize) && DELAYS.contains(&(delay as u32)) => {
-                self.play = Some(Play::new(delay as u32, &table));
+            Message::Start(seed, delay, table) if self.play.is_none() && table.id(self.side as usize).is_some_and(|id| id != HOST) && DELAYS.contains(&(delay as u32)) => {
+                self.play = Some(Play::new(delay as u32, &table, self.watching()));
                 self.table = table;
                 self.news.clear();
                 self.ready = Some(seed);
@@ -342,22 +390,19 @@ impl Link {
             Message::Chat(seat, text) => self.hear_chat(seat, text),
             Message::Sorry(why) => self.trouble = Some(net::sorry(why).into()),
             Message::Turn(seat, turn) => {
-                let own = seat == self.side;
+                let (own, host) = (seat == self.side, seat as usize == self.table.host());
                 if let Some(play) = &mut self.play
-                    && (own || !play.take(seat, turn, seat == 0))
+                    && (own || !play.take(seat, turn, host))
                 {
                     self.trouble = Some("The games lost step, so the battle has ended".into());
                 }
             }
-            Message::Gone(seat) if seat > 0 && seat != self.side => {
+            Message::Check(at, sum) => {
                 if let Some(play) = &mut self.play {
-                    play.leave(seat);
-                    self.news.push(format!("{} has left. A computer has taken over their army", self.table.title(seat as usize)));
-                    let mut table = self.table.clone();
-                    table.open(seat as usize);
-                    self.adopt(table);
+                    play.checks.push((0, at, sum));
                 }
             }
+            Message::Gone(place, why) if place != self.side && place as usize != self.table.host() => self.depart(place, why),
             Message::Votes(who, paused) => {
                 if let Some(play) = &mut self.play {
                     play.votes = std::array::from_fn(|n| who >> n & 1 == 1);
@@ -384,13 +429,14 @@ impl Link {
     }
 
     fn count(&mut self) {
-        let people = self.lines.len() + 1;
+        let people = self.table.players() + (self.host && self.watching()) as usize;
+        let alone = self.lines.is_empty();
         let Some(play) = &mut self.play else { return };
         if play.votes.iter().filter(|v| **v).count() * 2 > people {
-            (play.paused, play.votes) = (true, [false; ARMIES]);
+            (play.paused, play.votes) = (true, [false; PLACES]);
         }
-        if people == 1 {
-            (play.paused, play.votes) = (false, [false; ARMIES]);
+        if alone {
+            (play.paused, play.votes) = (false, [false; PLACES]);
         }
         play.moved = Instant::now();
         let who = play.votes.iter().enumerate().fold(0, |all, (n, v)| all | (*v as u8) << n);
@@ -401,7 +447,7 @@ impl Link {
     pub fn vote(&mut self) {
         let Some(play) = &self.play else { return };
         let what = if play.paused { END } else if play.votes[self.side as usize] { WITHDRAW } else { WANT };
-        if self.hosting() { self.vote_from(0, what) } else { self.tell(&Message::Vote(what)) }
+        if self.hosting() { self.vote_from(self.side, what) } else { self.tell(&Message::Vote(what)) }
     }
 
     pub fn paused(&self) -> bool {
@@ -414,7 +460,7 @@ impl Link {
 
     pub fn asking(&self) -> Option<String> {
         let votes = self.play.as_ref()?.votes;
-        (0..ARMIES).find(|n| votes[*n] && *n != self.side as usize).map(|n| self.table.title(n))
+        (0..PLACES).find(|n| votes[*n] && *n != self.side as usize).map(|n| self.table.title(n))
     }
 
     pub fn late(&self) -> Option<String> {
@@ -422,6 +468,12 @@ impl Link {
         let behind = |n: &usize| play.queues[*n].as_ref().is_some_and(|q| !q.left && q.turns.is_empty());
         let names: Vec<_> = (0..ARMIES).filter(behind).map(|n| self.table.title(n)).collect();
         (!names.is_empty()).then(|| names.join(" and "))
+    }
+
+    pub fn hurry(&self) -> f32 {
+        let queues = self.play.iter().filter(|_| self.watching()).flat_map(|p| p.queues.iter().flatten().filter(|q| !q.left));
+        let behind = queues.map(|q| q.turns.len()).min().unwrap_or(0);
+        if behind > AHEAD { 4.0 } else if behind > CLOSE * 2 { 1.5 } else { 1.0 }
     }
 
     pub fn plan(&mut self, tick: u32, mut orders: Vec<Order>, check: Option<(u32, u64)>) {
@@ -432,6 +484,12 @@ impl Link {
             if play.sums.len() > AHEAD {
                 play.sums.pop_front();
             }
+        }
+        if self.side as usize >= ARMIES {
+            if let Some((at, sum)) = check.filter(|_| self.host) {
+                self.tell(&Message::Check(at, sum));
+            }
+            return;
         }
         let turn = Turn { tick: tick + play.delay, check, orders };
         play.take(self.side, turn.clone(), false);
@@ -459,8 +517,8 @@ impl Link {
             return;
         }
         let mut table = self.table.clone();
-        for seat in (1..ARMIES as u8).filter(|s| wrong >> s & 1 == 1) {
-            self.lost(seat, Some(DIFFERS), &mut table);
+        for id in (0..ARMIES).filter(|s| wrong >> s & 1 == 1).filter_map(|s| self.table.id(s)).collect::<Vec<_>>() {
+            self.lost(id, DIFFERS, &mut table);
         }
     }
 
@@ -487,6 +545,7 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::table::{FRIEND, NORMAL, WATCHERS};
 
     type Room = Vec<(Link, Table)>;
 
@@ -516,13 +575,23 @@ mod tests {
         Ok(())
     }
 
+    fn put(room: &mut Room, name: &str, seat: usize) {
+        let table = &mut room[0].1;
+        let place = (0..PLACES).find(|p| table.name(*p) == name).unwrap();
+        let id = table.id(place).unwrap();
+        table.sit(id, seat);
+        pump(room);
+    }
+
     fn gather(guests: usize) -> Room {
-        let mut table = Table::new();
+        let mut table = Table::new("");
         (1..=guests).for_each(|n| table.seat(n, FRIEND));
         let door = Door::at(0, 1, true).unwrap();
         let mut room = vec![(Link::host(door, &table, "1.0"), table)];
         for n in 0..guests {
-            come(&mut room, ["Sam", "Alex", "Kit"][n]).unwrap();
+            let name = ["Sam", "Alex", "Kit"][n];
+            come(&mut room, name).unwrap();
+            put(&mut room, name, n + 1);
         }
         room
     }
@@ -572,7 +641,6 @@ mod tests {
         let mut room = gather(2);
         assert_eq!((room[1].0.side, room[2].0.side), (1, 2));
         assert_eq!(room[0].1.people(), 3);
-        assert_eq!(come(&mut room, "Late").unwrap_err(), net::sorry(FULL));
         room[1].0.ask(Ask::Name("Samantha".into()));
         room[1].0.ask(Ask::Team(3));
         room[2].0.ask(Ask::Ready(true));
@@ -585,6 +653,7 @@ mod tests {
             assert_eq!((table.title(1).as_str(), table.seats[1].team, table.seats[2].ready), ("Samantha", 3, true));
             let said: Vec<_> = link.chat.iter().filter(|s| s.color.is_some()).map(|s| s.text.as_str()).collect();
             assert_eq!(said, ["hello", "hi"]);
+            assert!(link.chat.iter().any(|s| s.text == "Alex is playing"));
         }
         room[0].1.open(1);
         pump(&mut room);
@@ -592,6 +661,8 @@ mod tests {
         assert!(!room[2].1.person(1) && room[2].0.chat.back().unwrap().text == "Samantha left");
         room.remove(1);
         come(&mut room, "New").unwrap();
+        assert_eq!(room[2].0.side as usize, ARMIES);
+        put(&mut room, "New", 1);
         assert_eq!(room[2].0.side, 1);
         room.remove(0);
         pump(&mut room);
@@ -603,7 +674,7 @@ mod tests {
         for wall in [false, true] {
             let middle = net::tests::middle();
             middle.wall.store(wall, std::sync::atomic::Ordering::Relaxed);
-            let mut table = Table::new();
+            let mut table = Table::new("");
             (1..3).for_each(|n| table.seat(n, FRIEND));
             let mut room = vec![(Link::host(Door::at(0, 1, true).unwrap(), &table, "1.0"), table)];
             room[0].0.show(&middle.at, "Friday", "secret", true);
@@ -615,7 +686,9 @@ mod tests {
             let call = |password: &str| net::Call { to: " friday ".into(), password: password.into(), server: middle.at.clone() };
             assert!(arrive(&mut room, "Sam", call("wrong")).unwrap_err().contains("password"));
             arrive(&mut room, "Sam", call("secret")).unwrap();
+            put(&mut room, "Sam", 1);
             arrive(&mut room, "Alex", call("secret")).unwrap();
+            put(&mut room, "Alex", 2);
             assert!(room.iter().all(|r| r.0.relayed() == wall));
             room[0].0.begin(9);
             for (link, table) in &mut room[1..] {
@@ -646,7 +719,7 @@ mod tests {
         step(&mut room, 0..20, None);
         room.remove(1);
         let heard = step(&mut room, 20..60, None);
-        assert!(room.iter().all(|r| r.0.trouble.is_none() && r.0.news.len() == 1 && r.0.news[0].contains("Sam")));
+        assert!(room.iter().all(|r| r.0.trouble.is_none() && r.0.news.len() == 1 && r.0.news[0].contains("Sam has left")));
         assert_eq!(heard[0], heard[1]);
         assert_eq!(heard[0].iter().filter(|h| h.1 == 129).count(), 1);
         room.remove(1);
@@ -660,6 +733,7 @@ mod tests {
         step(&mut room, 0..40, Some(2));
         assert_eq!(room.iter().map(|r| r.0.trouble.is_some()).collect::<Vec<_>>(), [false, false, true]);
         assert!(room[0].0.table.person(1) && !room[0].0.table.person(2));
+        assert!(room[..2].iter().all(|r| r.0.news[0].contains("Alex was dropped")));
     }
 
     #[test]
@@ -719,6 +793,7 @@ mod tests {
         pump(&mut room);
         assert!(!room[1].0.playing() && room[1].1.people() == 2 && room[1].0.side == 2);
         come(&mut room, "Again").unwrap();
+        put(&mut room, "Again", 1);
         room[0].0.begin(10);
         assert!(room[0].0.playing());
         pump(&mut room);
@@ -729,5 +804,89 @@ mod tests {
     #[test]
     fn slow_connections_get_more_time() {
         assert_eq!([0, 20, 100, 300, 5000].map(delay), [2, 2, 3, 5, 8]);
+    }
+
+    fn begin(room: &mut Room) {
+        pump(room);
+        room[0].0.begin(9);
+        for (link, table) in &mut room[1..] {
+            assert!((0..200).any(|_| {
+                std::thread::sleep(Duration::from_millis(5));
+                link.lobby(table).is_some()
+            }));
+        }
+    }
+
+    #[test]
+    fn spectators_see_every_order_and_give_none() {
+        let mut room = gather(1);
+        come(&mut room, "Eve").unwrap();
+        begin(&mut room);
+        assert!(room[2].0.watching() && !room[1].0.watching());
+        let heard = step(&mut room, 0..40, None);
+        assert!(room.iter().all(|r| r.0.trouble.is_none()) && heard.iter().all(|h| *h == heard[0]) && heard[0].len() == 2 * 38);
+        room[2].0.vote();
+        pump(&mut room);
+        assert!(room.iter().all(|r| r.0.asking().is_none() && !r.0.paused()));
+        room[0].0.remove(ARMIES);
+        pump(&mut room);
+        assert_eq!(room[2].0.trouble.as_deref(), Some(net::sorry(REMOVED)));
+        assert!(room[..2].iter().all(|r| r.0.news == ["Eve was removed by the host"]));
+        room[0].0.remove(1);
+        pump(&mut room);
+        assert!(room[1].0.trouble.is_some() && room[0].0.news[1].contains("Sam was removed by the host. A computer"));
+        assert!(!room[0].0.shared());
+    }
+
+    #[test]
+    fn a_spectator_that_differs_stops() {
+        let mut room = gather(1);
+        come(&mut room, "Eve").unwrap();
+        begin(&mut room);
+        step(&mut room, 0..40, Some(2));
+        assert_eq!(room.iter().map(|r| r.0.trouble.is_some()).collect::<Vec<_>>(), [false, false, true]);
+    }
+
+    #[test]
+    fn the_host_can_watch() {
+        let mut room = gather(2);
+        room[0].1.watch(0);
+        room[0].1.seat(0, NORMAL);
+        begin(&mut room);
+        assert!(room[0].0.watching() && room[0].0.hosting());
+        let heard = step(&mut room, 0..40, None);
+        assert!(room.iter().all(|r| r.0.trouble.is_none()) && heard.iter().all(|h| *h == heard[0]) && heard[0].len() == 2 * 38);
+        room[0].0.vote();
+        room[1].0.vote();
+        pump(&mut room);
+        assert!(room.iter().all(|r| r.0.paused()));
+        room[2].0.vote();
+        pump(&mut room);
+        step(&mut room, 40..80, Some(2));
+        assert_eq!(room.iter().map(|r| r.0.trouble.is_some()).collect::<Vec<_>>(), [false, false, true]);
+    }
+
+    #[test]
+    fn computers_fight_while_everyone_watches() {
+        let mut room = gather(0);
+        come(&mut room, "Eve").unwrap();
+        room[0].1.watch(0);
+        room[0].1.seat(0, NORMAL);
+        begin(&mut room);
+        let heard = step(&mut room, 0..40, None);
+        assert!(room.iter().all(|r| r.0.trouble.is_none() && r.0.watching()) && heard.iter().all(|h| h.is_empty()));
+        room[0].0.vote();
+        pump(&mut room);
+        assert!(room.iter().all(|r| r.0.paused()));
+    }
+
+    #[test]
+    fn a_full_lobby_turns_people_away() {
+        let mut room = gather(0);
+        (0..WATCHERS).for_each(|_| come(&mut room, "Eve").unwrap());
+        assert_eq!(come(&mut room, "Late").unwrap_err(), net::sorry(FULL));
+        room[0].1.open(ARMIES);
+        room[0].0.door.as_ref().unwrap().bar(std::net::Ipv4Addr::LOCALHOST);
+        assert_eq!(come(&mut room, "Eve").unwrap_err(), net::sorry(REMOVED));
     }
 }

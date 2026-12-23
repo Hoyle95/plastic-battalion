@@ -13,17 +13,18 @@ pub struct Setup {
     pub count: usize,
     pub rules: Rules,
     pub start: Start,
+    pub watch: bool,
     pub colors: Colors,
     pub seed: u64,
 }
 
 impl Setup {
     pub fn new(count: usize, rules: Rules) -> Setup {
-        Setup { count, rules, start: Start::default(), colors: USUAL, seed: SEED }
+        Setup { count, rules, start: Start::default(), watch: false, colors: USUAL, seed: SEED }
     }
 
     pub fn stage(self, scenes: &[Scene; 3]) -> &Scene {
-        &scenes[if self.count > 0 { 1 } else if self.start.armies().any(|a| a > 1) { 2 } else { 0 }]
+        &scenes[if self.count > 0 { 1 } else if self.start.armies().count() > 2 { 2 } else { 0 }]
     }
 }
 
@@ -57,6 +58,7 @@ pub struct Battle {
     clock: f32,
     pub link: Option<Link>,
     pub side: u8,
+    pub watching: bool,
     pub colors: Colors,
     pub tints: [Vec3; ARMIES],
     tick: u32,
@@ -68,7 +70,7 @@ pub struct Battle {
 
 impl Battle {
     pub fn new(setup: Setup, scene: &Scene, version: u64, link: Option<Link>) -> Battle {
-        let Setup { count, rules, start, colors, seed } = setup;
+        let Setup { count, rules, start, watch, colors, seed } = setup;
         let (send, work) = channel::<Work>();
         let (finish, receive) = channel::<Done>();
         let based = count == 0;
@@ -97,7 +99,8 @@ impl Battle {
                 }
             }
         });
-        let side = link.as_ref().map_or(0, |l| l.side);
+        let watching = watch || link.as_ref().is_some_and(|l| l.watching());
+        let side = if watching { start.armies().next().unwrap_or(0) } else { link.as_ref().map_or(0, |l| l.side) };
         let mut battle = Battle {
             send,
             receive,
@@ -112,6 +115,7 @@ impl Battle {
             clock: 0.0,
             link,
             side,
+            watching,
             colors,
             tints: tints(colors),
             tick: 0,
@@ -133,7 +137,9 @@ impl Battle {
     }
 
     pub fn order(&mut self, order: Order) {
-        self.orders.push(order);
+        if !self.watching {
+            self.orders.push(order);
+        }
     }
 
     fn dispatch(&mut self) {
@@ -176,7 +182,8 @@ impl Battle {
         if self.trouble().is_some() || self.paused() {
             return;
         }
-        self.clock = (self.clock + dt).min(TICK * 4.0);
+        let hurry = self.link.as_ref().map_or(1.0, |l| l.hurry());
+        self.clock = (self.clock + dt * hurry).min(TICK * 4.0);
         while self.clock >= TICK {
             if !self.working {
                 self.dispatch();
@@ -269,7 +276,8 @@ impl Battle {
     pub fn won(&self) -> Option<bool> {
         let team = self.board.team[self.side as usize];
         match self.winner() {
-            Some(winner) => Some(winner == team),
+            Some(winner) => Some(self.watching || winner == team),
+            None if self.watching => None,
             None => (self.based && !self.board.stands(self.side) && !self.ally()).then_some(false),
         }
     }
