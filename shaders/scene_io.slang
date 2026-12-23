@@ -8,5 +8,6 @@ struct Varying
     centroid float4 color : COLOR;
     centroid float4 surface : SURFACE;
     centroid float thickness : THICKNESS;
+    centroid float torn : TORN;
     nointerpolation uint index : INDEX;
 };

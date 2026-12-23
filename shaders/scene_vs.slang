@@ -20,6 +20,9 @@ Varying vertex_main(uint id : SV_VulkanVertexID, uint index : SV_VulkanInstanceI
     if (posed(i))
         o.surface = float4(o.surface.r, 0.0, 1.0, 1.0);
     o.thickness = float(v.words[1] >> 16) / 32767.0;
+    o.torn = damage(i) != 0 && i.kind >> 16 != 0 ? saturate((vertex_local(v).y - broken(i, vertex_local(v).xz)) * 2.5 + 1.0) : 0.0;
+    o.color.a = lerp(o.color.a, 1.0, o.torn);
+    o.thickness = lerp(o.thickness, 0.35, o.torn);
     o.index = index;
     return o;
 }
