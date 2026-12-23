@@ -28,7 +28,8 @@ struct Globals
     float marker_kind;
     float2 chosen;
     float chosen_radius;
-    float spare;
+    uint quality;
+    float shadow_part;
 };
 
 struct Vertex

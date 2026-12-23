@@ -131,6 +131,19 @@ impl Ui {
         self.edit.is_some()
     }
 
+    pub fn begin(&mut self) -> bool {
+        let first = self.slots.iter().map(|s| s.node).find(|&n| {
+            let node = &self.nodes[n];
+            let seen = both(corners(node.seen), node.clip);
+            let middle = [(seen[0] + seen[2]) * 0.5 * self.scale, (seen[1] + seen[3]) * 0.5 * self.scale];
+            node.enabled && self.over(middle) == Some(n)
+        });
+        if let Some(n) = first {
+            self.focus(n);
+        }
+        first.is_some()
+    }
+
     fn focus(&mut self, n: usize) {
         let What::Field(at) = self.nodes[n].what else { return };
         let Extra::Field { value, number, most, .. } = &self.extras[at] else { return };

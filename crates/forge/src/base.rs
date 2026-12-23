@@ -657,8 +657,8 @@ impl Brick {
         let round = 0.05;
         match self.cut {
             Cut::Plain => cuboid(p, half, round),
-            Cut::Round => cylinder_y(p, half.x + 0.07, half.y, round),
-            Cut::Roof => smax(cuboid(p, half, round), (p.x * 0.58 + p.y * 0.815) - 0.43 + trim * 1.4, 0.04),
+            Cut::Round => cylinder_y(p, half.x, half.y, round),
+            Cut::Roof => smax(cuboid(p, half, round), (p.x * 0.7 + p.y * 0.714) - self.half * 0.714 - 0.03 + trim * 1.2, 0.04),
         }
     }
 }

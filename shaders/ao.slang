@@ -17,7 +17,6 @@ void main(uint2 id : SV_DispatchThreadID)
     Globals* g = push.globals;
     if (any(id >= uint2(g.half_resolution)))
         return;
-    // Evaluate at half rate, but reconstruct from actual full-resolution pixels.
     int2 pixel = int2(id) * 2;
     float3 p = view_position(pixel);
     if (p.z > 1000.0)
@@ -37,16 +36,14 @@ void main(uint2 id : SV_DispatchThreadID)
         n = -n;
     float3 v = -normalize(p);
 
-    // Keep a useful footprint on the pavement at tactical zoom, and put
-    // most samples close enough to resolve studs and window recesses.
     float footprint = 2.0 * p.z * length(g.up) / g.resolution.y;
     float reach = clamp(3.8 + footprint * 12.0, 3.8, 8.0);
     float pixels = min(reach / footprint, 120.0);
     float turn = (((id.x + id.y & 3) << 2) + (id.x & 3)) / 16.0;
     float jitter = (id.y - id.x & 3) * 0.25;
     float open = 0.0;
-    const int slices = 3;
-    const int steps = 6;
+    const int slices = g.quality > 1 ? 3 : 2;
+    const int steps = g.quality > 1 ? 6 : 4;
     for (int slice = 0; slice < slices; slice++)
     {
         float phi = PI / slices * (slice + turn);
@@ -68,8 +65,6 @@ void main(uint2 id : SV_DispatchThreadID)
                 int2 offset = int2(round(way * (t * t * pixels + 1.0)));
                 float3 q = view_position(pixel + (side == 0 ? offset : -offset)) - p;
                 float span = max(length(q), 1e-5);
-                // Reject samples on the receiver plane, including rounded
-                // pixel offsets that fall outside the ideal slice.
                 float weight = saturate((dot(n, q) / span - 0.025) * 8.0);
                 weight *= saturate(1.0 - span * span / (reach * reach));
                 best = max(best, lerp(low, dot(q / span, v), weight));

@@ -69,7 +69,8 @@ struct Globals {
     marker_kind: f32,
     chosen: [f32; 2],
     chosen_radius: f32,
-    spare: f32,
+    quality: u32,
+    shadow_part: f32,
 }
 
 #[repr(C)]
@@ -178,6 +179,7 @@ pub struct Renderer {
     targets: Option<Targets>,
     swapchain: Option<Swapchain>,
     vsync: bool,
+    pub quality: u32,
     stale: bool,
     instances: Buffer,
     draws: Buffer,
@@ -583,6 +585,7 @@ impl Renderer {
                 targets: None,
                 swapchain: None,
                 vsync,
+                quality: 2,
                 stale: true,
                 instances,
                 draws,
@@ -637,6 +640,10 @@ impl Renderer {
             d.queue_wait_idle(gpu.queue).map_err(vk_error)?;
         }
         Ok(image.view)
+    }
+
+    pub fn weak(&self) -> bool {
+        self.gpu.weak
     }
 
     pub fn name(&self) -> &str {
@@ -779,7 +786,8 @@ impl Renderer {
             let tan = (FOV * 0.5).tan();
             let sun = vec3(-0.85, 0.42, -0.31).normalize();
             let reach = (camera.now.distance * 0.75 * aspect.max(1.0)).clamp(12.0, 175.0);
-            let texel = reach * 2.0 / SHADOW_SIZE as f32;
+            let side = if self.quality == 0 { SHADOW_SIZE / 2 } else { SHADOW_SIZE };
+            let texel = reach * 2.0 / side as f32;
             let sun_right = (-sun).cross(Vec3::UP).normalize();
             let sun_up = sun_right.cross(-sun);
             let center = vec3(camera.now.focus.x, 0.0, camera.now.focus.z);
@@ -815,7 +823,8 @@ impl Renderer {
                 marker_kind: marker.2 as u32 as f32,
                 chosen: [effects.chosen[0], effects.chosen[1]],
                 chosen_radius: effects.chosen[2],
-                spare: 0.0,
+                quality: self.quality,
+                shadow_part: side as f32 / SHADOW_SIZE as f32,
             };
             (frame.globals.mapped as *mut Globals).write(globals);
             if frame.version != battle.version {
@@ -918,8 +927,8 @@ impl Renderer {
             gpu.barrier(cmd, &[(self.shadow, none, depth_out)]);
             let depth_clear = |v: f32| vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: v, stencil: 0 } };
             let shadow = attach(self.shadow.view, depth_out, vk::AttachmentLoadOp::CLEAR, vk::AttachmentStoreOp::STORE).clear_value(depth_clear(1.0));
-            begin(gpu, cmd, SHADOW_SIZE, SHADOW_SIZE, None, Some(shadow));
-            area(SHADOW_SIZE, SHADOW_SIZE);
+            begin(gpu, cmd, side, side, None, Some(shadow));
+            area(side, side);
             bind(self.pipelines.shadow);
             props(1);
             units(true);
@@ -943,9 +952,14 @@ impl Renderer {
             stamp(3);
 
             let (hw, hh) = (half(t.width), half(t.height));
-            dispatch(self.pipelines.ao, 0, slot::AO_RAW, hw, hh);
+            let contact = self.quality > 0;
+            if contact {
+                dispatch(self.pipelines.ao, 0, slot::AO_RAW, hw, hh);
+            }
             gpu.barrier(cmd, &[(t.ao_raw, general, ready), (t.ao, none, general)]);
-            dispatch(self.pipelines.ao_blur, 0, slot::AO, hw, hh);
+            if contact {
+                dispatch(self.pipelines.ao_blur, 0, slot::AO, hw, hh);
+            }
             gpu.barrier(cmd, &[(t.ao, general, ready), (t.color_ms, none, color_out), (t.color, none, color_out)]);
             stamp(4);
 

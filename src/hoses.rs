@@ -317,7 +317,7 @@ impl Hoses {
                         Instance { position, scale: (0.2 + 0.16 * s) * shrink * (part * 8.0).min(1.0), rotation: Quat::axis_angle(Vec3::UP, 0.0), tint: goo_tint, kind: BLOB }
                     } else {
                         let spin = Quat::axis_angle(vec3(r, 0.6, v).normalize(), run * 7.0 + s * 6.0);
-                        Instance { position, scale: (0.48 + 0.2 * s) * shrink * (part * 8.0).min(1.0), rotation: spin, tint: COLORS[seed as usize % 5], kind: BRICK + [0, 1, 0, 2][seed as usize / 5 % 4] }
+                        Instance { position, scale: shrink * (part * 8.0).min(1.0), rotation: spin, tint: COLORS[seed as usize % 5], kind: BRICK + [1, 0, 1, 1][seed as usize / 5 % 4] }
                     });
                 }
             }

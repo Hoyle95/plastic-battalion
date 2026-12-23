@@ -9,6 +9,7 @@ pub fn vk_error(e: vk::Result) -> String {
 }
 
 pub struct Gpu {
+    pub weak: bool,
     _entry: ash::Entry,
     pub instance: ash::Instance,
     pub surfaces: khr::surface::Instance,
@@ -129,6 +130,7 @@ impl Gpu {
             })?;
             Ok(Gpu {
                 name: CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy().into_owned(),
+                weak: properties.device_type != vk::PhysicalDeviceType::DISCRETE_GPU,
                 tick: properties.limits.timestamp_period,
                 granularity: properties.limits.buffer_image_granularity.max(256),
                 memory: instance.get_physical_device_memory_properties(physical),
