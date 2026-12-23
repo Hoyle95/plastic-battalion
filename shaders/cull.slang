@@ -130,7 +130,7 @@ void main(uint id : SV_DispatchThreadID)
     item.scale = 1.0;
     item.rotation = multiply(turn, rock);
     float shade = 0.92 + 0.16 * hash(float2(id, 3.0));
-    item.tint = (army == 0 ? float3(0.075, 0.17, 0.04) : float3(0.56, 0.36, 0.165)) * shade;
+    item.tint = g.tints[army & 3].rgb * shade;
     item.kind = (u.info >> 23 & 1) * 2 | (truck ? 12 : 8);
     push.instances[slot] = item;
     sort(slot, figure, position + float3(0, 2.4, 0), 3.2);

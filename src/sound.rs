@@ -2,6 +2,7 @@ use crate::battle::Battle;
 use crate::camera::Camera;
 use crate::mods::{remember, setting};
 use kit::math::Vec3;
+use kit::tape::Reel;
 use sdl3_sys::everything::*;
 use sim::Flow;
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ const VOICES: usize = 44;
 const LOOPS: usize = 3;
 const BLOCK: usize = 512;
 const NEAR: f32 = 62.0;
+const MARCH: &[u8] = include_bytes!("../assets/sounds/march.tape");
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Noise {
@@ -93,10 +95,19 @@ struct Turning {
     goal: [f32; 2],
 }
 
+#[derive(Default)]
+struct Tune {
+    at: usize,
+    reels: [Reel; 2],
+    now: f32,
+    goal: f32,
+}
+
 struct Mixer {
     clips: Vec<Vec<f32>>,
     voices: Vec<Voice>,
     loops: [Turning; LOOPS],
+    tune: Tune,
     volume: f32,
     level: f32,
     press: f32,
@@ -106,9 +117,28 @@ fn clip(data: &[u8]) -> Vec<f32> {
     data[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect()
 }
 
+impl Tune {
+    fn fill(&mut self, out: &mut [f32]) {
+        if self.goal == 0.0 && self.now < 0.001 {
+            *self = Tune::default();
+            return;
+        }
+        for frame in out.chunks_exact_mut(2) {
+            self.now += (self.goal - self.now) * 0.00005;
+            for (side, x) in frame.iter_mut().enumerate() {
+                *x += self.reels[side].read(MARCH[self.at] >> (side * 4) & 15) * self.now;
+            }
+            self.at += 1;
+            if self.at == MARCH.len() {
+                (self.at, self.reels) = (0, Default::default());
+            }
+        }
+    }
+}
+
 impl Mixer {
     fn new() -> Mixer {
-        Mixer { clips: CLIPS.iter().map(|c| clip(c)).collect(), voices: Vec::with_capacity(VOICES), loops: Default::default(), volume: 0.0, level: 0.0, press: 0.0 }
+        Mixer { clips: CLIPS.iter().map(|c| clip(c)).collect(), voices: Vec::with_capacity(VOICES), loops: Default::default(), tune: Tune::default(), volume: 0.0, level: 0.0, press: 0.0 }
     }
 
     fn add(&mut self, voice: Voice) {
@@ -158,6 +188,7 @@ impl Mixer {
                 l.at = (l.at + 1) % data.len();
             }
         }
+        self.tune.fill(out);
         for frame in out.chunks_exact_mut(2) {
             self.level += (self.volume - self.level) * 0.0006;
             let peak = frame[0].abs().max(frame[1].abs());
@@ -195,6 +226,7 @@ pub struct Sound {
     place: Option<PathBuf>,
     pub volume: i32,
     pub mute: bool,
+    pub music: bool,
     random: u32,
     seen: (u64, usize, i32, bool),
     built: Vec<u8>,
@@ -205,7 +237,8 @@ impl Sound {
         let saved = place.as_ref().and_then(|p| std::fs::read_to_string(p.join("settings.txt")).ok()).unwrap_or_default();
         let volume = setting(&saved, "volume").and_then(|v| v.parse().ok()).unwrap_or(80).clamp(0, 100);
         let mute = setting(&saved, "sound") == Some("off");
-        let mut sound = Sound { mixer: None, stream: std::ptr::null_mut(), tape: tape.map(|t| (t.into(), Vec::new())), place, volume, mute, random: 0x1234_5677, seen: (0, 0, 0, false), built: Vec::new() };
+        let music = setting(&saved, "music") != Some("off");
+        let mut sound = Sound { mixer: None, stream: std::ptr::null_mut(), tape: tape.map(|t| (t.into(), Vec::new())), place, volume, mute, music, random: 0x1234_5677, seen: (0, 0, 0, false), built: Vec::new() };
         if !on && sound.tape.is_none() {
             return sound;
         }
@@ -239,12 +272,24 @@ impl Sound {
             let path = place.join("settings.txt");
             let _ = remember(&path, "volume", &self.volume.to_string());
             let _ = remember(&path, "sound", if self.mute { "off" } else { "on" });
+            let _ = remember(&path, "music", if self.music { "on" } else { "off" });
         }
     }
 
     pub fn silence(&mut self) {
         self.mute = !self.mute;
         self.keep();
+    }
+
+    pub fn quieten(&mut self) {
+        self.music = !self.music;
+        self.keep();
+    }
+
+    pub fn accompany(&self, wanted: bool) {
+        if let Some(mixer) = &self.mixer {
+            hold(mixer).tune.goal = if wanted && self.music { 0.32 } else { 0.0 };
+        }
     }
 
     pub fn change(&mut self, steps: i32) {
@@ -326,7 +371,7 @@ impl Sound {
         let board = &battle.board;
         let side = battle.side as usize;
         let built = |s: &sim::Site| if s.alive() && s.built >= s.make.plan().ticks { s.level } else { 0 };
-        let (won, count) = (battle.winner(), if battle.based { board.count[side] as i32 } else { 0 });
+        let (won, count) = (battle.won(), if battle.based { board.count[side] as i32 } else { 0 });
         if self.seen.0 != started || !playing {
             self.seen = (started, board.sites.len(), count, won.is_some());
             self.built = board.sites.iter().map(built).collect();
@@ -344,8 +389,8 @@ impl Sound {
         if ready {
             self.play(Noise::Ready);
         }
-        if let Some(army) = won.filter(|_| !self.seen.3) {
-            self.play(if army == battle.side { Noise::Won } else { Noise::Lost });
+        if let Some(won) = won.filter(|_| !self.seen.3) {
+            self.play(if won { Noise::Won } else { Noise::Lost });
         }
         self.seen = (started, board.sites.len(), count, won.is_some());
     }
@@ -442,6 +487,18 @@ mod tests {
         assert!(mixer.voices.iter().any(|v| v.sides[0] == 0.9));
         mixer.add(voice(Noise::Boom, 0.01));
         assert!(mixer.voices.iter().all(|v| v.sides[0] != 0.01));
+    }
+
+    #[test]
+    fn the_march_goes_round_and_fades_away() {
+        let mut mixer = Mixer::new();
+        (mixer.volume, mixer.level, mixer.tune.goal) = (1.0, 1.0, 0.32);
+        let blocks = MARCH.len() / BLOCK + 20;
+        assert!((0.15..0.5).contains(&loudest(&mut mixer, blocks)));
+        assert!(mixer.tune.at < 48000 && mixer.tune.at > 0);
+        mixer.tune.goal = 0.0;
+        loudest(&mut mixer, 300);
+        assert_eq!((loudest(&mut mixer, 5), mixer.tune.at), (0.0, 0));
     }
 
     #[test]

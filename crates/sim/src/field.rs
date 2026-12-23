@@ -1,12 +1,12 @@
 use crate::{EDGE, HALF_X, HALF_Z, ONE, Obstacle, unit};
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 
 const CELL: i32 = 2 * ONE;
 const WIDTH: i32 = HALF_X;
 const DEPTH: i32 = HALF_Z;
 const CLEARANCE: i32 = ONE + ONE / 2;
 const WALL: u32 = u32::MAX;
+const RINGS: usize = 32;
+const AROUND: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
 
 pub struct Ground {
     state: Vec<u8>,
@@ -33,10 +33,20 @@ impl Ground {
         for z in 0..DEPTH {
             for x in 0..WIDTH {
                 let p = middle(x, z);
-                let off = p[0].abs() > HALF_X * ONE - EDGE || p[1].abs() > HALF_Z * ONE - EDGE;
-                let blocked = off || obstacles.iter().any(|o| o.covers(p[0], p[1], CLEARANCE));
-                let close = obstacles.iter().any(|o| o.covers(p[0], p[1], CLEARANCE + 3 * CELL));
-                state[(x + z * WIDTH) as usize] = if blocked { 2 } else { close as u8 };
+                if p[0].abs() > HALF_X * ONE - EDGE || p[1].abs() > HALF_Z * ONE - EDGE {
+                    state[(x + z * WIDTH) as usize] = 2;
+                }
+            }
+        }
+        for o in obstacles {
+            let [low, high] = o.bounds(CLEARANCE + 3 * CELL).map(|p| cell(p) as i32);
+            for z in low / WIDTH..=high / WIDTH {
+                for x in low % WIDTH..=high % WIDTH {
+                    let (p, s) = (middle(x, z), &mut state[(x + z * WIDTH) as usize]);
+                    if *s < 2 && o.covers(p[0], p[1], CLEARANCE + 3 * CELL) {
+                        *s = if o.covers(p[0], p[1], CLEARANCE) { 2 } else { 1 };
+                    }
+                }
             }
         }
         Ground { state }
@@ -59,15 +69,21 @@ impl Field {
         let state = &ground.state;
         let size = state.len();
         let mut cost = vec![WALL; size];
-        let mut heap = BinaryHeap::new();
+        let mut rings: [Vec<u32>; RINGS] = Default::default();
         cost[cell(goal)] = 0;
-        heap.push(Reverse((0u32, cell(goal) as u32)));
-        while let Some(Reverse((c, at))) = heap.pop() {
+        rings[0].push(cell(goal) as u32);
+        let (mut c, mut waiting) = (0u32, 1);
+        while waiting > 0 {
+            let Some(at) = rings[c as usize % RINGS].pop() else {
+                c += 1;
+                continue;
+            };
+            waiting -= 1;
             if c > cost[at as usize] {
                 continue;
             }
             let (x, z) = (at as i32 % WIDTH, at as i32 / WIDTH);
-            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)] {
+            for (dx, dz) in AROUND {
                 let (nx, nz) = (x + dx, z + dz);
                 if nx < 0 || nz < 0 || nx >= WIDTH || nz >= DEPTH {
                     continue;
@@ -80,7 +96,8 @@ impl Field {
                 let total = c + if corner { 14 } else { 10 } + state[next] as u32 * 4;
                 if total < cost[next] {
                     cost[next] = total;
-                    heap.push(Reverse((total, next as u32)));
+                    rings[total as usize % RINGS].push(next as u32);
+                    waiting += 1;
                 }
             }
         }
@@ -91,7 +108,7 @@ impl Field {
                 let mut pull = [0i64; 2];
                 let mut best = cost[at];
                 let mut lowest = [0i32; 2];
-                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)] {
+                for (dx, dz) in AROUND {
                     let (nx, nz) = (x + dx, z + dz);
                     if nx < 0 || nz < 0 || nx >= WIDTH || nz >= DEPTH {
                         continue;

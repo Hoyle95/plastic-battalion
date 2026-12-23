@@ -27,6 +27,13 @@ float2 spiral(uint i, float count, float turn)
     return sqrt((i + 0.5) / count) * float2(cos(a), sin(a));
 }
 
+float quad_mean(float v, float2 pixel)
+{
+    float2 side = 0.5 - float2(uint2(pixel) & 1);
+    v += ddx_fine(v) * side.x;
+    return v + ddy_fine(v) * side.y;
+}
+
 float3 sun_shadow(float3 p, float3 n, float turn)
 {
     float texel = push.globals.sun_texel;
@@ -43,7 +50,7 @@ float3 sun_shadow(float3 p, float3 n, float turn)
     float world_to_uv = 0.5 / push.globals.shadow_reach;
     float range = push.globals.sun_range;
     float bias = 0.005 + texel * 0.12;
-    float search = 0.35 * world_to_uv;
+    float search = 0.6 * world_to_uv;
     float center = textures[SHADOW].SampleLevel(point_clamp, uv * part, 0).r;
     float hits = center < s.z - bias / range ? 1.0 : 0.0;
     float sum = center * hits;
@@ -208,6 +215,8 @@ float4 fragment_main(Varying v) : SV_Target
         if (abs(v.local.y) < 1.14 && (v.local.x > 10.9 || abs(v.local.z) > 7.9))
         {
             float page = value_noise(float3(v.local.y * 34.0, v.local.x * 0.12, v.local.z * 0.12));
+            float thick = value_noise(float3(v.local.y * 9.0, v.local.x * 0.12, v.local.z * 0.12));
+            page = lerp(thick * 0.5 + 0.25, page, saturate(1.5 - fwidth(v.local.y) * 34.0));
             albedo = float3(0.74, 0.68, 0.54) * (0.62 + 0.42 * page);
             rough = 0.9;
         }
@@ -223,6 +232,8 @@ float4 fragment_main(Varying v) : SV_Target
     float turn = grain(v.clip.xy) * 2.0 * PI;
     float pane = window_light(v.world);
     float3 shade = pane > 0.001 ? sun_shadow(v.world, normalize(v.normal), turn) : float3(0.0, 1.0, 1.0);
+    float even = saturate(quad_mean(shade.x, v.clip.xy));
+    shade.x = lerp(shade.x, even, saturate(shade.y * 0.6 - 0.2));
     if (push.globals.quality > 1 && shade.x > 0.01 && nl > 0.0)
         shade.x = min(shade.x, contact_visibility(v.world, normalize(v.normal), turn / (2.0 * PI)));
     float3 light = push.globals.sun_color * pane;
@@ -261,7 +272,8 @@ float4 fragment_main(Varying v) : SV_Target
     float3 r = reflect(-view, n);
     float2 ab = split_sum(rough, nv);
     float hidden = saturate(pow(nv + ao, exp2(-16.0 * rough * rough - 1.0)) - 1.0 + ao);
-    ambient += environment(r, rough) * (f0 * ab.x + ab.y) * hidden;
+    float below = 1.0 - 0.8 * saturate(-2.0 * n.y);
+    ambient += environment(r, rough) * (f0 * ab.x + ab.y) * hidden * below;
 
     if ((item.kind & 3) == 2)
         ambient += float3(0.42, 0.85, 0.16) * (0.025 + 0.6 * pow(1.0 - nv, 2.5));

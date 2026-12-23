@@ -6,6 +6,7 @@ mod props;
 mod room;
 mod sdf;
 mod soldier;
+mod music;
 mod sound;
 
 use kit::math::{Vec3, vec3};
@@ -111,6 +112,7 @@ fn main() {
         for (name, data) in sound::bake() {
             save(&format!("sounds/{name}.wav"), &data);
         }
+        save("sounds/march.tape", &music::bake());
         println!("sounds");
     }
     if want("room") {

@@ -12,6 +12,8 @@ image { sprite-cell: 16px 16px; }
 .branch { display: flex; align-items: center; gap: 8px; padding: 2px 6px; }
 .branch img { width: 24px; height: 24px; }
 .branch.tan { color: var(--tan); }
+.branch.grey { color: var(--grey); }
+.branch.blue { color: var(--blue); }
 
 .setting { display: flex; align-items: center; }
 .setting input { width: 80px; text-align: right; }
@@ -24,6 +26,8 @@ canvas { stroke: var(--quiet); stroke-width: 1px; }
 #plan text { font-family: pixel; font-size: 8px; }
 rect.green { stroke: var(--green); stroke-width: 2px; }
 rect.tan { stroke: var(--tan); stroke-width: 2px; }
+rect.grey { stroke: var(--grey); stroke-width: 2px; }
+rect.blue { stroke: var(--blue); stroke-width: 2px; }
 .pile { stroke: var(--plastic); stroke-width: 2px; stroke-dasharray: 6px 4px; }
 .way { stroke: var(--bright); stroke-width: 3px; stroke-dasharray: 10px 6px; }
 canvas text { font-size: 13px; font-weight: 720; }

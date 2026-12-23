@@ -68,7 +68,7 @@ impl Command {
     pub fn ghost(&self, camera: &Camera, aspect: f32, battle: &Battle, scenery: &[Obstacle]) -> Option<(Make, [f32; 2], bool)> {
         let make = self.placing?;
         let at = camera.ground(self.mouse, aspect)?.map(f32::round);
-        let foes = battle.units.iter().filter(|u| u.figure != FALLEN && u.army & 127 != battle.side).map(|u| u.to.map(fixed));
+        let foes = battle.units.iter().filter(|u| u.figure != FALLEN && battle.foe(u.army)).map(|u| u.to.map(fixed));
         let good = battle.board.sites.iter().filter(|s| s.army == battle.side && s.unfinished()).count() < sim::OPEN && sim::fits(scenery, &battle.board, foes, battle.side, make, at.map(fixed));
         Some((make, at, good))
     }
@@ -220,7 +220,7 @@ impl Command {
                         self.site = None;
                         battle.choose(&found, input.shift);
                     }
-                    None => match self.under(battle.side, at, camera, aspect, battle) {
+                    None => match self.under(|a| a == battle.side, at, camera, aspect, battle) {
                         Some(u) if input.shift && battle.chosen(u) => battle.drop(u),
                         Some(u) => {
                             battle.choose(&[u], input.shift);
@@ -260,8 +260,8 @@ impl Command {
             }
         {
             let table = matches!(screen.press(at, size), Press::Table);
-            let foe = self.under(1 - battle.side, at, camera, aspect, battle).filter(|_| table);
-            let fort = self.building(at, camera, aspect, battle).filter(|&n| table && battle.board.sites[n as usize].army != battle.side);
+            let foe = self.under(|a| battle.foe(a), at, camera, aspect, battle).filter(|_| table);
+            let fort = self.building(at, camera, aspect, battle).filter(|&n| table && battle.foe(battle.board.sites[n as usize].army));
             let [x, z] = match (foe, fort) {
                 (Some(u), _) => battle.place(u as usize),
                 (_, Some(n)) => battle.board.sites[n as usize].at.map(|v| v as f32 / ONE as f32),
@@ -298,11 +298,11 @@ impl Command {
         (0..battle.units.len()).filter(mine).filter(shown).map(|i| i as u16).collect()
     }
 
-    fn under(&self, army: u8, at: [f32; 2], camera: &Camera, aspect: f32, battle: &Battle) -> Option<u16> {
+    fn under(&self, army: impl Fn(u8) -> bool, at: [f32; 2], camera: &Camera, aspect: f32, battle: &Battle) -> Option<u16> {
         let mut best = None;
         let mut least = f32::MAX;
         for (i, u) in battle.units.iter().enumerate() {
-            if u.army & 127 != army || u.figure == FALLEN {
+            if !army(u.army & 127) || u.figure == FALLEN {
                 continue;
             }
             let [x, z] = battle.place(i);
@@ -319,7 +319,7 @@ impl Command {
     }
 
     fn alike(&self, at: [f32; 2], camera: &Camera, aspect: f32, battle: &mut Battle) {
-        let Some(u) = self.under(battle.side, at, camera, aspect, battle) else { return };
+        let Some(u) = self.under(|a| a == battle.side, at, camera, aspect, battle) else { return };
         let figure = battle.units[u as usize].figure & 15;
         let mut found = Self::seen(camera, aspect, battle, |p| (0..2).all(|i| (0.0..=1.0).contains(&p[i])));
         found.retain(|&i| battle.units[i as usize].figure & 15 == figure);
