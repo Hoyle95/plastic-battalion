@@ -1,6 +1,6 @@
 use crate::battle::Battle;
 use crate::camera::Camera;
-use crate::panel::{self, Action, MENU, Press};
+use crate::panel::{Action, MENU, Press, Screen};
 use crate::window::Input;
 use kit::math::vec3;
 use sim::{Act, FALLEN, Make, ONE, Obstacle, Order, Pile, Site};
@@ -87,7 +87,7 @@ impl Command {
         }
     }
 
-    fn manage(&mut self, input: &mut Input, size: (u32, u32), camera: &mut Camera, battle: &mut Battle, scenery: &[Obstacle]) {
+    fn manage(&mut self, input: &mut Input, screen: &mut Screen, size: (u32, u32), camera: &mut Camera, battle: &mut Battle, scenery: &[Obstacle]) {
         let aspect = size.0 as f32 / size.1 as f32;
         if !battle.based {
             return;
@@ -108,7 +108,7 @@ impl Command {
         }
         if let Some((at, _)) = input.press {
             self.mouse = at;
-            let press = panel::press(at, size, battle, self);
+            let press = screen.press(at, size);
             match press {
                 Press::Table => {
                     if let Some(make) = self.placing {
@@ -137,7 +137,7 @@ impl Command {
         }
         if self.mapping {
             if let Some(at) = input.mouse
-                && let Press::Map(at) = panel::press(at, size, battle, self)
+                && let Press::Map(at) = screen.press(at, size)
             {
                 camera.look(at);
             }
@@ -149,7 +149,7 @@ impl Command {
                 return;
             }
             let mut ground = camera.ground(at, aspect);
-            match panel::press(at, size, battle, self) {
+            match screen.press(at, size) {
                 Press::Table => {}
                 Press::Map(at) => ground = Some(at),
                 _ => ground = None,
@@ -182,8 +182,8 @@ impl Command {
         near.min_by(|a, b| away(a.1).total_cmp(&away(b.1))).map(|(n, _)| n as u16)
     }
 
-    pub fn update(&mut self, input: &mut Input, camera: &mut Camera, size: (u32, u32), battle: &mut Battle, scenery: &[Obstacle], dt: f32) {
-        self.manage(input, size, camera, battle, scenery);
+    pub fn update(&mut self, input: &mut Input, screen: &mut Screen, camera: &mut Camera, size: (u32, u32), battle: &mut Battle, scenery: &[Obstacle], dt: f32) {
+        self.manage(input, screen, size, camera, battle, scenery);
         let (camera, aspect) = (&*camera, size.0 as f32 / size.1 as f32);
         if let Some((_, age, _)) = &mut self.marker {
             *age += dt;
@@ -248,12 +248,12 @@ impl Command {
         }
         if let Some(at) = input.send
             && battle.count() > 0
-            && let Some(ground) = match panel::press(at, size, battle, self) {
+            && let Some(ground) = match screen.press(at, size) {
                 Press::Map(at) => Some(at),
                 _ => camera.ground(at, aspect),
             }
         {
-            let table = matches!(panel::press(at, size, battle, self), Press::Table);
+            let table = matches!(screen.press(at, size), Press::Table);
             let foe = self.under(1 - battle.side, at, camera, aspect, battle).filter(|_| table);
             let fort = self.building(at, camera, aspect, battle).filter(|&n| table && battle.board.sites[n as usize].army != battle.side);
             let [x, z] = match (foe, fort) {

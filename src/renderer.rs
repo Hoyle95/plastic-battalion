@@ -3,7 +3,8 @@ use crate::gpu::{Arena, Buffer, Gpu, Image, ImageInfo, Result, vk_error};
 use crate::battle::Battle;
 use crate::effects::{Effects, FIXTURES, MAX_PIECES, MAX_SPARKS, Spark};
 use crate::scene::{FIGURES, FIRST_FIGURE, Instance, MESHES, SOLDIERS, Scene};
-use crate::text::{MAX_GLYPHS, Text};
+use crate::panel::{MAX_QUADS, Screen};
+use ui::Quad;
 use ash::vk::{self, Format, ImageLayout as Layout, ImageUsageFlags as Usage};
 use kit::math::{Mat4, Vec3, vec3};
 
@@ -34,6 +35,7 @@ mod slot {
     pub const LENS: u32 = 8;
     pub const BLOOM: u32 = 9;
     pub const BLOOM_LEVELS: u32 = 5;
+    pub const FONT: u32 = 14;
 }
 
 #[repr(C)]
@@ -110,7 +112,7 @@ struct Frame {
     pieces: Buffer,
     pieces_version: u64,
     sparks: Buffer,
-    glyphs: Buffer,
+    quads: Buffer,
 }
 
 struct Pipelines {
@@ -123,7 +125,7 @@ struct Pipelines {
     ring: vk::Pipeline,
     spark: vk::Pipeline,
     last: vk::Pipeline,
-    text: vk::Pipeline,
+    ui: vk::Pipeline,
     wood: vk::Pipeline,
     ao: vk::Pipeline,
     ao_blur: vk::Pipeline,
@@ -184,6 +186,7 @@ pub struct Renderer {
     draws: Buffer,
     template: Vec<vk::DrawIndexedIndirectCommand>,
     pub stats: Stats,
+    letters: [f32; 4],
     gpu: Gpu,
 }
 
@@ -330,7 +333,7 @@ impl Pipelines {
         };
         let spark = Raster { vertex: spirv!("spark_vs"), fragment: Some(spirv!("spark_fs")), ..ring };
         let last = Raster { fragment: Some(spirv!("final_fs")), color: Some(screen), depth: None, samples: vk::SampleCountFlags::TYPE_1, ..sky };
-        let text = Raster { vertex: spirv!("text_vs"), fragment: Some(spirv!("text_fs")), blend: true, ..last };
+        let ui = Raster { vertex: spirv!("ui_vs"), fragment: Some(spirv!("ui_fs")), blend: true, ..last };
         Ok(Pipelines {
             layout,
             cull: compute(gpu, layout, spirv!("cull"))?,
@@ -341,7 +344,7 @@ impl Pipelines {
             ring: raster(gpu, layout, &ring)?,
             spark: raster(gpu, layout, &spark)?,
             last: raster(gpu, layout, &last)?,
-            text: raster(gpu, layout, &text)?,
+            ui: raster(gpu, layout, &ui)?,
             wood: compute(gpu, layout, spirv!("wood"))?,
             ao: compute(gpu, layout, spirv!("ao"))?,
             ao_blur: compute(gpu, layout, spirv!("ao_blur"))?,
@@ -354,7 +357,7 @@ impl Pipelines {
 
     fn all(&self) -> [vk::Pipeline; 16] {
         [
-            self.cull, self.shadow, self.depth, self.scene, self.sky, self.ring, self.spark, self.last, self.text, self.wood, self.ao, self.ao_blur,
+            self.cull, self.shadow, self.depth, self.scene, self.sky, self.ring, self.spark, self.last, self.ui, self.wood, self.ao, self.ao_blur,
             self.lens_prepare, self.lens_blur, self.bloom_down, self.bloom_up,
         ]
     }
@@ -372,7 +375,7 @@ fn target(width: u32, height: u32, format: Format, usage: Usage, samples: vk::Sa
 }
 
 impl Renderer {
-    pub fn new(gpu: Gpu, vsync: bool) -> Result<Renderer> {
+    pub fn new(gpu: Gpu, font: &ui::font::Font, vsync: bool) -> Result<Renderer> {
         unsafe {
             let mut fixed = Arena::default();
             let one = vk::SampleCountFlags::TYPE_1;
@@ -457,7 +460,7 @@ impl Renderer {
                     pieces: gpu.buffer(&mut fixed, ((FIXTURES + MAX_PIECES) * size_of::<Instance>()) as u64, storage, true)?,
                     pieces_version: 0,
                     sparks: gpu.buffer(&mut fixed, (MAX_SPARKS * size_of::<Spark>()) as u64, storage, true)?,
-                    glyphs: gpu.buffer(&mut fixed, (MAX_GLYPHS * 16) as u64, storage, true)?,
+                    quads: gpu.buffer(&mut fixed, (MAX_QUADS * size_of::<Quad>()) as u64, storage, true)?,
                 });
             }
 
@@ -470,9 +473,12 @@ impl Renderer {
             let lit = gpu.image(&mut fixed, &ImageInfo { levels: 7, cube: true, ..target(128, 128, light_format, sampled, one) })?;
             let room = gpu.image(&mut fixed, &ImageInfo { cube: true, ..target(256, 256, light_format, sampled, one) })?;
 
+            let letters = gpu.image(&mut fixed, &target(font.size[0], font.size[1], Format::R8_UNORM, sampled, one))?;
+
             let pipelines = Pipelines::new(&gpu, set_layout, screen_format(&gpu)?.format)?;
             let ready = Layout::SHADER_READ_ONLY_OPTIMAL;
             write_slot(&gpu, set, 0, slot::SHADOW, shadow.view, ready);
+            write_slot(&gpu, set, 0, slot::FONT, letters.view, ready);
             write_slot(&gpu, set, 1, 0, lit.view, ready);
             write_slot(&gpu, set, 1, 1, room.view, ready);
             for (i, image) in wood.iter().enumerate() {
@@ -503,6 +509,8 @@ impl Renderer {
                 *v = f32::from_le_bytes(light[i * 4..i * 4 + 4].try_into().unwrap());
             }
             data.extend(&light[144..]);
+            let letters_at = data.len() as u64;
+            data.extend(font.pixels);
             use vk::BufferUsageFlags as B;
             let geometry = gpu.buffer(&mut fixed, geometry_size, B::STORAGE_BUFFER | B::INDEX_BUFFER | B::TRANSFER_DST, false)?;
             for lod in meshes.iter_mut().flat_map(|m| &mut m.lods) {
@@ -525,7 +533,7 @@ impl Renderer {
             gpu.device.begin_command_buffer(cmd, &begin).map_err(vk_error)?;
             gpu.device.cmd_copy_buffer(cmd, staging.raw, geometry.raw, &[vk::BufferCopy { src_offset: 0, dst_offset: 0, size: geometry_size }]);
             let to_copy = Layout::TRANSFER_DST_OPTIMAL;
-            gpu.barrier(cmd, &[(lit, Layout::UNDEFINED, to_copy), (room, Layout::UNDEFINED, to_copy)]);
+            gpu.barrier(cmd, &[(lit, Layout::UNDEFINED, to_copy), (room, Layout::UNDEFINED, to_copy), (letters, Layout::UNDEFINED, to_copy)]);
             let mut offset = geometry_size;
             for (image, size, level) in (0..7).map(|l| (lit, 128u32 >> l, l)).chain([(room, 256, 0)]) {
                 let region = vk::BufferImageCopy {
@@ -537,7 +545,14 @@ impl Renderer {
                 gpu.device.cmd_copy_buffer_to_image(cmd, staging.raw, image.raw, to_copy, &[region]);
                 offset += size as u64 * size as u64 * 24;
             }
-            gpu.barrier(cmd, &[(lit, to_copy, ready), (room, to_copy, ready)]);
+            let region = vk::BufferImageCopy {
+                buffer_offset: letters_at,
+                image_subresource: layers(0, 1),
+                image_extent: vk::Extent3D { width: font.size[0], height: font.size[1], depth: 1 },
+                ..Default::default()
+            };
+            gpu.device.cmd_copy_buffer_to_image(cmd, staging.raw, letters.raw, to_copy, &[region]);
+            gpu.barrier(cmd, &[(lit, to_copy, ready), (room, to_copy, ready), (letters, to_copy, ready)]);
 
             gpu.barrier(cmd, &[(wood[0], Layout::UNDEFINED, Layout::GENERAL), (wood[1], Layout::UNDEFINED, Layout::GENERAL)]);
             gpu.device.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, pipelines.layout, 0, &[set], &[]);
@@ -577,6 +592,7 @@ impl Renderer {
                 draws,
                 template,
                 stats: Stats { passes: [0.0; 7], gpu: 0.0, triangles: 0, units: 0, video_memory: 0 },
+                letters: [font.size[0] as f32, font.size[1] as f32, font.em, font.reach],
                 gpu,
             })
         }
@@ -685,7 +701,7 @@ impl Renderer {
         }
     }
 
-    pub fn draw(&mut self, size: (u32, u32), scene: &Scene, battle: &Battle, effects: &Effects, camera: &Camera, marker: ([f32; 2], f32, bool), text: &Text, time: f32, capture: Option<&str>) -> Result<bool> {
+    pub fn draw(&mut self, size: (u32, u32), scene: &Scene, battle: &Battle, effects: &Effects, camera: &Camera, marker: ([f32; 2], f32, bool), screen: &Screen, time: f32, capture: Option<&str>) -> Result<bool> {
         if self.stale || self.targets.as_ref().is_none_or(|t| (t.width, t.height) != size) {
             self.resize(size.0, size.1)?;
         }
@@ -781,7 +797,12 @@ impl Renderer {
                 self.stats.units = seen[..SOLDIERS * LEVELS].iter().map(|c| c.instance_count as usize).sum();
                 self.stats.triangles = seen.iter().map(|c| c.instance_count as u64 * c.index_count as u64 / 3).sum();
             }
-            std::ptr::copy_nonoverlapping(text.glyphs.as_ptr() as *const u8, frame.glyphs.mapped, text.glyphs.len() * 16);
+            let mut quads = 0;
+            for part in screen.quads() {
+                let count = part.len().min(MAX_QUADS - quads);
+                std::ptr::copy_nonoverlapping(part.as_ptr(), (frame.quads.mapped as *mut Quad).add(quads), count);
+                quads += count;
+            }
             let cmd = frame.cmd;
             d.reset_command_pool(frame.pool, vk::CommandPoolResetFlags::empty()).map_err(vk_error)?;
             d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)).map_err(vk_error)?;
@@ -937,10 +958,11 @@ impl Renderer {
             bind(self.pipelines.last);
             send(&base);
             d.cmd_draw(cmd, 3, 1, 0, 0);
-            if !text.glyphs.is_empty() {
-                bind(self.pipelines.text);
-                send(&Push { instances: frame.glyphs.address, extent: text.scale, ..base });
-                d.cmd_draw(cmd, text.glyphs.len() as u32 * 6, 1, 0, 0);
+            if quads > 0 {
+                let [wide, high, em, reach] = self.letters;
+                bind(self.pipelines.ui);
+                send(&Push { instances: frame.quads.address, extent: em, center: vec3(reach, 0.0, 0.0), size: [wide, high], ..base });
+                d.cmd_draw(cmd, quads as u32 * 6, 1, 0, 0);
             }
             d.cmd_end_rendering(cmd);
 

@@ -64,10 +64,14 @@ struct Draw
     uint first_instance;
 };
 
-struct Glyph
+struct Quad
 {
-    float2 position;
-    uint2 bits;
+    float2 low;
+    float2 size;
+    float4 data;
+    uint2 back;
+    uint edge;
+    uint kind;
 };
 
 struct Spark
@@ -114,6 +118,7 @@ static const uint LENS_SHARP = 7;
 static const uint LENS = 8;
 static const uint BLOOM = 9;
 static const uint BLOOM_LEVELS = 5;
+static const uint FONT = 14;
 
 static const float PI = 3.14159265;
 

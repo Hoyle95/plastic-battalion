@@ -12,7 +12,6 @@ mod panel;
 mod png;
 mod renderer;
 mod scene;
-mod text;
 mod window;
 
 use battle::Battle;
@@ -23,8 +22,10 @@ use kit::math::vec3;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const PLAIN: &str = concat!("F1 stats  F12 screenshot  F5-F8 big battle  F9 host  F10 join   ", env!("CARGO_PKG_VERSION"));
-const HINT: &str = concat!("F1 stats  F3 benchmark  F4 blur  F12 screenshot  F5-F8 army size  Enter bases   ", env!("CARGO_PKG_VERSION"));
+const HELP: [(&str, &str, bool, bool); 9] = [
+    ("stats", "F1", true, true), ("benchmark", "F3", false, true), ("blur", "F4", false, true), ("big battle", "F5-F8", true, false), ("army size", "F5-F8", false, true),
+    ("host", "F9", true, true), ("join", "F10", true, true), ("screenshot", "F12", true, true), ("bases", "Enter", false, true),
+];
 
 const GAME: sim::Rules = sim::Rules { roam: [false, true], fight: true };
 const DUEL: sim::Rules = sim::Rules { roam: [false, false], fight: true };
@@ -131,7 +132,8 @@ fn run() -> Result<(), String> {
     let started = Instant::now();
     let mut window = window::Window::new(o.size.0, o.size.1, o.capture.is_some())?;
     let gpu = gpu::Gpu::new(&window, o.validate)?;
-    let mut renderer = renderer::Renderer::new(gpu, o.vsync)?;
+    let mut screen = panel::Screen::new()?;
+    let mut renderer = renderer::Renderer::new(gpu, screen.ui.font(), o.vsync)?;
     let loaded = started.elapsed().as_secs_f32() * 1000.0;
     let scenes = [scene::Scene::arena(), scene::Scene::tabletop()];
     let mut scene = &scenes[(o.crowd > 0) as usize];
@@ -154,7 +156,9 @@ fn run() -> Result<(), String> {
     if o.crowd == 0 {
         camera.home = home(0);
     }
-    let mut text = text::Text::new();
+    let (mut pointer, mut down) = (None, false);
+    let mut told = f32::MAX;
+    let mut banner: Vec<(&str, String)> = Vec::new();
     let mut stats = o.stats;
     let mut pace = pace::Pace::new(o.max_fps);
     let mut free = pace::Pace::new(0);
@@ -173,6 +177,10 @@ fn run() -> Result<(), String> {
             break;
         }
         stats ^= input.stats;
+        if let Some(at) = input.press.map(|p| p.0).or(input.release).or(input.mouse) {
+            pointer = Some(at);
+        }
+        down = (down || input.press.is_some()) && input.release.is_none();
         if input.vsync {
             renderer.set_vsync(!renderer.vsync());
         }
@@ -278,7 +286,7 @@ fn run() -> Result<(), String> {
                 camera.jump(camera.home);
             }
             camera.update(&input, dt.min(0.1));
-            command.update(&mut input, &mut camera, size, &mut battle, &scene.obstacles, dt);
+            command.update(&mut input, &mut screen, &mut camera, size, &mut battle, &scene.obstacles, dt);
         }
         if finished && let Some((run, pose, vsync, count)) = benchmark.take() {
             notice = match std::fs::write(benchmark::FILE, &run.report) {
@@ -304,69 +312,91 @@ fn run() -> Result<(), String> {
         effects.stand(&battle, command.picked_site(), ghost);
         let alive = [battle.living(0), battle.living(1)];
         notice.1 -= dt;
-        text.clear(if size.1 > 1300 { 3.0 } else { 2.0 });
-        if stats {
+        let clock = Instant::now();
+        screen.clear();
+        let values = &mut screen.ui.values;
+        values.set("version", format_args!("{VERSION}"));
+        values.flag("stats", stats);
+        told += dt;
+        if stats && told > 0.25 {
+            told = 0.0;
             let s = &renderer.stats;
-            text.line(format_args!("{:.0} fps  {:.2} ms", 1.0 / smooth, smooth * 1000.0));
-            text.line(format_args!("gpu {:.2} ms", s.gpu));
+            values.rows("stats", 8 + renderer::PASSES.len());
+            let mut row = 0;
+            let mut line = |name: &str, value: std::fmt::Arguments| {
+                values.put("stats", row, "name", format_args!("{name}"));
+                values.put("stats", row, "value", value);
+                row += 1;
+            };
+            line("speed", format_args!("{:.0} fps, {:.2} ms", 1.0 / smooth, smooth * 1000.0));
+            line("graphics", format_args!("{:.2} ms", s.gpu));
             for (name, ms) in renderer::PASSES.iter().zip(s.passes) {
-                text.line(format_args!("  {name:<8}{ms:.2}"));
+                line(name, format_args!("{ms:.2} ms"));
             }
-            text.line(format_args!("battle {:.2} ms a step", battle.cost));
-            text.line(format_args!("{} soldiers  {} in view  {}k triangles", battle.units.len(), s.units, s.triangles / 1000));
-            text.line(format_args!("vsync {}", if renderer.vsync() { "on" } else { "off" }));
-            text.line(format_args!("{} mb video memory", s.video_memory >> 20));
-            text.line(format_args!("{}x{}  {}", size.0, size.1, renderer.name()));
+            line("screen", format_args!("{:.3} ms", screen.cost));
+            line("battle", format_args!("{:.2} ms a step", battle.cost));
+            line("soldiers", format_args!("{}, {} in view", battle.units.len(), s.units));
+            line("triangles", format_args!("{}k", s.triangles / 1000));
+            line("vsync", format_args!("{}, {}x{}", if renderer.vsync() { "on" } else { "off" }, size.0, size.1));
+            line("memory", format_args!("{} MB, {}", s.video_memory >> 20, renderer.name()));
         }
+        let mut lines = 0;
         if let Some((run, ..)) = &benchmark {
             let (at, of) = run.progress();
-            text.line(format_args!("Benchmark {at} of {of}: {} soldiers", battle.units.len()));
+            values.rows("notice", 1);
+            values.put("notice", 0, "text", format_args!("Benchmark {at} of {of}: {} soldiers", battle.units.len()));
+            lines = 1;
         } else if notice.1 > 0.0 {
-            for line in notice.0.lines() {
-                text.line(format_args!("{line}"));
+            lines = notice.0.lines().count();
+            values.rows("notice", lines);
+            for (i, line) in notice.0.lines().enumerate() {
+                values.put("notice", i, "text", format_args!("{line}"));
             }
+        } else {
+            values.rows("notice", 0);
         }
-        text.corner(size, if battle.based { PLAIN } else { HINT });
+        values.flag("notice", lines > 0);
+        let help = HELP.iter().filter(|h| if battle.based { h.2 } else { h.3 });
+        values.rows("help", help.clone().count());
+        for (i, (name, key, ..)) in help.enumerate() {
+            values.put("help", i, "name", format_args!("{name}"));
+            values.put("help", i, "key", format_args!("{key}"));
+        }
+        banner.clear();
         if benchmark.is_none() {
-            if battle.based {
-                panel::show(&mut text, size, &battle, &command, &camera);
-            } else {
-                text.top(size, 0.0, &format!("Green {}   Tan {}", alive[0], alive[1]));
-            }
             let won = battle.winner();
             let army = ["green", "tan"][battle.side as usize];
             match (&lobby, battle.trouble()) {
-                (Lobby::Host(_, own), _) => {
-                    text.top(size, 2.0, "Waiting for a friend. They press F10 and type:");
-                    text.top(size, 3.0, own);
-                    text.top(size, 4.0, "Esc to cancel");
-                }
-                (Lobby::Typing(to), _) => {
-                    text.top(size, 2.0, "Type your friend's address, then press Enter:");
-                    text.top(size, 3.0, &format!("{to}_"));
-                    text.top(size, 4.0, "Esc to cancel");
-                }
-                (Lobby::Joining(_), _) => text.top(size, 2.0, "Joining..."),
-                _ if won == Some(battle.side) => text.top(size, 2.0, "You won! Press Enter for a new battle"),
-                _ if won.is_some() => text.top(size, 2.0, "You lost. Press Enter for a new battle"),
-                (_, Some(trouble)) => {
-                    text.top(size, 2.0, trouble);
-                    text.top(size, 3.0, "Press Enter to carry on alone");
-                }
-                _ if battle.link.is_some() => text.top(size, 1.0, &format!("You are the {army} army")),
+                (Lobby::Host(_, own), _) => banner.extend([("", "Waiting for a friend. They press F10 and type:".into()), ("big", own.clone()), ("", "Esc to cancel".into())]),
+                (Lobby::Typing(to), _) => banner.extend([("", "Type your friend's address, then press Enter:".into()), ("big", format!("{to}_")), ("", "Esc to cancel".into())]),
+                (Lobby::Joining(_), _) => banner.push(("", "Joining...".into())),
+                _ if won == Some(battle.side) => banner.extend([("big", "You won!".into()), ("", "Press Enter for a new battle".into())]),
+                _ if won.is_some() => banner.extend([("big", "You lost".into()), ("", "Press Enter for a new battle".into())]),
+                (_, Some(trouble)) => banner.extend([("", trouble.to_string()), ("", "Press Enter to carry on alone".into())]),
+                _ if battle.link.is_some() => banner.push(("", format!("You are the {army} army"))),
                 _ => {}
             }
-            match battle.count() {
-                _ if battle.based => text.over(size, &panel::says(&battle, &command)),
-                0 => text.foot(size, format_args!("Click or drag to choose soldiers")),
-                1 => text.foot(size, format_args!("1 soldier  Right click to send")),
-                n => text.foot(size, format_args!("{n} soldiers  Right click to send")),
+        }
+        values.rows("banner", banner.len());
+        for (i, (kind, text)) in banner.iter().enumerate() {
+            values.put("banner", i, "kind", format_args!("{kind}"));
+            values.put("banner", i, "text", format_args!("{text}"));
+        }
+        values.flag("banner", !banner.is_empty());
+        panel::show(values, &battle, &command, alive);
+        let (w, h) = (size.0 as f32, size.1 as f32);
+        let scale = (h / 1080.0).min(w / 1700.0).max(0.8);
+        screen.ui.update([w, h], scale, pointer.map(|p: [f32; 2]| [p[0] * w, p[1] * h]), down);
+        if benchmark.is_none() {
+            if battle.based {
+                screen.bars(size, &battle, &command, &camera);
+                screen.map(&battle, &camera);
             }
-            let (w, h) = (size.0 as f32, size.1 as f32);
             if let Some((low, high)) = command.area(w / h) {
-                text.frame([low[0] * w, low[1] * h], [high[0] * w, high[1] * h]);
+                screen.drag([low[0] * w, low[1] * h], [high[0] * w, high[1] * h]);
             }
         }
+        screen.cost += (clock.elapsed().as_secs_f32() * 1000.0 - screen.cost) * 0.05;
         frames += 1;
         let mut capture = None;
         if o.capture.is_some() && frames == o.frames {
@@ -377,7 +407,7 @@ fn run() -> Result<(), String> {
             notice = (format!("Screenshot saved as {name}"), 4.0);
             capture = Some(name);
         }
-        renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &text, started.elapsed().as_secs_f32(), capture.as_deref())?;
+        renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), capture.as_deref())?;
         if o.capture.is_some() && frames >= o.frames {
             break;
         }
@@ -396,6 +426,7 @@ fn run() -> Result<(), String> {
                 for (name, ms) in renderer::PASSES.iter().zip(s.passes) {
                     report += &format!("  {name} {ms:.2}\n");
                 }
+                report += &format!("  screen {:.3} (processor), {} shapes, worked out {} times in {frames} frames\n", screen.cost, screen.quads().iter().map(|q| q.len()).sum::<usize>(), screen.ui.version);
                 report += &format!("video memory {} MB\n", s.video_memory >> 20);
                 std::fs::write(path, report).map_err(|e| e.to_string())?;
                 break;
