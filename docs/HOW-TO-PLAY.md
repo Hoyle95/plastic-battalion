@@ -1,0 +1,166 @@
+# How to play
+
+[Back to the README](../README.md)
+
+**Contents:** [The basics](#the-basics) • [Your army](#your-army) • [Towers](#towers) • [Trucks](#trucks) • [Playing with friends](#playing-with-friends) • [Controls](#controls)
+
+## The basics
+
+You win when the enemy has no buildings left.
+
+1. Choose **Play**, then pick the teams, how hard the computer is, the starting plastic and the army size. The computer follows the same rules as you at every level.
+2. Your trucks collect plastic from piles of toy bricks by themselves.
+3. Build a **barracks** first, and make soldiers there.
+4. Build a **depot** near a pile to shorten the trucks' trip, and **towers** to guard your base. A tower needs a soldier inside.
+5. **Upgrade your headquarters** to open the garage, for tanks, and four more kinds of soldier.
+
+The first attack comes after about three minutes, or six on easy.
+
+## Your army
+
+| Unit | Best for |
+|---|---|
+| Grenadier | Crowds |
+| Bazooka | Stopping tanks |
+| Machine gunner, sniper | Stopping soldiers |
+| Mortar | Reaching furthest |
+
+Broken soldiers melt into pools of plastic, which trucks can collect.
+
+## Towers
+
+An empty tower does nothing. Choose a soldier, then right click the tower to send them up. They shoot further from there, with their own weapon.
+
+| Level | Costs | What you get |
+|---|---|---|
+| 1 | 80 plastic | A bare platform. The soldier can be shot, and once they are gone the tower can be damaged |
+| 2 | 100 more | A roof. The soldier is safe until the whole tower falls, and falls with it |
+| 3 | 150 more, needs an upgraded headquarters | A mounted machine gun, deadly against soldiers |
+
+Click the tower to upgrade it, or to make the soldier leave.
+
+## Trucks
+
+Each truck is set to **Collect** or **Build**, and starts on Collect.
+
+- **Build:** trucks fill up with plastic at your base and squirt it onto the building. Buildings go up in the order you placed them. If you run out of plastic, they fetch some and use it straight away. With nothing to build, they collect.
+- If no truck is on Build when you place something, the nearest one switches over.
+- **Melting down:** trucks can melt one of your own buildings into a pool worth half its price, then collect it. Your last building can't be melted.
+- **Danger:** trucks run away by themselves, but burn a soldier who comes close.
+
+## Playing with friends
+
+Up to four people, on the same network, with the same version of the game.
+
+1. One of you chooses **Play**, then **Friend** in each place a friend will take. If Windows asks, let the game use private networks.
+2. The others choose **Join a friend** and pick the battle. If it isn't listed, type the address the host sees.
+3. Everyone picks a colour and a team, then presses **Ready**. The host starts the battle.
+
+The host sets the starting plastic and army size, and can fill other places with computers. If a friend leaves, a computer takes over their army.
+
+**Over the internet:** the host forwards TCP port 24680 on their router, and friends type the host's internet address.
+
+> [!WARNING]
+> Only play with people you trust. The game connects you directly, so you can see each other's address, and nothing you send is encrypted.
+
+## Controls
+
+These are the keys the game starts with. Press **K** to change them.
+
+### Camera
+
+| Do this | With |
+|---|---|
+| Move | WASD or arrow keys |
+| Zoom | Mouse wheel |
+| Turn and tilt | Hold the middle mouse button and drag |
+| Turn | Q and E |
+| Tilt | R and F |
+| Look somewhere else | Click the small map |
+| Reset the view | Home |
+
+### Choosing
+
+| Choose | With |
+|---|---|
+| A soldier | Left click |
+| Several | Drag a box |
+| Add more, or leave one out | Hold Shift |
+| Every one of the same kind in view | Double click one |
+| The whole army | Ctrl + A |
+| Save a group | Ctrl + 1 to 9 |
+| Choose a saved group | 1 to 9 |
+
+### Orders
+
+| Order | With |
+|---|---|
+| Move | Right click. They stop to shoot at soldiers and vehicles in their way, but keep running if you send them away from the enemy |
+| Attack | Right click an enemy |
+| Attack anyone on the way | Ctrl + right click the table |
+| Stop | H |
+
+### Building
+
+| Do this | With |
+|---|---|
+| Place a building | Click its button, or press Z, X, C, V or B, then click near your base. Hold Shift to place more than one |
+| Upgrade the headquarters or a tower | Click it, then J |
+| Put a soldier in a tower | Choose the soldier, then right click the tower |
+| Make the soldier leave | Click the tower, then Space |
+| Cancel an unfinished building and get the plastic back | Click it, then G |
+| Melt down a building | Click it, then Delete. Or choose trucks, then Ctrl + right click it |
+
+### Making units
+
+Click the building first. Hold Shift to make five.
+
+| Make | Key |
+|---|---|
+| Soldier, truck or tank | T |
+| Grenadier | Y |
+| Bazooka | U |
+| Machine gunner | I |
+| Sniper | O |
+| Mortar | P |
+| Cancel one | G |
+
+To choose where new soldiers gather, click the barracks, then right click the table. A flag marks the place.
+
+### Trucks
+
+Choose the trucks first.
+
+| Do this | With |
+|---|---|
+| Set to Collect | N |
+| Set to Build | L |
+| Collect from a pile | Right click the pile |
+| Help with a building site | Right click the site |
+| Take their load home | Right click your headquarters |
+| Attack | Right click an enemy or an enemy building |
+
+### Everything else
+
+| Do this | With |
+|---|---|
+| Menu | Esc |
+| See all the keys | F1 |
+| Change the keys | K |
+| Screenshot, saved in the `screenshots` folder next to the game | F2 |
+| Stats | F3 |
+| Built-in look, without mods | F4 |
+| Full screen | F11 |
+| Hide everything on the screen | Alt + Z, and again to bring it back |
+| Quieter or louder | - and = |
+| Sound off or on | M |
+| Vsync | Ctrl + F2 |
+| Benchmark, from the menu | Ctrl + F3 |
+| Ask friends for a pause | Pause |
+| Play again after a battle | Enter |
+
+**Running slowly?** Turn **Shadows** down in Settings.
+
+**Want a huge battle?** The Benchmark page has battles without bases, with up to 5,000 soldiers.
+
+**Sharing your keys:** the keys you change are saved in `keys.txt`, in `%APPDATA%\Plastic Battalion` on Windows and `~/.local/share/Plastic Battalion` on Linux. You can edit it, then start the game again, or give it to a friend. Delete it to go back to the usual keys.

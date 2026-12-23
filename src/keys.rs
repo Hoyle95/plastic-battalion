@@ -26,6 +26,7 @@ pub enum Deed {
     Quieter,
     Undo,
     Upgrade,
+    Out,
     Melt,
     Duty(usize),
     Again,
@@ -52,7 +53,7 @@ const fn entry(deed: Deed, name: &'static str, label: &'static str, tab: usize, 
     Entry { deed, name, label, tab, usual }
 }
 
-pub const COUNT: usize = 49;
+pub const COUNT: usize = 50;
 pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Up, "camera:up", "Move up", 0, "W, Up"),
     entry(Deed::Down, "camera:down", "Move down", 0, "S, Down"),
@@ -79,7 +80,8 @@ pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Build(2), "build:tower", "Build a tower", 2, "C"),
     entry(Deed::Build(3), "build:headquarters", "Build a headquarters", 2, "V"),
     entry(Deed::Build(4), "build:garage", "Build a garage", 2, "B"),
-    entry(Deed::Upgrade, "upgrade", "Upgrade the headquarters", 2, "J"),
+    entry(Deed::Upgrade, "upgrade", "Upgrade the headquarters or a tower", 2, "J"),
+    entry(Deed::Out, "tower:leave", "Soldier leaves the tower", 2, "Space"),
     entry(Deed::Melt, "melt", "Melt a building down", 2, "Delete"),
     entry(Deed::Duty(0), "truck:collect", "Trucks collect", 2, "N"),
     entry(Deed::Duty(1), "truck:build", "Trucks build", 2, "L"),

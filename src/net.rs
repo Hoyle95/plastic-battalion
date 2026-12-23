@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 24680;
 pub const GONE: Duration = Duration::from_secs(20);
-const HELLO: &[u8; 8] = b"PLASTIC9";
+const HELLO: &[u8; 8] = b"PLASTICA";
 const CALL: &[u8; 8] = b"PLASTIC?";
 const VERSION: usize = 24;
 const NAME: usize = LONGEST_NAME * 4 + 1;

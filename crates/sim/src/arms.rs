@@ -28,6 +28,10 @@ pub(crate) struct Blast {
 
 const CM: i64 = ONE as i64;
 
+pub(crate) fn mounted() -> Arms {
+    Arms { range: 38 * CM, least: 0, reload: [2, 2], harm: [26, 14], odds: 84, good: [100, 25, 30], steady: false, blast: None }
+}
+
 impl Kind {
     pub fn class(self) -> Class {
         match self {

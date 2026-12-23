@@ -12,9 +12,6 @@ const STAY: u32 = 1 << 30;
 const PATIENCE: u64 = 6000;
 pub const OPEN: usize = 8;
 pub const REACH: i32 = 48 * ONE;
-pub const UPGRADE: i32 = 400;
-pub const LEVELS: u8 = 2;
-const STRONGER: i32 = 6000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Skill {
@@ -111,8 +108,34 @@ impl Make {
             Make::Quarters => plan("Headquarters", 800, 14, 14, 12000, 900),
             Make::Barracks => plan("Barracks", 200, 12, 9, 6000, 300),
             Make::Depot => plan("Depot", 150, 9, 9, 4000, 240),
-            Make::Tower => plan("Tower", 120, 5, 5, 3500, 200),
+            Make::Tower => plan("Tower", 80, 5, 5, 2000, 160),
             Make::Garage => plan("Garage", 300, 14, 12, 8000, 400),
+        }
+    }
+
+    pub fn top(self) -> u8 {
+        match self {
+            Make::Quarters => 2,
+            Make::Tower => 3,
+            _ => 1,
+        }
+    }
+
+    fn price(self, level: u8) -> i32 {
+        match (self, level) {
+            (Make::Quarters, 2) => 400,
+            (Make::Tower, 2) => 100,
+            (Make::Tower, 3) => 150,
+            _ => 0,
+        }
+    }
+
+    fn gain(self, level: u8) -> i32 {
+        match (self, level) {
+            (Make::Quarters, 2) => 6000,
+            (Make::Tower, 2) => 2500,
+            (Make::Tower, 3) => 1500,
+            _ => 0,
         }
     }
 
@@ -234,8 +257,12 @@ pub struct Site {
     asked: u32,
     pub progress: i32,
     pub rally: Option<[i32; 2]>,
-    pub(crate) reload: u8,
     pub(crate) sent: u32,
+    pub guard: Option<u16>,
+    pub who: Kind,
+    pub climb: u8,
+    pub leaving: bool,
+    pub(crate) step: [i32; 2],
 }
 
 impl Site {
@@ -253,13 +280,21 @@ impl Site {
     }
 
     pub fn most(&self) -> i32 {
-        self.make.plan().health + (self.level as i32 - 1) * STRONGER
+        self.make.plan().health + (2..=self.level).map(|l| self.make.gain(l)).sum::<i32>()
+    }
+
+    pub fn price(&self) -> i32 {
+        self.make.price(self.level + 1)
+    }
+
+    pub fn rises(&self, tier: u8) -> bool {
+        self.level < self.make.top() && (self.make != Make::Tower || self.level < 2 || tier > 1)
     }
 
     pub fn wants(&self) -> i32 {
         match self.rising {
             _ if self.unfinished() => self.make.plan().cost - self.paid,
-            true if self.alive() => UPGRADE - self.extra,
+            true if self.alive() => self.price() - self.extra,
             _ => 0,
         }
     }
@@ -547,8 +582,12 @@ impl World {
                 asked: 0,
                 progress: 0,
                 rally: None,
-                reload: 0,
                 sent: 0,
+                guard: None,
+                who: Kind::Soldier,
+                climb: 0,
+                leaving: false,
+                step: at,
             });
         }
         self.rebuild();
@@ -604,6 +643,12 @@ impl World {
         self.target.push(ALONE);
         self.reload.push((rank * 13 % 30) as u8);
         self.kick.push(0);
+        self.wary.push(0);
+        self.ready.push([0; 2]);
+        self.since.push(255);
+        self.act.push([0; 2]);
+        self.post.push(ALONE);
+        self.lift.push([0; 2]);
         self.sorted.push(0);
         self.packed.push([0; 2]);
         self.drift.push([0; 2]);
@@ -664,8 +709,12 @@ impl World {
                     asked: self.tick as u32,
                     progress: 0,
                     rally: None,
-                    reload: 0,
                     sent: 0,
+                    guard: None,
+                    who: Kind::Soldier,
+                    climb: 0,
+                    leaving: false,
+                    step: [0; 2],
                 });
                 self.rebuild();
                 for i in 0..self.position.len() {
@@ -686,6 +735,16 @@ impl World {
                 }
             }
             Act::Burn { target } => self.ignite(army, units, target),
+            Act::Enter { site } => {
+                if let Some(n) = self.site(site, army).filter(|&n| self.base.board.sites[n].welcomes()) {
+                    self.enter(army, n, units);
+                }
+            }
+            Act::Out { site } => {
+                if let Some(n) = self.site(site, army) {
+                    self.dismiss(n);
+                }
+            }
             Act::Leave => self.base.ai[army as usize] = Skill::Normal,
             Act::Duty { what } => {
                 for t in self.base.trucks.iter_mut().filter(|t| units.contains(&t.unit)) {
@@ -697,9 +756,10 @@ impl World {
             }
             Act::Upgrade { site } => {
                 let ready = |make: Make| self.base.board.sites.iter().any(|s| s.army == army && s.ready() && s.make == make);
-                let Some(n) = self.site(site, army).filter(|_| ready(Make::Barracks)) else { return };
+                let Some(n) = self.site(site, army).filter(|&n| self.base.board.sites[n].make != Make::Quarters || ready(Make::Barracks)) else { return };
+                let tier = self.base.board.tier[purse];
                 let site = &mut self.base.board.sites[n];
-                if site.make != Make::Quarters || !site.ready() || site.rising || site.level >= LEVELS {
+                if !site.ready() || site.rising || !site.rises(tier) || site.melted > 0 {
                     return;
                 }
                 (site.rising, site.asked) = (true, self.tick as u32);
@@ -774,7 +834,13 @@ impl World {
         if !self.based {
             return;
         }
-        let at = self.position[i];
+        let mut at = self.position[i];
+        if let Some(n) = self.inside(i) {
+            let site = &mut self.base.board.sites[n];
+            (site.guard, site.leaving) = (None, false);
+            at = site.door();
+        }
+        self.post[i] = ALONE;
         self.base.board.count[self.army_of[i] as usize] -= 1;
         let worth = match self.kind[i] {
             Kind::Truck => Kind::Truck.scrap() + self.load_of(i) / 2,
@@ -813,14 +879,21 @@ impl World {
         if !site.alive() {
             return;
         }
+        if let Some(u) = site.guard.filter(|_| site.exposed()) {
+            return self.wound(u as usize, harm, by, None);
+        }
         site.health -= harm;
         if site.health <= 0 {
             site.health = 0;
             site.queue = 0;
+            let guard = site.guard.take();
             let (at, worth, army) = (site.at, site.paid / 2, site.army);
             self.events.push(Event::Crash { site: n as u16, by });
             self.litter(at, worth, army);
             self.rebuild();
+            if let Some(u) = guard {
+                self.wound(u as usize, i32::MAX / 2, by, Some(at));
+            }
         }
     }
 
@@ -836,14 +909,15 @@ impl World {
         self.alive[t].then(|| list[t])
     }
 
-    pub(crate) fn besiege(&self, here: [i32; 2], army: u8, range: i64, close: i64) -> u16 {
+    pub(crate) fn besiege(&self, i: usize, range: i64, close: i64) -> u16 {
+        let (here, army) = (self.position[i], self.army_of[i]);
         let mut best = ALONE;
         let mut least = range;
         for (n, s) in self.base.board.sites.iter().enumerate() {
-            if s.alive() && self.base.board.foes(s.army, army) {
+            if s.alive() && !s.exposed() && self.base.board.foes(s.army, army) {
                 let p = s.edge(here, 0);
                 let away = length((p[0] - here[0]) as i64, (p[1] - here[1]) as i64);
-                if away < least && away >= close && self.ground.sees(here, s.edge(here, 4 * ONE)) {
+                if away < least && away >= close && self.ground.sees(self.outlook(i, p), s.edge(here, 4 * ONE)) {
                     least = away;
                     best = n as u16 | SITE;
                 }
@@ -1139,10 +1213,11 @@ impl World {
                 let gave = 1.min(load).min(site.wants());
                 if site.rising {
                     site.extra += gave;
-                    if site.extra >= UPGRADE {
+                    let price = site.price();
+                    if site.extra >= price {
                         (site.rising, site.extra, site.level) = (false, 0, site.level + 1);
-                        site.paid += UPGRADE;
-                        site.health += STRONGER;
+                        site.paid += price;
+                        site.health += site.make.gain(site.level);
                     }
                 } else {
                     site.paid += gave;
@@ -1244,43 +1319,6 @@ impl World {
         }
     }
 
-    fn guard(&mut self) {
-        let range = (40 * ONE) as i64;
-        for n in 0..self.base.board.sites.len() {
-            let site = self.base.board.sites[n];
-            if site.make != Make::Tower || !site.ready() {
-                continue;
-            }
-            self.base.board.sites[n].reload = site.reload.saturating_sub(1);
-            if site.reload > 0 {
-                continue;
-            }
-            let mut best = ALONE;
-            let mut least = range;
-            for (i, p) in self.position.iter().enumerate() {
-                if self.alive[i] && self.base.board.foes(self.army_of[i], site.army) {
-                    let away = length((p[0] - site.at[0]) as i64, (p[1] - site.at[1]) as i64);
-                    if away < least && self.ground.sees(*p, site.edge(*p, 4 * ONE)) {
-                        least = away;
-                        best = i as u16;
-                    }
-                }
-            }
-            if best == ALONE {
-                self.base.board.sites[n].reload = 5;
-                continue;
-            }
-            self.base.board.sites[n].reload = 12;
-            let hit = self.chance(100) < 75;
-            let from = n as u16 | SITE;
-            if hit {
-                let harm = (35 + self.chance(26) as i32) / if self.kind[best as usize].class() == Class::Vehicle { 2 } else { 1 };
-                self.hits.push(Hit { due: self.tick + 1 + (least / BULLET as i64) as u64, to: best, from, harm });
-            }
-            self.events.push(Event::Shot { from, to: best, hit });
-        }
-    }
-
     fn think(&mut self, army: u8, level: &Level) {
         let sites = self.base.board.sites.clone();
         let mine = |make: Make| sites.iter().filter(|s| s.army == army && s.alive() && s.make == make).count();
@@ -1319,7 +1357,8 @@ impl World {
                     self.command(&Order { army, units: Vec::new(), act: Act::Train { site, pick } });
                 }
                 Make::Garage if s.queue < 1 && purse(self) >= saving.min(100) => self.command(&Order { army, units: Vec::new(), act: Act::Train { site, pick: 0 } }),
-                Make::Quarters if s.level < LEVELS && !s.rising && minutes >= level.rise && saving == 0 && purse(self) >= 120 => self.command(&Order { army, units: Vec::new(), act: Act::Upgrade { site } }),
+                Make::Quarters if s.level < s.make.top() && !s.rising && minutes >= level.rise && saving == 0 && purse(self) >= 120 => self.command(&Order { army, units: Vec::new(), act: Act::Upgrade { site } }),
+                Make::Tower if s.rises(self.base.board.tier[army as usize]) && !s.rising && s.guard.is_some() && minutes >= level.rise && saving == 0 && purse(self) >= s.price() + 60 => self.command(&Order { army, units: Vec::new(), act: Act::Upgrade { site } }),
                 _ => {}
             }
         }
@@ -1353,6 +1392,7 @@ impl World {
                 }
             }
         }
+        self.garrison(army);
         self.lead(army, level, &sites);
     }
 
@@ -1444,8 +1484,8 @@ impl World {
         count(Kind::Tank, false) * 2 > count(Kind::Bazooka, true)
     }
 
-    fn fighters(&self) -> impl Iterator<Item = usize> {
-        (0..self.position.len()).filter(|&i| self.alive[i] && self.kind[i] != Kind::Truck)
+    pub(crate) fn fighters(&self) -> impl Iterator<Item = usize> {
+        (0..self.position.len()).filter(|&i| self.alive[i] && self.post[i] == ALONE && self.kind[i] != Kind::Truck)
     }
 
     fn rival(&mut self, army: u8, home: [i32; 2], sites: &[Site]) -> Option<u8> {
@@ -1477,7 +1517,7 @@ impl World {
             let tops = self.base.board.sites.iter().filter(|s| s.army == army && s.ready() && s.make == Make::Quarters).map(|s| s.level);
             self.base.board.tier[army as usize] = tops.max().unwrap_or(1);
         }
-        self.guard();
+        self.tend();
         let first = self.chance(ARMIES as u64);
         for army in (0..ARMIES).map(|k| ((first + k) % ARMIES) as u8) {
             if let Some(level) = self.base.ai[army as usize].level()
@@ -1504,6 +1544,7 @@ impl World {
             add(s.paid);
             add(s.extra + s.level as i32 * 1000);
             add(s.queue as i32 * 1000 + s.progress);
+            add(s.guard.map_or(-1, |u| u as i32) * 256 + s.climb as i32 * 2 + s.leaving as i32);
         }
         for p in &self.base.board.piles {
             add(p.amount);

@@ -1,6 +1,7 @@
 use crate::battle::Battle;
 use crate::camera::Camera;
 use crate::panel::{MENU, Press, Screen};
+use crate::scene::TRUCK;
 use crate::window::Input;
 use kit::math::vec3;
 use sim::{Act, FALLEN, Make, ONE, Obstacle, Order, Pile, SITE, Site};
@@ -74,11 +75,11 @@ impl Command {
     }
 
     fn building(&self, at: [f32; 2], camera: &Camera, aspect: f32, battle: &Battle) -> Option<u16> {
-        [6.0, 4.0, 2.0, 0.0].into_iter().find_map(|height| {
+        [12.0, 10.0, 8.0, 6.0, 4.0, 2.0, 0.0].into_iter().find_map(|height| {
             let p = camera.level(at, aspect, height)?.map(fixed);
             let over = |s: &Site| {
                 let half = s.make.plan().half;
-                s.alive() && (p[0] - s.at[0]).abs() < half[0] && (p[1] - s.at[1]).abs() < half[1]
+                s.alive() && crate::scene::tall(s.make, s.level) > height && (p[0] - s.at[0]).abs() < half[0] && (p[1] - s.at[1]).abs() < half[1]
             };
             battle.board.sites.iter().position(over).map(|n| n as u16)
         })
@@ -107,6 +108,9 @@ impl Command {
         }
         if let Some(site) = self.site.filter(|_| input.upgrade) {
             battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Upgrade { site } });
+        }
+        if let Some(site) = self.site.filter(|_| input.out) {
+            battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Out { site } });
         }
         if let Some(site) = self.site.filter(|&s| input.melt && battle.board.meltable(s as usize, battle.side)) {
             battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Burn { target: site | SITE } });
@@ -240,7 +244,7 @@ impl Command {
             self.press = None;
         }
         if input.everyone {
-            let all: Vec<u16> = (0..battle.units.len()).filter(|&i| battle.units[i].army & 127 == battle.side && battle.units[i].figure != FALLEN && !battle.truck(i)).map(|i| i as u16).collect();
+            let all: Vec<u16> = (0..battle.units.len()).filter(|&i| battle.units[i].army & 127 == battle.side && battle.units[i].figure != FALLEN && !battle.truck(i) && !battle.posted(i)).map(|i| i as u16).collect();
             self.site = None;
             battle.choose(&all, false);
         }
@@ -286,8 +290,11 @@ impl Command {
             if let Some(pile) = self.haul(at, camera, aspect, battle).filter(|_| table && !trucks.is_empty()) {
                 battle.order(Order { army, units: std::mem::take(&mut trucks), act: Act::Gather { pile } });
             }
+            let post = self.building(at, camera, aspect, battle).filter(|&n| table && battle.board.sites[n as usize].army == army && battle.board.sites[n as usize].welcomes());
             soldiers.append(&mut trucks);
-            if !soldiers.is_empty() {
+            if let Some(site) = post.filter(|_| soldiers.iter().any(|&u| battle.units[u as usize].figure & 15 < TRUCK)) {
+                battle.order(Order { army, units: soldiers, act: Act::Enter { site } });
+            } else if !soldiers.is_empty() {
                 let (x, z) = (fixed(x), fixed(z));
                 battle.order(Order { army, units: soldiers, act: if hunt { Act::Hunt { x, z } } else { Act::March { x, z } } });
             }
@@ -301,7 +308,7 @@ impl Command {
             let [x, z] = battle.place(*i);
             camera.project(vec3(x, 2.2, z), aspect).is_some_and(&inside)
         };
-        (0..battle.units.len()).filter(mine).filter(shown).map(|i| i as u16).collect()
+        (0..battle.units.len()).filter(mine).filter(shown).filter(|&i| !battle.posted(i)).map(|i| i as u16).collect()
     }
 
     fn under(&self, army: impl Fn(u8) -> bool, at: [f32; 2], camera: &Camera, aspect: f32, battle: &Battle) -> Option<u16> {
@@ -312,11 +319,11 @@ impl Command {
                 continue;
             }
             let [x, z] = battle.place(i);
-            let Some(p) = camera.project(vec3(x, 2.2, z), aspect) else { continue };
+            let Some(p) = camera.project(vec3(x, 2.2 + battle.lift(i), z), aspect) else { continue };
             let gap = ((p[0] - at[0]) * aspect).hypot(p[1] - at[1]);
             let reach = (REACH / p[2]).max(0.012);
             let score = gap + p[2] * 1e-5;
-            if gap < reach && score < least {
+            if gap < reach && score < least && !(u.army & 127 == battle.side && battle.posted(i)) {
                 least = score;
                 best = Some(i as u16);
             }

@@ -1,5 +1,5 @@
 use kit::math::{Quat, Vec3, vec3};
-use sim::{ARMIES, ONE, Obstacle, ways};
+use sim::{ARMIES, Make, ONE, Obstacle, ways};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -20,7 +20,7 @@ pub enum Model {
     Mug,
 }
 
-pub const FIGURES: usize = 60;
+pub const FIGURES: usize = 63;
 pub const FLAG: u32 = 39;
 pub const HOSE: u32 = 40;
 pub const NOZZLE: u32 = 41;
@@ -36,6 +36,8 @@ pub const BRICK: u32 = 50;
 pub const ARM: u32 = 57;
 pub const TORCH: u32 = 58;
 pub const HATCH: u32 = 59;
+pub const TOWERS: [u32; 3] = [36, 60, 61];
+pub const MOUNT: u32 = 62;
 pub const PARTS: usize = 23;
 pub const TRUCK: u8 = 7;
 pub const TURRET: usize = 21;
@@ -45,10 +47,19 @@ pub const SHARD: usize = 32;
 pub const BUILDING: u32 = 33;
 pub const ANNEX: u32 = 5;
 pub const ANNEX_TALL: f32 = 18.0;
-pub const TALL: [f32; 5] = [12.9, 5.3, 6.9, 12.6, 10.9];
+const TALL: [f32; 5] = [12.9, 5.3, 6.9, 7.9, 10.9];
+
+pub fn tall(make: Make, level: u8) -> f32 {
+    match (make, level) {
+        (Make::Tower, 2) => 13.1,
+        (Make::Tower, 3..) => 14.6,
+        _ => TALL[make as usize],
+    }
+}
+
 pub const SOLDIERS: usize = 7;
 pub const FIRST_FIGURE: usize = 5;
-pub const MESHES: [&[u8]; 65] = [
+pub const MESHES: [&[u8]; 68] = [
     include_bytes!("../assets/meshes/table.mesh"),
     include_bytes!("../assets/meshes/book.mesh"),
     include_bytes!("../assets/meshes/block.mesh"),
@@ -114,6 +125,9 @@ pub const MESHES: [&[u8]; 65] = [
     include_bytes!("../assets/meshes/arm.mesh"),
     include_bytes!("../assets/meshes/torch.mesh"),
     include_bytes!("../assets/meshes/hatch.mesh"),
+    include_bytes!("../assets/meshes/tower_roof.mesh"),
+    include_bytes!("../assets/meshes/tower_gun.mesh"),
+    include_bytes!("../assets/meshes/mount.mesh"),
 ];
 
 const WHITE: Vec3 = vec3(1.0, 1.0, 1.0);
