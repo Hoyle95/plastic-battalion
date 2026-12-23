@@ -1,17 +1,20 @@
 use crate::net::Link;
-use sim::{Event, FALLEN, Obstacle, Order, Rules, TICKS_PER_SECOND, UnitView, World};
+use crate::scene;
+use sim::{Board, Event, FALLEN, Obstacle, Order, Rules, TICKS_PER_SECOND, UnitView, World};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 const TICK: f32 = 1.0 / TICKS_PER_SECOND as f32;
 pub const SEED: u64 = 20261222;
 
 struct Work {
+    board: Board,
     events: Vec<Event>,
     space: Vec<UnitView>,
     orders: Vec<Order>,
 }
 
 struct Done {
+    board: Board,
     events: Vec<Event>,
     units: Vec<UnitView>,
     orders: Vec<Order>,
@@ -26,6 +29,8 @@ pub struct Battle {
     chosen: Vec<bool>,
     pub units: Vec<UnitView>,
     pub events: Vec<Event>,
+    pub board: Board,
+    pub based: bool,
     pub version: u64,
     pub cost: f32,
     clock: f32,
@@ -35,29 +40,32 @@ pub struct Battle {
     planned: u32,
     working: bool,
     check: Option<(u32, u64)>,
-    spare: Option<(Vec<UnitView>, Vec<Order>, Vec<Event>)>,
+    spare: Option<(Vec<UnitView>, Vec<Order>, Vec<Event>, Board)>,
 }
 
 impl Battle {
     pub fn new(count: usize, obstacles: &[Obstacle], version: u64, rules: Rules, seed: u64, link: Option<Link>) -> Battle {
         let (send, work) = channel::<Work>();
         let (finish, receive) = channel::<Done>();
-        let mut world = World::new(count, obstacles, seed, rules);
+        let based = count == 0;
+        let mut world = if based { World::with_bases(obstacles, &scene::heaps(), scene::HOME, seed, [false, link.is_none()]) } else { World::new(count, obstacles, seed, rules) };
         let mut units = Vec::with_capacity(count);
         world.view(&mut units);
+        let board = world.board().clone();
         std::thread::spawn(move || {
             let mut tick = 0;
-            while let Ok(Work { space: mut units, mut orders, mut events }) = work.recv() {
+            while let Ok(Work { space: mut units, mut orders, mut events, mut board }) = work.recv() {
                 let start = std::time::Instant::now();
                 world.step(&orders);
                 world.view(&mut units);
                 orders.clear();
                 events.clear();
+                board.clone_from(world.board());
                 events.extend_from_slice(world.events());
                 let check = (tick % 20 == 0).then(|| (tick, world.checksum()));
                 tick += 1;
                 let cost = start.elapsed().as_secs_f32() * 1000.0;
-                if finish.send(Done { units, orders, events, cost, check }).is_err() {
+                if finish.send(Done { units, orders, events, cost, check, board }).is_err() {
                     break;
                 }
             }
@@ -67,8 +75,10 @@ impl Battle {
             send,
             receive,
             orders: Vec::with_capacity(8),
-            chosen: vec![false; count],
+            chosen: vec![false; units.len()],
             units,
+            board,
+            based,
             events: Vec::new(),
             version,
             cost: 0.0,
@@ -79,10 +89,18 @@ impl Battle {
             planned: 0,
             working: false,
             check: None,
-            spare: Some((Vec::with_capacity(count), Vec::with_capacity(8), Vec::new())),
+            spare: Some((Vec::with_capacity(count), Vec::with_capacity(8), Vec::new(), Board::default())),
         };
         battle.dispatch();
         battle
+    }
+
+    pub fn skip(&mut self, seconds: u32) {
+        for _ in 0..seconds * TICKS_PER_SECOND {
+            self.clock = TICK;
+            self.update(0.0);
+        }
+        self.events.clear();
     }
 
     pub fn order(&mut self, order: Order) {
@@ -103,9 +121,9 @@ impl Battle {
                 }
             }
         };
-        let Some((space, empty, events)) = self.spare.take() else { return };
+        let Some((space, empty, events, board)) = self.spare.take() else { return };
         let orders = next.unwrap_or_else(|| std::mem::replace(&mut self.orders, empty));
-        let _ = self.send.send(Work { space, orders, events });
+        let _ = self.send.send(Work { space, orders, events, board });
         self.tick += 1;
         self.working = true;
     }
@@ -136,13 +154,15 @@ impl Battle {
                 self.check = done.check;
             }
             let space = std::mem::replace(&mut self.units, done.units);
-            self.spare = Some((space, done.orders, done.events));
+            let board = std::mem::replace(&mut self.board, done.board);
+            self.spare = Some((space, done.orders, done.events, board));
             self.mark();
             self.dispatch();
         }
     }
 
     fn mark(&mut self) {
+        self.chosen.resize(self.units.len(), false);
         for (u, chosen) in self.units.iter_mut().zip(&mut self.chosen) {
             *chosen &= u.figure != FALLEN;
             u.army = u.army & 127 | (*chosen as u8) << 7;
@@ -163,6 +183,17 @@ impl Battle {
     pub fn drop(&mut self, unit: u16) {
         self.chosen[unit as usize] = false;
         self.mark();
+    }
+
+    pub fn truck(&self, i: usize) -> bool {
+        matches!(self.units[i].figure & 15, 8 | 9) && self.units[i].figure != FALLEN
+    }
+
+    pub fn winner(&self) -> Option<u8> {
+        if self.based {
+            return self.board.over;
+        }
+        (0..2).find(|&a| self.living(1 - a) == 0)
     }
 
     pub fn living(&self, army: u8) -> usize {

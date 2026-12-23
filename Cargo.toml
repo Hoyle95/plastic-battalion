@@ -3,7 +3,7 @@ members = ["crates/kit", "crates/sim", "crates/forge"]
 
 [package]
 name = "plastic-battalion"
-version = "0.2.0-pre-alpha"
+version = "0.3.0-pre-alpha"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false

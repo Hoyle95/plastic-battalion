@@ -1,6 +1,8 @@
 #include "common.slang"
 
-static const uint FIGURES = 8;
+static const uint FIGURES = 17;
+static const uint TRUCK = 8;
+static const uint SHARD = 10;
 static const uint LEVELS = 4;
 static const uint BUCKET = 16384;
 static const uint FALLEN = 15;
@@ -24,7 +26,7 @@ void sort(uint slot, uint figure, float3 middle, float radius)
 {
     Globals* g = push.globals;
     Draw* draws = (Draw*)push.list;
-    uint* lists = (uint*)(push.list + 512);
+    uint* lists = (uint*)(push.list + 1024);
     float3 to = middle - g.eye;
     float along = dot(to, g.forward);
     float3 right = normalize(g.right);
@@ -33,6 +35,8 @@ void sort(uint slot, uint figure, float3 middle, float radius)
         && abs(dot(to, right)) < along * g.side_slope + radius * sqrt(1.0 + g.side_slope * g.side_slope)
         && abs(dot(to, up)) < along * g.up_slope + radius * sqrt(1.0 + g.up_slope * g.up_slope);
     float size = g.resolution.y / (max(length(to), 1.0) * g.up_slope);
+    if (figure > SHARD)
+        size *= 2.6;
     uint level = size > 170.0 ? 0 : size > 62.0 ? 1 : size > 26.0 ? 2 : 3;
     if (seen)
     {
@@ -59,11 +63,14 @@ void piece(uint id)
     Instance item = ((Instance*)push.vertices)[id];
     if (item.scale <= 0.0)
         return;
-    uint figure = item.kind;
-    item.kind = 0;
+    uint figure = item.kind & 255;
+    item.kind = (item.kind >> 8 & 3) | (item.kind & 0xffff0000) | (figure > SHARD ? 24 : 8);
     uint slot = push.globals.prop_count + BUCKET + id;
     push.instances[slot] = item;
-    sort(slot, figure, item.position + rotate(item.rotation, float3(0, 3, 0)), 3.4);
+    if (figure > SHARD)
+        sort(slot, figure, item.position + float3(0, 5, 0), 12.0);
+    else
+        sort(slot, figure, item.position + rotate(item.rotation, float3(0, 3, 0)), 3.4);
 }
 
 [shader("compute")]
@@ -96,19 +103,25 @@ void main(uint id : SV_DispatchThreadID)
 
     float swing = sin(stride * 2.0 * PI);
     float hop = abs(swing);
+    bool truck = figure >= TRUCK;
+    if (truck)
+    {
+        hop = 0.0;
+        swing = sin(stride * 14.0 * PI + float(id)) * 0.08;
+    }
     float lean = swing * 0.17 * gait;
     float3 position = float3(at.x, hop * 0.3 * gait + abs(sin(lean)) * 0.9, at.y);
-    float4 turn = spin(float3(0, 1, 0), atan2(facing.x, facing.y) + cos(stride * 2.0 * PI) * 0.1 * gait);
+    float4 turn = spin(float3(0, 1, 0), atan2(facing.x, facing.y) + (truck ? 0.0 : cos(stride * 2.0 * PI) * 0.1 * gait));
     kick *= kick;
     position.xz -= facing * (kick * 0.35);
-    float4 rock = multiply(spin(float3(0, 0, 1), lean), spin(float3(1, 0, 0), 0.05 * gait - 0.2 * kick));
+    float4 rock = multiply(spin(float3(0, 0, 1), lean), spin(float3(1, 0, 0), (truck ? 0.0 : 0.05 * gait) - 0.2 * kick));
     Instance item;
     item.position = position;
     item.scale = 1.0;
     item.rotation = multiply(turn, rock);
     float shade = 0.92 + 0.16 * hash(float2(id, 3.0));
     item.tint = (army == 0 ? float3(0.075, 0.17, 0.04) : float3(0.56, 0.36, 0.165)) * shade;
-    item.kind = (u.info >> 23 & 1) * 2;
+    item.kind = (u.info >> 23 & 1) * 2 | (truck ? 12 : 8);
     push.instances[slot] = item;
     sort(slot, figure, position + float3(0, 2.4, 0), 3.2);
 }

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 pub const PORT: u16 = 24680;
 pub const DELAY: u32 = 3;
-const HELLO: &[u8; 8] = b"PLASTIC1";
+const HELLO: &[u8; 8] = b"PLASTIC2";
 const LARGEST: usize = 1 << 20;
 const MOST_ORDERS: usize = 64;
 const PATIENCE: Duration = Duration::from_secs(8);
@@ -33,14 +33,20 @@ pub fn encode(turn: &Turn) -> Vec<u8> {
     out.extend(sum.to_le_bytes());
     out.extend((turn.orders.len().min(MOST_ORDERS) as u16).to_le_bytes());
     for order in turn.orders.iter().take(MOST_ORDERS) {
-        let (kind, x, z) = match order.act {
-            Act::Halt => (0u8, 0, 0),
-            Act::March { x, z } => (1, x, z),
-            Act::Hunt { x, z } => (2, x, z),
+        let (kind, x, z, what) = match order.act {
+            Act::Halt => (0u8, 0, 0, 0),
+            Act::March { x, z } => (1, x, z, 0),
+            Act::Hunt { x, z } => (2, x, z, 0),
+            Act::Build { make, x, z } => (3, x, z, make as u16),
+            Act::Train { site } => (4, 0, 0, site),
+            Act::Cancel { site } => (5, 0, 0, site),
+            Act::Rally { site, x, z } => (6, x, z, site),
+            Act::Gather { pile } => (7, 0, 0, pile),
         };
         out.push(kind);
         out.extend(x.to_le_bytes());
         out.extend(z.to_le_bytes());
+        out.extend(what.to_le_bytes());
         out.extend((order.units.len() as u16).to_le_bytes());
         for u in &order.units {
             out.extend(u.to_le_bytes());
@@ -75,10 +81,16 @@ pub fn decode(data: &[u8], army: u8) -> Option<Turn> {
         let [kind] = r.take()?;
         let x = i32::from_le_bytes(r.take()?);
         let z = i32::from_le_bytes(r.take()?);
+        let what = u16::from_le_bytes(r.take()?);
         let act = match kind {
             0 => Act::Halt,
             1 => Act::March { x, z },
             2 => Act::Hunt { x, z },
+            3 => Act::Build { make: u8::try_from(what).ok()?, x, z },
+            4 => Act::Train { site: what },
+            5 => Act::Cancel { site: what },
+            6 => Act::Rally { site: what, x, z },
+            7 => Act::Gather { pile: what },
             _ => return None,
         };
         let size = u16::from_le_bytes(r.take()?) as usize;
@@ -270,7 +282,7 @@ pub fn join(address: &str, version: &'static str) -> Receiver<Result<(Link, Matc
             let to: SocketAddr = full.to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or("That address doesn't look right")?;
             let mut stream = TcpStream::connect_timeout(&to, PATIENCE).map_err(|_| "No game found at that address")?;
             let game = meet(&mut stream, version, Match { count: 0, seed: 0 })?;
-            if game.count == 0 || game.count as usize > sim::MAX_UNITS {
+            if game.count as usize > sim::MAX_UNITS {
                 return Err("That game can't be joined".to_string());
             }
             let link = start(stream, 1).map_err(|_| "The connection was lost")?;
@@ -298,6 +310,11 @@ mod tests {
         let orders = vec![
             Order { army: 1, units: vec![1, 2, 700], act: Act::March { x: -5000, z: 77 } },
             Order { army: 1, units: vec![], act: Act::Halt },
+            Order { army: 1, units: vec![], act: Act::Build { make: 2, x: -9, z: 8 } },
+            Order { army: 1, units: vec![], act: Act::Train { site: 4 } },
+            Order { army: 1, units: vec![], act: Act::Cancel { site: 5 } },
+            Order { army: 1, units: vec![], act: Act::Rally { site: 6, x: 1, z: -2 } },
+            Order { army: 1, units: vec![3], act: Act::Gather { pile: 7 } },
         ];
         Turn { tick: 9, check: Some((6, 0xDEAD_BEEF_0123)), orders }
     }
@@ -306,7 +323,7 @@ mod tests {
     fn turns_survive_the_trip() {
         let data = encode(&sample());
         let turn = decode(&data[4..], 1).unwrap();
-        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 2));
+        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 7));
         assert_eq!(encode(&turn), data);
     }
 

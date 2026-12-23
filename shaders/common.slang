@@ -26,7 +26,9 @@ struct Globals
     float2 marker;
     float marker_age;
     float marker_kind;
-    float2 spare;
+    float2 chosen;
+    float chosen_radius;
+    float spare;
 };
 
 struct Vertex
@@ -152,8 +154,16 @@ float4 unorm8(uint v)
     return float4(v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24) / 255.0;
 }
 
+float3 mould(Instance i, float3 local)
+{
+    if (i.kind >> 16 != 0)
+        local.y = min(local.y, float(i.kind >> 16) * 0.01);
+    return local;
+}
+
 float3 place(Instance i, float3 local)
 {
+    local = mould(i, local);
     return i.position + rotate(i.rotation, local * i.scale);
 }
 

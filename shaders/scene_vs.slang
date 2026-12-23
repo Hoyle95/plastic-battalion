@@ -8,7 +8,7 @@ Varying vertex_main(uint id : SV_VulkanVertexID, uint index : SV_VulkanInstanceI
     Vertex v = push.vertices[id];
     Instance i = push.instances[index];
     Varying o;
-    o.local = vertex_local(v);
+    o.local = mould(i, vertex_local(v));
     precise float3 world = place(i, o.local);
     o.world = world;
     o.clip = mul(push.globals.view_projection, float4(world, 1.0));

@@ -17,11 +17,17 @@ RingVarying vertex_main(uint id : SV_VulkanVertexID, uint index : SV_VulkanInsta
             radius = lerp(6.0, 1.6, sqrt(g.marker_age));
         o.shape = float2(0.16, (1.0 - g.marker_age * g.marker_age) * (g.marker_kind > 0.0 ? -1.0 : 1.0));
     }
+    else if (index == g.unit_count + 1)
+    {
+        centre = g.chosen;
+        radius = g.chosen_radius;
+        o.shape.x = 0.3 / max(radius, 1.0);
+    }
     else
     {
         Instance i = push.instances[g.prop_count + index];
         centre = i.position.xz;
-        radius = i.kind == 2 ? 1.75 : 0.0;
+        radius = (i.kind & 3) == 2 ? ((i.kind & 4) != 0 ? 3.6 : 1.75) : 0.0;
     }
     o.at = at * 1.15;
     o.clip = mul(g.view_projection, float4(centre.x + o.at.x * radius, 0.05, centre.y + o.at.y * radius, 1.0));

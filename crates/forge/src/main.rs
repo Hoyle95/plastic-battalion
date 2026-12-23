@@ -1,3 +1,4 @@
+mod base;
 mod mesher;
 mod props;
 mod room;
@@ -10,6 +11,10 @@ use std::process::Command;
 use std::time::Instant;
 
 fn sculpt(name: &str, model: &dyn mesher::Model, cell: f32, targets: &[usize], far: Option<usize>, reach: f32) {
+    let wanted: Vec<String> = std::env::args().skip(1).collect();
+    if wanted.iter().any(|w| w == "only") && !wanted.iter().any(|w| w == name) {
+        return;
+    }
     let start = Instant::now();
     let raw = mesher::surface_nets(model, cell);
     let mut lods: Vec<_> = mesher::simplify(model, &raw, targets)
@@ -110,6 +115,22 @@ fn main() {
                     s.spawn(move || sculpt(&format!("{name}_{piece}"), &Broken { whole: pose(), part }, 0.032, &[5000, 1500, 600], Some(260), 0.9));
                 }
             }
+        });
+    }
+    if want("base") {
+        use base::*;
+        std::thread::scope(|s| {
+            let big = [14000, 5000, 1800];
+            s.spawn(move || sculpt("quarters", &Quarters, 0.085, &big, Some(700), 0.9));
+            s.spawn(move || sculpt("barracks", &Barracks, 0.07, &big, Some(700), 0.9));
+            s.spawn(move || sculpt("depot", &Depot(Caps::new(34, 2.7, 2.4, 1.0)), 0.07, &big, Some(700), 0.9));
+            s.spawn(move || sculpt("tower", &Tower(soldier::Soldier::rifleman()), 0.055, &big, Some(800), 0.9));
+            s.spawn(|| sculpt("heap", &Heap(Caps::new(75, 4.7, 4.4, 1.45)), 0.11, &[9000, 4000, 1800], Some(700), 0.9));
+            for (name, load) in [("truck", None), ("truck_full", Some(Caps::new(16, 1.1, 1.3, 0.62)))] {
+                s.spawn(move || sculpt(name, &Truck(load), 0.035, &[9000, 3500, 1300], Some(500), 0.9));
+            }
+            s.spawn(|| sculpt("flag", &Flag, 0.045, &[3000, 1200, 500], Some(250), 0.5));
+            s.spawn(|| sculpt("shard", &Shard, 0.045, &[900, 400, 160], Some(80), 0.5));
         });
     }
     if want("props") {

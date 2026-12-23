@@ -8,6 +8,7 @@ mod effects;
 mod gpu;
 mod net;
 mod pace;
+mod panel;
 mod png;
 mod renderer;
 mod scene;
@@ -22,7 +23,8 @@ use kit::math::vec3;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const HINT: &str = concat!("F1 stats  F3 benchmark  F4 blur  F12 screenshot  F5-F8 army size  F9 host  F10 join   ", env!("CARGO_PKG_VERSION"));
+const PLAIN: &str = concat!("F1 stats  F12 screenshot  F5-F8 big battle  F9 host  F10 join   ", env!("CARGO_PKG_VERSION"));
+const HINT: &str = concat!("F1 stats  F3 benchmark  F4 blur  F12 screenshot  F5-F8 army size  Enter bases   ", env!("CARGO_PKG_VERSION"));
 
 const GAME: sim::Rules = sim::Rules { roam: [false, true], fight: true };
 const DUEL: sim::Rules = sim::Rules { roam: [false, false], fight: true };
@@ -43,11 +45,12 @@ struct Options {
     stats: bool,
     capture: Option<String>,
     bench: Option<String>,
-    pose: Pose,
+    pose: Option<Pose>,
     validate: bool,
     frames: u32,
     benchmark: bool,
     play: Vec<(u32, String, f32, f32)>,
+    skip: u32,
     host: Option<bool>,
     join: Option<String>,
 }
@@ -55,17 +58,18 @@ struct Options {
 fn options() -> Options {
     let mut o = Options {
         size: (1600, 900),
-        crowd: 1000,
+        crowd: 0,
         vsync: true,
         max_fps: pace::MAX_FPS,
         stats: false,
         capture: None,
         bench: None,
-        pose: START,
+        pose: None,
         validate: std::env::var_os("PB_VALIDATE").is_some(),
         frames: 40,
         benchmark: false,
         play: Vec::new(),
+        skip: 0,
         host: None,
         join: None,
     };
@@ -78,13 +82,14 @@ fn options() -> Options {
                     o.size = (w.parse().unwrap_or(1600), h.parse().unwrap_or(900));
                 }
             }
-            "--crowd" => o.crowd = next().parse().unwrap_or(1000).clamp(1, 5000),
+            "--crowd" => o.crowd = next().parse().unwrap_or(1000).clamp(0, 5000),
             "--vsync" => o.vsync = true,
             "--no-vsync" => o.vsync = false,
             "--max-fps" => o.max_fps = next().parse().unwrap_or(pace::MAX_FPS),
             "--stats" => o.stats = true,
             "--capture" => o.capture = Some(next()),
             "--benchmark" => o.benchmark = true,
+            "--skip" => o.skip = next().parse().unwrap_or(0),
             "--host" => o.host = Some(false),
             "--host-private" => o.host = Some(true),
             "--join" => o.join = Some(next()),
@@ -106,13 +111,19 @@ fn options() -> Options {
             "--view" => {
                 let v: Vec<f32> = next().split(',').filter_map(|v| v.parse().ok()).collect();
                 if let [x, y, z, distance, yaw, pitch] = v[..] {
-                    o.pose = Pose { focus: vec3(x, y, z), distance, yaw, pitch };
+                    o.pose = Some(Pose { focus: vec3(x, y, z), distance, yaw, pitch });
                 }
             }
             _ => {}
         }
     }
     o
+}
+
+fn home(side: u8) -> Pose {
+    let k = if side == 0 { 1.0 } else { -1.0 };
+    let at = scene::HOME.map(|v| v as f32 / sim::ONE as f32 * k);
+    Pose { focus: vec3(at[0] + k * 10.0, 1.0, at[1]), distance: 105.0, yaw: 0.0, pitch: 0.85 }
 }
 
 fn run() -> Result<(), String> {
@@ -122,8 +133,10 @@ fn run() -> Result<(), String> {
     let gpu = gpu::Gpu::new(&window, o.validate)?;
     let mut renderer = renderer::Renderer::new(gpu, o.vsync)?;
     let loaded = started.elapsed().as_secs_f32() * 1000.0;
-    let scene = scene::Scene::tabletop();
+    let scenes = [scene::Scene::arena(), scene::Scene::tabletop()];
+    let mut scene = &scenes[(o.crowd > 0) as usize];
     let mut battle = Battle::new(o.crowd, &scene.obstacles, 0, GAME, battle::SEED, None);
+    battle.skip(o.skip);
     let mut armies = o.crowd;
     let mut benchmark: Option<(Benchmark, Pose, bool, usize)> = None;
     let mut notice = (String::new(), 0.0f32);
@@ -137,7 +150,10 @@ fn run() -> Result<(), String> {
     }
     let mut effects = effects::Effects::new(&scene.obstacles);
     let mut command = Command::default();
-    let mut camera = Camera::new(o.pose);
+    let mut camera = Camera::new(o.pose.unwrap_or(if o.crowd == 0 { home(0) } else { START }));
+    if o.crowd == 0 {
+        camera.home = home(0);
+    }
     let mut text = text::Text::new();
     let mut stats = o.stats;
     let mut pace = pace::Pace::new(o.max_fps);
@@ -153,7 +169,7 @@ fn run() -> Result<(), String> {
         }
         let mut input = window.input();
         let busy = !matches!(lobby, Lobby::Idle);
-        if input.quit || (input.cancel && !busy && battle.link.is_none()) {
+        if input.quit || (input.cancel && !busy && battle.link.is_none() && !command.escape()) {
             break;
         }
         stats ^= input.stats;
@@ -179,7 +195,7 @@ fn run() -> Result<(), String> {
             lobby = Lobby::Idle;
         } else if benchmark.is_none() && battle.link.is_none() && !busy {
             if input.host {
-                match net::Host::new(net::Match { count: armies as u32, seed: battle::SEED ^ started.elapsed().as_nanos() as u64 }, false) {
+                match net::Host::new(net::Match { count: if battle.based { 0 } else { armies } as u32, seed: battle::SEED ^ started.elapsed().as_nanos() as u64 }, false) {
                     Ok(host) => lobby = Lobby::Host(host, net::own_address()),
                     Err(e) => notice = (e, 6.0),
                 }
@@ -214,16 +230,22 @@ fn run() -> Result<(), String> {
         }
         if let Some((link, game)) = found {
             lobby = Lobby::Idle;
+            scene = &scenes[(game.count > 0) as usize];
             command.forget();
-            effects.clear();
+            effects.clear(&scene.obstacles);
             battle = Battle::new(game.count as usize, &scene.obstacles, battle.version + 1, DUEL, game.seed, Some(link));
+            camera.home = if battle.based { home(battle.side) } else { START };
+            camera.jump(camera.home);
         }
-        let over = battle.trouble().is_some() || battle.living(0) == 0 || battle.living(1) == 0;
+        let over = battle.trouble().is_some() || battle.winner().is_some();
+        if battle.based && !over {
+            input.again = false;
+        }
         if battle.link.is_some() {
             input.benchmark = false;
             input.army = None;
             input.again &= over;
-            input.again |= input.cancel;
+            input.again |= input.cancel && (over || !command.escape());
         }
         if (input.benchmark || (o.benchmark && frames == 0)) && benchmark.is_none() && matches!(lobby, Lobby::Idle) {
             let title = format!(
@@ -233,8 +255,9 @@ fn run() -> Result<(), String> {
             benchmark = Some((Benchmark::new(title), camera.goal(), renderer.vsync(), armies));
             renderer.set_vsync(false);
             camera.jump(benchmark::VIEW);
+            scene = &scenes[1];
             command.forget();
-            effects.clear();
+            effects.clear(&scene.obstacles);
             battle = Battle::new(ARMIES[0], &scene.obstacles, battle.version + 1, SHOW, battle::SEED, None);
         }
         let mut finished = false;
@@ -246,13 +269,16 @@ fn run() -> Result<(), String> {
             }
         } else {
             if input.army.is_some() || input.again {
-                armies = input.army.map_or(armies, |n| ARMIES[n]);
+                armies = input.army.map_or(if battle.winner().is_none() { 0 } else { armies }, |n| ARMIES[n]);
+                scene = &scenes[(armies > 0) as usize];
                 command.forget();
-            effects.clear();
-                battle = Battle::new(armies, &scene.obstacles, battle.version + 1, GAME, battle::SEED, None);
+                effects.clear(&scene.obstacles);
+                battle = Battle::new(armies, &scene.obstacles, battle.version + 1, GAME, battle::SEED ^ frames as u64, None);
+                camera.home = if battle.based { home(0) } else { START };
+                camera.jump(camera.home);
             }
             camera.update(&input, dt.min(0.1));
-            command.update(&input, &camera, size.0 as f32 / size.1 as f32, &mut battle, dt);
+            command.update(&mut input, &mut camera, size, &mut battle, &scene.obstacles, dt);
         }
         if finished && let Some((run, pose, vsync, count)) = benchmark.take() {
             notice = match std::fs::write(benchmark::FILE, &run.report) {
@@ -265,6 +291,8 @@ fn run() -> Result<(), String> {
                 break;
             }
             armies = count;
+            scene = &scenes[(armies > 0) as usize];
+            effects.clear(&scene.obstacles);
             battle = Battle::new(armies, &scene.obstacles, battle.version + 1, GAME, battle::SEED, None);
         }
         battle.update(dt);
@@ -272,6 +300,8 @@ fn run() -> Result<(), String> {
             effects.take(event, &battle);
         }
         effects.update(dt);
+        let ghost = command.ghost(&camera, size.0 as f32 / size.1 as f32, &battle, &scene.obstacles);
+        effects.stand(&battle, command.picked_site(), ghost);
         let alive = [battle.living(0), battle.living(1)];
         notice.1 -= dt;
         text.clear(if size.1 > 1300 { 3.0 } else { 2.0 });
@@ -296,10 +326,14 @@ fn run() -> Result<(), String> {
                 text.line(format_args!("{line}"));
             }
         }
-        text.corner(size, HINT);
+        text.corner(size, if battle.based { PLAIN } else { HINT });
         if benchmark.is_none() {
-            text.top(size, 0.0, &format!("Green {}   Tan {}", alive[0], alive[1]));
-            let (own, foe) = (alive[battle.side as usize], alive[1 - battle.side as usize]);
+            if battle.based {
+                panel::show(&mut text, size, &battle, &command, &camera);
+            } else {
+                text.top(size, 0.0, &format!("Green {}   Tan {}", alive[0], alive[1]));
+            }
+            let won = battle.winner();
             let army = ["green", "tan"][battle.side as usize];
             match (&lobby, battle.trouble()) {
                 (Lobby::Host(_, own), _) => {
@@ -313,8 +347,8 @@ fn run() -> Result<(), String> {
                     text.top(size, 4.0, "Esc to cancel");
                 }
                 (Lobby::Joining(_), _) => text.top(size, 2.0, "Joining..."),
-                _ if foe == 0 => text.top(size, 2.0, "You won! Press Enter for a new battle"),
-                _ if own == 0 => text.top(size, 2.0, "You lost. Press Enter for a new battle"),
+                _ if won == Some(battle.side) => text.top(size, 2.0, "You won! Press Enter for a new battle"),
+                _ if won.is_some() => text.top(size, 2.0, "You lost. Press Enter for a new battle"),
                 (_, Some(trouble)) => {
                     text.top(size, 2.0, trouble);
                     text.top(size, 3.0, "Press Enter to carry on alone");
@@ -323,6 +357,7 @@ fn run() -> Result<(), String> {
                 _ => {}
             }
             match battle.count() {
+                _ if battle.based => text.over(size, &panel::says(&battle, &command)),
                 0 => text.foot(size, format_args!("Click or drag to choose soldiers")),
                 1 => text.foot(size, format_args!("1 soldier  Right click to send")),
                 n => text.foot(size, format_args!("{n} soldiers  Right click to send")),
