@@ -10,9 +10,9 @@ use ui::draw::Pen;
 use ui::{Hit, Values};
 
 const KINDS: [Kind; 8] = [Kind::Soldier, Kind::Grenadier, Kind::Bazooka, Kind::Gunner, Kind::Sniper, Kind::Mortar, Kind::Truck, Kind::Tank];
-const ICONS: [&str; 19] = [
+const ICONS: [&str; 21] = [
     "soldier", "grenadier", "bazooka", "machine gunner", "sniper", "mortar", "truck", "tank", "headquarters", "barracks", "depot", "tower", "garage", "", "", "",
-    "plastic", "cancel", "upgrade",
+    "plastic", "cancel", "upgrade", "eye", "helmet",
 ];
 pub const TIMES: usize = 120;
 pub const SIZE: usize = 500;
@@ -28,7 +28,7 @@ pub fn icon(values: &mut Values, list: &str, row: usize, name: &str) {
 }
 
 fn mine(name: &str) -> bool {
-    matches!(name, "sound:volume" | "battle:size" | "lobby:name" | "lobby:chat" | "lobby:title" | "lobby:password")
+    matches!(name, "sound:volume" | "battle:size" | "lobby:name" | "lobby:chat" | "lobby:title" | "lobby:password" | "lobby:plastic" | "lobby:most")
 }
 
 impl Screen {

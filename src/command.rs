@@ -375,6 +375,7 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sim::Start;
     use crate::battle::Setup;
     use crate::scene::Scene;
 
@@ -395,7 +396,7 @@ mod tests {
     #[test]
     fn attack_move_is_for_one_order() {
         let scene = Scene::corners();
-        let mut battle = Battle::new(Setup::new(0, sim::Rules { roam: [false; 2], fight: true }), &scene, 0, None);
+        let mut battle = Battle::new(Setup { start: Start { soldiers: 1, trucks: 0, ..Start::default() }, ..Setup::new(0, sim::Rules { roam: [false; 2], fight: true }) }, &scene, 0, None);
         battle.skip(1);
         let own = battle.units.iter().position(|u| u.army & 127 == battle.side).unwrap() as u16;
         let (mut screen, mut camera) = (Screen::new().unwrap(), Camera::new(crate::camera::START));

@@ -286,6 +286,34 @@ fn text_fields_type_and_answer() {
 }
 
 #[test]
+fn sliders_follow_the_mouse() {
+    let mut ui = new("<input type='range' min='10' max='110' step='10' value='{size}' action='size {which}' enabled='yours'/><input id='b' type='range' name='own'/><b>{field.own}</b>", "input { position: absolute; width: 114px; height: 20px; } #b { top: 30px; }");
+    ui.values.set("which", format_args!("tank"));
+    ui.values.set("size", format_args!("10"));
+    ui.values.flag("yours", true);
+    show(&mut ui);
+    assert!(ui.missing.is_empty() && !matches!(ui.hit([50.0, 10.0]), Hit::Action(_)), "{:?}", ui.missing);
+    assert!(ui.press([57.0, 10.0], 1, false));
+    assert_eq!(ui.said(), Some(("size tank".into(), "60".into())));
+    ui.values.set("size", format_args!("60"));
+    show(&mut ui);
+    assert!(ui.drag([58.0, 90.0]) && ui.said().is_none());
+    for (x, size) in [(500.0, "110"), (-9.0, "10")] {
+        ui.drag([x, 10.0]);
+        assert_eq!(ui.said(), Some(("size tank".into(), size.into())));
+    }
+    ui.release();
+    assert!(!ui.drag([57.0, 10.0]) && !ui.typing());
+    ui.press([57.0, 40.0], 1, false);
+    show(&mut ui);
+    assert!(ui.said().is_none());
+    assert_eq!(ui.values.field("own"), "50");
+    ui.values.flag("yours", false);
+    show(&mut ui);
+    assert!(ui.press([57.0, 10.0], 1, false) && ui.said().is_none());
+}
+
+#[test]
 fn number_fields_stay_in_range() {
     let mut ui = fields();
     ui.press([90.0, 40.0], 2, false);

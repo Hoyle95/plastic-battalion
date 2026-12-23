@@ -1,12 +1,12 @@
-use crate::colors::Colors;
+use crate::colors::{COLORS, Colors};
 use sim::{ARMIES, CAP, Skill, Start};
+use std::ops::RangeInclusive;
 
 pub const NORMAL: u8 = 2;
 pub const FRIEND: u8 = 4;
-pub const MODES: [(&str, [u8; ARMIES], usize); 3] = [("1 against 1", [0, 1, 0, 1], 2), ("2 against 2", [0, 1, 0, 1], 4), ("All for themselves", [0, 1, 2, 3], 4)];
-pub const PLASTIC: [i32; 4] = [200, 400, 1000, 5000];
-pub const MOST: [usize; 3] = [100, 200, CAP];
-pub const WATCHERS: usize = 4;
+pub const PLASTIC: RangeInclusive<i32> = 0..=10000;
+pub const MOST: RangeInclusive<usize> = 10..=CAP;
+pub const WATCHERS: usize = 10;
 pub const PLACES: usize = ARMIES + WATCHERS;
 pub const HOST: u8 = 0;
 pub const LONGEST_NAME: usize = 16;
@@ -34,13 +34,13 @@ pub struct Watcher {
 pub struct Table {
     pub seats: [Seat; ARMIES],
     pub watchers: [Option<Watcher>; WATCHERS],
-    pub plastic: usize,
+    pub plastic: i32,
     pub most: usize,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Ask {
-    Color,
+    Color(u8),
     Team(u8),
     Ready(bool),
     Name(String),
@@ -53,8 +53,8 @@ pub fn tidy(text: &str) -> String {
 
 impl Table {
     pub fn new(name: &str) -> Table {
-        let seats = std::array::from_fn(|n| Seat { who: [FRIEND, NORMAL, 0, 0][n], joined: n == 0, color: n as u8, team: MODES[0].1[n], spot: n as u8, ..Seat::default() });
-        let mut table = Table { seats, watchers: Default::default(), plastic: 1, most: 2 };
+        let seats = std::array::from_fn(|n| Seat { who: [FRIEND, NORMAL, 0, 0][n], joined: n == 0, color: n as u8, team: n as u8, spot: n as u8, ..Seat::default() });
+        let mut table = Table { seats, watchers: Default::default(), plastic: 400, most: 500 };
         table.seats[0].name = tidy(name);
         table
     }
@@ -177,16 +177,25 @@ impl Table {
         self.unready();
     }
 
-    pub fn paint(&mut self, n: usize) {
-        let own = self.seats[n].color;
-        for step in 1..ARMIES as u8 {
-            let next = (own + step) % ARMIES as u8;
-            let Some(other) = self.seats.iter().position(|s| s.color == next) else { continue };
-            if !self.person(other) {
-                (self.seats[n].color, self.seats[other].color) = (next, own);
-                return;
-            }
+    pub fn limit(&mut self, plastic: i32, most: usize) {
+        let new = (plastic.clamp(*PLASTIC.start(), *PLASTIC.end()), most.clamp(*MOST.start(), *MOST.end()));
+        if new != (self.plastic, self.most) {
+            (self.plastic, self.most) = new;
+            self.unready();
         }
+    }
+
+    pub fn painted(&self, color: u8) -> Option<usize> {
+        self.seats.iter().position(|s| s.who > 0 && s.color == color)
+    }
+
+    pub fn paint(&mut self, n: usize, color: u8) {
+        if color as usize >= COLORS || self.painted(color).is_some() {
+            return;
+        }
+        let own = self.seats[n].color;
+        self.seats.iter_mut().filter(|s| s.color == color).for_each(|s| s.color = own);
+        self.seats[n].color = color;
     }
 
     pub fn join_team(&mut self, n: usize, team: u8) {
@@ -208,37 +217,10 @@ impl Table {
             Ask::Name(name) => self.rename(place, &name),
             _ if place >= ARMIES => {}
             Ask::Watch => _ = self.watch(place),
-            Ask::Color => self.paint(place),
+            Ask::Color(color) => self.paint(place, color),
             Ask::Team(team) => self.join_team(place, team % ARMIES as u8),
             Ask::Ready(ready) => self.seats[place].ready = ready,
         }
-    }
-
-    pub fn arrange(&mut self, mode: usize, shared: bool) {
-        let (_, teams, armies) = MODES[mode];
-        for n in armies..ARMIES {
-            let Some(id) = self.id(n) else { continue };
-            match (0..armies).find(|m| !self.person(*m)) {
-                Some(m) => self.sit(id, m),
-                None => _ = self.watch(n),
-            }
-        }
-        for (n, seat) in self.seats.iter_mut().enumerate() {
-            seat.team = teams[n];
-            seat.who = match seat.who {
-                who if seat.joined => who,
-                _ if n >= armies => 0,
-                0 if shared => FRIEND,
-                0 => NORMAL,
-                who => who,
-            };
-        }
-        self.unready();
-    }
-
-    pub fn mode(&self) -> Option<usize> {
-        let armies = self.seats.iter().filter(|s| s.who > 0).count();
-        MODES.iter().position(|(_, teams, count)| *count == armies && self.seats.iter().zip(teams).all(|(s, t)| s.who == 0 || s.team == *t))
     }
 
     pub fn opposed(&self) -> bool {
@@ -261,7 +243,7 @@ impl Table {
         });
         let mut left = (0..ARMIES as u8).filter(|s| self.starts(*s as usize).is_none()).collect::<Vec<_>>().into_iter();
         let spot = std::array::from_fn(|n| self.spot(n).map_or_else(|| left.next().unwrap_or(0), |s| s as u8));
-        Start { ai, team: self.seats.each_ref().map(|s| s.team), spot, plastic: PLASTIC[self.plastic], most: MOST[self.most] }
+        Start { ai, team: self.seats.each_ref().map(|s| s.team), spot, plastic: self.plastic, most: self.most, ..Start::default() }
     }
 
     pub fn wide(&self) -> bool {
@@ -303,21 +285,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn colors_are_never_taken_from_people() {
+    fn colors_are_never_taken_from_an_army() {
         let mut table = Table::new("");
         table.seat(1, FRIEND);
         table.welcome(1, "  Sam \n the\u{202e} great, second of that name ");
         table.sit(1, 1);
         assert_eq!(table.seats[1].name, "Sam the great, s");
-        table.paint(0);
+        table.paint(0, 1);
+        table.paint(0, COLORS as u8);
+        assert_eq!(table.colors(), [0, 1, 2, 3]);
+        table.paint(0, 2);
         assert_eq!(table.colors(), [2, 1, 0, 3]);
-        (2..4).for_each(|n| {
-            table.seat(n, FRIEND);
-            table.welcome(n as u8, "");
-            table.sit(n as u8, n);
-        });
-        table.paint(0);
-        assert_eq!(table.colors(), [2, 1, 0, 3]);
+        table.ask(1, Ask::Color(COLORS as u8 - 1));
+        table.ask(1, Ask::Color(2));
+        assert_eq!(table.colors(), [2, COLORS as u8 - 1, 0, 3]);
         assert_eq!(table.title(3), "Player 4");
         table.ask(1, Ask::Name("Hitler".into()));
         assert_eq!(table.title(1), "Player 2");
@@ -333,42 +314,34 @@ mod tests {
         table.sit(1, 1);
         assert!(table.opposed() && !table.agreed());
         table.ask(1, Ask::Ready(true));
-        table.ask(1, Ask::Color);
+        table.ask(1, Ask::Color(7));
         assert!(table.agreed());
         table.ask(1, Ask::Team(0));
         assert!(!table.agreed() && !table.opposed());
-        table.arrange(0, false);
         table.ask(1, Ask::Ready(true));
         table.seat(2, 3);
-        assert!(!table.agreed());
-        table.arrange(1, false);
-        assert_eq!(table.start().ai, [Skill::Person, Skill::Person, Skill::Hard, Skill::Normal]);
-        table.arrange(0, false);
-        assert!(table.person(1) && table.start().armies().eq([0, 1]) && table.mode() == Some(0));
+        assert!(!table.agreed() && table.opposed());
+        assert_eq!(table.start().ai, [Skill::Person, Skill::Person, Skill::Hard, Skill::Empty]);
     }
 
     #[test]
     fn people_watch_until_they_are_put_in() {
         let mut table = Table::new("Al");
         table.seat(1, FRIEND);
-        let places: Vec<_> = (1..=5).map(|id| table.welcome(id, ["Sam", "Kit", "Jo", "Bo", "Di"][id as usize - 1])).collect();
-        assert_eq!(places, [Some(4), Some(5), Some(6), Some(7), None]);
-        assert_eq!((table.people(), table.places(), table.players()), (5, 5, 1));
+        let places: Vec<_> = (1..=WATCHERS as u8 + 1).map(|id| table.welcome(id, "Sam")).collect();
+        assert!(places[..WATCHERS].iter().enumerate().all(|(n, p)| *p == Some(ARMIES + n)) && places[WATCHERS].is_none());
+        assert_eq!((table.people(), table.places(), table.players()), (WATCHERS + 1, WATCHERS + 1, 1));
+        table.rename(5, "Kit");
         table.sit(1, 1);
-        assert_eq!((table.people(), table.places(), table.place(1)), (5, 6, Some(1)));
+        assert_eq!((table.people(), table.places(), table.place(1)), (WATCHERS + 1, WATCHERS + 2, Some(1)));
         table.ask(1, Ask::Ready(true));
         table.sit(2, 1);
         assert_eq!((table.place(2), table.place(1), table.title(1).as_str(), table.title(5).as_str()), (Some(1), Some(5), "Kit", "Sam"));
         assert!(!table.agreed());
-        table.ask(5, Ask::Color);
+        table.ask(5, Ask::Color(9));
+        assert_eq!(table.colors(), [0, 1, 2, 3]);
         table.ask(1, Ask::Watch);
         assert_eq!((table.place(2), table.seats[1].who, table.seats[1].joined), (Some(4), FRIEND, false));
-        table.sit(1, 1);
-        table.arrange(1, true);
-        assert_eq!((table.seats[2].who, table.seats[3].who), (FRIEND, FRIEND));
-        table.sit(2, 3);
-        table.arrange(0, true);
-        assert_eq!((table.place(2), table.place(HOST), table.place(1)), (Some(4), Some(0), Some(1)));
     }
 
     #[test]
@@ -377,7 +350,7 @@ mod tests {
         assert_eq!(table.start().spot, [0, 1, 2, 3]);
         table.trade(0, 1);
         assert_eq!(table.start().spot, [1, 0, 2, 3]);
-        table.arrange(1, false);
+        (2..4).for_each(|n| table.seat(n, NORMAL));
         table.trade(0, 3);
         assert_eq!(table.start().spot, [3, 0, 2, 1]);
         table.seat(3, 0);

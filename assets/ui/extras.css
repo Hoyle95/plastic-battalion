@@ -10,12 +10,21 @@ image { sprite-cell: 16px 16px; }
 
 #tree { height: 104px; overflow-y: auto; }
 .branch { display: flex; align-items: center; gap: 8px; padding: 2px 6px; }
-.branch img { width: 24px; height: 24px; }
 .branch.tan { color: var(--tan); }
 .branch.grey { color: var(--grey); }
 .branch.blue { color: var(--blue); }
+.branch.red { color: var(--red); }
+.branch.orange { color: var(--orange); }
+.branch.yellow { color: var(--yellow); }
+.branch.purple { color: var(--purple); }
+.branch.pink { color: var(--pink); }
+.branch.teal { color: var(--teal); }
+.branch.brown { color: var(--brown); }
+.branch.black { color: var(--black); }
+.branch img { width: 24px; height: 24px; }
 
 .setting { display: flex; align-items: center; }
+.setting .slider { width: 110px; padding: 0; color: var(--button); }
 .setting input { width: 80px; text-align: right; }
 
 canvas { stroke: var(--quiet); stroke-width: 1px; }
@@ -28,6 +37,14 @@ rect.green { stroke: var(--green); stroke-width: 2px; }
 rect.tan { stroke: var(--tan); stroke-width: 2px; }
 rect.grey { stroke: var(--grey); stroke-width: 2px; }
 rect.blue { stroke: var(--blue); stroke-width: 2px; }
+rect.red { stroke: var(--red); stroke-width: 2px; }
+rect.orange { stroke: var(--orange); stroke-width: 2px; }
+rect.yellow { stroke: var(--yellow); stroke-width: 2px; }
+rect.purple { stroke: var(--purple); stroke-width: 2px; }
+rect.pink { stroke: var(--pink); stroke-width: 2px; }
+rect.teal { stroke: var(--teal); stroke-width: 2px; }
+rect.brown { stroke: var(--brown); stroke-width: 2px; }
+rect.black { stroke: var(--black); stroke-width: 2px; }
 .pile { stroke: var(--plastic); stroke-width: 2px; stroke-dasharray: 6px 4px; }
 .way { stroke: var(--bright); stroke-width: 3px; stroke-dasharray: 10px 6px; }
 canvas text { font-size: 13px; font-weight: 720; }

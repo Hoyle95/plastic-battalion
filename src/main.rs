@@ -42,6 +42,7 @@ use std::time::Instant;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("RULES"));
+const _: () = assert!(BUILD.len() <= meet::LONGEST_VERSION);
 const HELP: [(&str, Deed); 3] = [("stats", Deed::Stats), ("screenshot", Deed::Screenshot), ("hide screen", Deed::Hide)];
 
 const GAME: sim::Rules = sim::Rules { roam: [false, true], fight: true };
@@ -339,6 +340,7 @@ fn run() -> Result<(), String> {
                     sound.volume = value.clamp(0.0, 100.0) as i32;
                     sound.change(0);
                 }
+                "lobby:plastic" | "lobby:most" => menu.limit(&name, value),
                 _ if menu.playing && !menu.open() && !settings.open => wanted = Some(value.clamp(100.0, 5000.0) as usize),
                 _ => {}
             }
@@ -463,7 +465,7 @@ fn run() -> Result<(), String> {
                     lobby = Lobby::Idle;
                 } else if choice == Some(Choice::Start) && link.hosting() && menu.table.agreed() && menu.table.opposed() {
                     if link.shared() {
-                        link.begin(seed);
+                        link.begin(seed, &menu.table);
                         fight = Some(seed);
                     } else {
                         lobby = Lobby::Idle;
@@ -731,7 +733,11 @@ fn run() -> Result<(), String> {
             let army = colors::NAMES[battle.colors[battle.side as usize] as usize];
             let friend = |ask: fn(&link::Link) -> Option<String>| battle.link.as_ref().and_then(ask).unwrap_or_default();
             let after = match &battle.link {
-                Some(link) if battle.shared() && battle.board.over.is_none() => format!("{} still fighting", if link.table.people() > 2 { "The others are" } else { "Your friend is" }),
+                Some(link) if battle.shared() && battle.board.over.is_none() => format!("{} still fighting", match link.table.players() {
+                    0 | 1 => "The computers are",
+                    2 => "Your friend is",
+                    _ => "The others are",
+                }),
                 Some(link) if battle.shared() && !link.hosting() => format!("Waiting for {} to go back to the lobby", link.table.title(link.table.host())),
                 Some(_) if battle.shared() => press("go back to the lobby together"),
                 _ => press("play again"),

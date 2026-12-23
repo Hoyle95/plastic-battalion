@@ -16,7 +16,7 @@ fn seats(ai: [Skill; 2]) -> [Skill; ARMIES] {
 }
 
 fn computers(ai: [bool; 2]) -> Start {
-    Start { ai: seats(ai.map(|a| if a { Skill::Normal } else { Skill::Person })), ..Default::default() }
+    Start { ai: seats(ai.map(|a| if a { Skill::Normal } else { Skill::Person })), trucks: 3, soldiers: 12, ..Default::default() }
 }
 
 fn begin(ai: [bool; 2]) -> World {
@@ -587,7 +587,7 @@ fn the_start_can_be_chosen() {
 #[test]
 fn computers_get_nothing_for_free() {
     for skill in [Skill::Easy, Skill::Normal, Skill::Hard] {
-        let mut world = World::with_bases(&scenery(), &[], HOME, 9, Start { ai: seats([Skill::Person, skill]), ..Default::default() });
+        let mut world = World::with_bases(&scenery(), &[], HOME, 9, Start { ai: seats([Skill::Person, skill]), trucks: 3, soldiers: 12, ..Default::default() });
         let worth = |w: &World| {
             let board = w.board();
             let units: i32 = (0..w.len()).filter(|&i| i >= 30).map(|i| w.kind(i).cost()).sum();

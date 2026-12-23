@@ -1,6 +1,6 @@
 use crate::edit::{After, Edit, Stroke};
 use crate::css::SCROLL;
-use crate::paint::{both, corners, face, within};
+use crate::paint::{THUMB, both, corners, face, within};
 use crate::{Extra, Key, Ui, What, fill, spare};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -8,6 +8,7 @@ pub(crate) enum Grab {
     None,
     Bar(Key, usize, f32),
     Text,
+    Slide(Key),
 }
 
 impl Ui {
@@ -61,6 +62,14 @@ impl Ui {
             self.drag(at);
             return true;
         }
+        if let Some(n) = over.filter(|n| matches!(self.nodes[*n].what, What::Slide(_))) {
+            self.finish(true);
+            if self.nodes[n].enabled {
+                self.grab = Grab::Slide((self.nodes[n].element, self.nodes[n].row));
+                self.drag(at);
+            }
+            return true;
+        }
         let field = over.filter(|n| matches!(self.nodes[*n].what, What::Field(_)) && self.nodes[*n].enabled);
         let key = field.map(|n| (self.nodes[n].element, self.nodes[n].row));
         if self.edit.as_ref().is_some_and(|e| Some(e.key) != key) {
@@ -95,6 +104,11 @@ impl Ui {
                 let part = if room > 0.0 { ((p[axis] - hold - b.track[axis]) / room).clamp(0.0, 1.0) } else { 0.0 };
                 self.slide(key, axis, part * spare(&self.views[v], axis));
             }
+            Grab::Slide(key) => {
+                if let Some(n) = self.nodes.iter().position(|n| (n.element, n.row) == key && n.enabled) {
+                    self.pull(n, p[0]);
+                }
+            }
             Grab::Text => {
                 let Some(key) = self.edit.as_ref().map(|e| e.key) else { return true };
                 let Some(n) = self.slots.iter().map(|s| s.node).find(|n| (self.nodes[*n].element, self.nodes[*n].row) == key) else { return true };
@@ -108,6 +122,32 @@ impl Ui {
             }
         }
         true
+    }
+
+    fn pull(&mut self, n: usize, x: f32) {
+        let What::Slide(at) = self.nodes[n].what else { return };
+        let Extra::Slide { value, name, number } = &self.extras[at] else { return };
+        let (seen, wide) = (self.nodes[n].seen, self.nodes[n].style.border * 2.0 + THUMB);
+        let part = ((x - seen[0] - wide * 0.5) / (seen[2] - wide).max(1.0)).clamp(0.0, 1.0) as f64;
+        let steps = (part * (number.most - number.least) / number.step).round();
+        let text = number.show(if part == 1.0 { number.most } else { number.least + steps * number.step });
+        if text.parse() == Ok(*value) {
+            return;
+        }
+        if !name.is_empty() {
+            self.values.keep(&self.words[name.clone()], &text);
+        }
+        self.stale = true;
+        self.say(n, text);
+    }
+
+    fn say(&mut self, n: usize, text: String) {
+        let from = &self.doc.elements[self.nodes[n].element];
+        let mut action = String::new();
+        fill(&mut action, &from.action, &self.values, self.nodes[n].row, from.line, &mut self.missing);
+        if !action.is_empty() {
+            self.said.push((action, text));
+        }
     }
 
     pub fn release(&mut self) {
@@ -183,8 +223,8 @@ impl Ui {
     fn finish(&mut self, keep: bool) {
         let Some(e) = self.edit.take() else { return };
         self.stale = true;
-        let node = self.nodes.iter().find(|n| (n.element, n.row) == e.key);
-        let Some((What::Field(at), row, element)) = node.map(|n| (n.what, n.row, n.element)) else { return };
+        let Some(n) = self.nodes.iter().position(|n| (n.element, n.row) == e.key) else { return };
+        let What::Field(at) = self.nodes[n].what else { return };
         if !keep || !e.changed() {
             return;
         }
@@ -194,12 +234,7 @@ impl Ui {
         {
             self.values.keep(&self.words[name.clone()], &text);
         }
-        let mut action = String::new();
-        let from = &self.doc.elements[element];
-        fill(&mut action, &from.action, &self.values, row, from.line, &mut self.missing);
-        if !action.is_empty() {
-            self.said.push((action, text));
-        }
+        self.say(n, text);
     }
 
     pub fn said(&mut self) -> Option<(String, String)> {

@@ -2,7 +2,7 @@ use crate::burner::Menace;
 use crate::*;
 
 pub const SITE: u16 = 0x8000;
-pub const CAP: usize = 500;
+pub const CAP: usize = 1000;
 pub const ARMIES: usize = 4;
 pub const QUEUE: usize = 10;
 pub const LOAD: i32 = 24;
@@ -31,11 +31,13 @@ pub struct Start {
     pub spot: [u8; ARMIES],
     pub plastic: i32,
     pub most: usize,
+    pub trucks: usize,
+    pub soldiers: usize,
 }
 
 impl Default for Start {
     fn default() -> Start {
-        Start { ai: [Skill::Person, Skill::Normal, Skill::Empty, Skill::Empty], team: [0, 1, 2, 3], spot: [0, 1, 2, 3], plastic: 400, most: CAP }
+        Start { ai: [Skill::Person, Skill::Normal, Skill::Empty, Skill::Empty], team: [0, 1, 2, 3], spot: [0, 1, 2, 3], plastic: 400, most: 500, trucks: 1, soldiers: 0 }
     }
 }
 
@@ -618,11 +620,11 @@ impl World {
         self.rebuild();
         for army in start.armies() {
             let ([side, up], at) = (way(army), place(army));
-            for i in 0..12 {
+            for i in 0..start.soldiers as i32 {
                 let spot = [at[0] + side * (16 * ONE + (i / 4) * SLOT), at[1] + (i % 4 * 2 - 3) * SLOT / 2];
                 self.spawn(army, if i == 5 || i == 6 { Kind::Grenadier } else { Kind::Soldier }, spot);
             }
-            for i in 0..3 {
+            for i in 0..start.trucks as i32 {
                 self.spawn(army, Kind::Truck, [at[0] + side * 2 * ONE, at[1] + up * (11 + i * 6) * ONE]);
             }
         }
@@ -1398,6 +1400,7 @@ impl World {
         if !units.is_empty() {
             self.command(&Order { army, units, act: Act::Duty { what: 1 } });
         }
+        let fleet = (level.trucks.0 + (self.tick as usize / 1200 / level.trucks.1).min(level.trucks.2)).min(self.base.board.most / 3);
         let barracks = mine(Make::Barracks);
         let mut saving = 0;
         for (n, _) in sites.iter().enumerate().filter(|(_, s)| s.army == army && s.needy()) {
@@ -1408,7 +1411,7 @@ impl World {
         for (n, s) in sites.iter().enumerate().filter(|(_, s)| s.army == army && (s.working() || s.ready() && trucks == 0)) {
             let site = n as u16;
             match s.make {
-                Make::Quarters if trucks + coming < level.trucks.0 + (minutes as usize / level.trucks.1).min(level.trucks.2) && s.queue < 2 => self.command(&Order { army, units: Vec::new(), act: Act::Train { site, pick: 0 } }),
+                Make::Quarters if trucks + coming < fleet && s.queue < 2 => self.command(&Order { army, units: Vec::new(), act: Act::Train { site, pick: 0 } }),
                 Make::Barracks if s.queue < 2 && (trucks + coming >= 3 || purse(self) >= 120) && purse(self) >= saving.min(100) && (!idle || purse(self) >= Kind::Tank.cost() || self.chance(4) == 0) => {
                     let better = self.base.board.tier[army as usize] >= 2;
                     let pick = match self.chance(12) {
@@ -1438,7 +1441,7 @@ impl World {
             Some(Make::Depot)
         } else if better && mine(Make::Garage) < 1 + (minutes >= 12) as usize {
             Some(Make::Garage)
-        } else if mine(Make::Tower) < (minutes as usize / 2).min(4) {
+        } else if mine(Make::Tower) < (minutes as usize / 2).min(4).min(self.base.board.most / 50) {
             Some(Make::Tower)
         } else if barracks < 1 + (minutes as usize / level.barracks.0).min(level.barracks.1) {
             Some(Make::Barracks)
@@ -1528,7 +1531,8 @@ impl World {
         let soldiers: Vec<usize> = self.fighters().filter(|&i| self.army_of[i] == army).collect();
         let count = soldiers.len() - busy;
         let wanted = level.wave.0 + self.base.wave[army as usize] as usize * level.wave.1;
-        let ready = wanted.min(level.wave.2).min(self.base.board.most * 2 / 3);
+        let most = self.base.board.most;
+        let ready = wanted.min(level.wave.2 * most.max(500) / 500).min(most * 2 / 3);
         if count < level.wave.0.min(ready) {
             return;
         }

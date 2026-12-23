@@ -23,7 +23,7 @@
   </div>
 
   <div class="heading">Set up</div>
-  <div class="setting"><span class="does">Sound</span><input type="number" min="0" max="100" step="5" value="{sound.volume}" action="sound:volume"/></div>
+  <div class="setting"><span class="does">Sound</span><input class="slider" type="range" min="0" max="100" step="5" value="{sound.volume}" action="sound:volume"/><input type="number" min="0" max="100" step="5" value="{sound.volume}" action="sound:volume"/></div>
   <div class="setting"><span class="does">Battle of</span><input type="number" min="100" max="5000" step="100" name="size" value="500"/></div>
   <button action="battle:size {field.size}">Start it</button>
   <input id="note" name="note" placeholder="A note to yourself" maxlength="60"/>

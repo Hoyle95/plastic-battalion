@@ -12,6 +12,8 @@ pub(crate) struct Bar {
     pub clip: [f32; 4],
 }
 
+pub(crate) const THUMB: f32 = 14.0;
+
 pub(crate) struct Slot {
     pub node: usize,
     pub left: f32,
@@ -149,6 +151,14 @@ fn span(place: &dyn Fn([f32; 2]) -> Option<[f32; 2]>, a: [f32; 2], b: [f32; 2]) 
     Some(if from.is_some() { (from?, end) } else { (end, to?) })
 }
 
+fn plate(pen: &mut Pen, [x, y]: [f32; 2], [w, h]: [f32; 2], k: f32, color: Color) {
+    pen.put(Quad { data: [k, 0.0, 0.0, 0.0], kind: PLATE, ..Quad::fill([x, y], [w, h], 0.0, color) });
+    let line = k.round().max(1.0);
+    for (at, size, by) in [([x, y], [w, line], 1.6), ([x, y], [line, h], 1.6), ([x, y + h - line], [w, line], 0.4), ([x + w - line, y], [line, h], 0.4)] {
+        pen.put(Quad::fill(at, size, 0.0, shade(color, by)));
+    }
+}
+
 impl Ui {
     pub(crate) fn paint(&mut self) {
         self.quads.clear();
@@ -236,6 +246,9 @@ impl Ui {
         if let What::Field(_) = what {
             return self.field(n, fade, rect, clip);
         }
+        if let What::Slide(_) = what {
+            return self.slider(n, fade, rect, clip);
+        }
         let (mut shift, mut inside) = (shift, clip);
         let view = self.nodes[n].view;
         if let Some(v) = view {
@@ -282,14 +295,26 @@ impl Ui {
             if most > 0.0 {
                 let ([x, y], [w, h]) = bounds(thumb);
                 let color = tint(s.bar_color[0]);
-                pen.put(Quad { data: [k, 0.0, 0.0, 0.0], kind: PLATE, ..Quad::fill([x, y], [w, h], 0.0, color) });
-                let line = k.round().max(1.0);
-                for (at, size, by) in [([x, y], [w, line], 1.6), ([x, y], [line, h], 1.6), ([x, y + h - line], [w, line], 0.4), ([x + w - line, y], [line, h], 0.4)] {
-                    pen.put(Quad::fill(at, size, 0.0, shade(color, by)));
-                }
+                plate(&mut pen, [x, y], [w, h], k, color);
             }
             self.bars.push(Bar { node: n, axis, track, thumb, clip });
         }
+    }
+
+    fn slider(&mut self, n: usize, fade: f32, rect: [f32; 4], clip: [f32; 4]) {
+        let What::Slide(at) = self.nodes[n].what else { return };
+        let Extra::Slide { value, number, .. } = &self.extras[at] else { return };
+        let (s, k, room) = (self.nodes[n].style, self.scale, number.most - number.least);
+        let part = if room > 0.0 { ((value - number.least) / room).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let [x, y] = [rect[0] + s.border, rect[1] + s.border].map(|v| (v * k).round());
+        let [w, h] = [rect[2] - s.border * 2.0, rect[3] - s.border * 2.0].map(|v| (v * k).round().max(0.0));
+        let thumb = (THUMB * k).round().min(w);
+        let left = (part * (w - thumb)).round();
+        let tint = |c: Color| [c[0], c[1], c[2], c[3] * fade];
+        let clip = self.px(clip);
+        let mut pen = Pen::new(&mut self.quads, clip);
+        pen.put(Quad::fill([x, y], [left, h], 0.0, tint(s.accent)));
+        plate(&mut pen, [x + left, y], [thumb, h], k, tint(s.color));
     }
 
     fn letters(&mut self, n: usize, fade: f32, clip: [f32; 4]) {
@@ -564,6 +589,16 @@ impl Ui {
                 }
                 self.nodes[n].what = What::Field(self.extras.len());
                 self.extras.push(Extra::Field { value, hint, name, number, most });
+            }
+            What::Slide(_) => {
+                let [name, least, most, step, value] = ["name", "min", "max", "step", "value"].map(|v| text(self, v));
+                let part = |r: std::ops::Range<usize>, usual: &'static str| Some(self.words[r].trim()).filter(|t| !t.is_empty()).unwrap_or(usual);
+                let number = crate::edit::Number::new(part(least, "0"), part(most, "100"), part(step, "1"));
+                let own = &self.words[name.clone()];
+                let kept = if name.is_empty() || !e.action.is_empty() && e.extra("value").is_some() { None } else { self.values.kept(own) };
+                let value = kept.unwrap_or(part(value, "")).trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(number.least);
+                self.nodes[n].what = What::Slide(self.extras.len());
+                self.extras.push(Extra::Slide { value: value.clamp(number.least, number.most), name, number });
             }
             What::Canvas(_) => {
                 let name = text(self, "name");
