@@ -5,17 +5,28 @@
       <div class="stripes"></div>
       <button action="menu:back">×</button>
     </div>
-    <div class="row"><button repeat="modes" class="pickone {state}" action="lobby:mode {n}">{name}</button></div>
+    <div class="row"><button repeat="modes" class="pickone {state}" enabled="host" action="lobby:mode {n}">{name}</button></div>
     <div repeat="seats" class="seat {color}">
       <button class="flag" action="lobby:color {n}" enabled="used"><div></div><span>{name}</span></button>
-      <div class="you stamp" show="you">You</div>
-      <div class="who" show="!you">
+      <div class="who" show="you">
+        <input value="{nick}" placeholder="Type your name" maxlength="16" action="lobby:name"/>
+        <span class="does small">You</span>
+        <span class="small">{mark}</span>
+      </div>
+      <div class="who" show="choose">
         <button class="pickone {empty}" action="lobby:seat {n} 0">Empty</button>
         <button class="pickone {easy}" action="lobby:seat {n} 1">Easy</button>
         <button class="pickone {normal}" action="lobby:seat {n} 2">Normal</button>
         <button class="pickone {hard}" action="lobby:seat {n} 3">Hard</button>
-        <button class="pickone {friend}" show="guest" action="lobby:seat {n} 4">Friend</button>
+        <button class="pickone {friend}" action="lobby:seat {n} 4">Friend</button>
       </div>
+      <div class="who" show="friend.here">
+        <div class="lamp {lamp}"></div>
+        <span class="does">{title}</span>
+        <span class="small">{mark}</span>
+        <button show="remove" action="lobby:remove {n}">Remove</button>
+      </div>
+      <div class="who" show="told"><span class="does small">{says}</span></div>
       <span class="side small">Team</span>
       <button class="team pickone {team1}" enabled="used" action="lobby:team {n} 0">1</button>
       <button class="team pickone {team2}" enabled="used" action="lobby:team {n} 1">2</button>
@@ -23,16 +34,17 @@
       <button class="team pickone {team4}" enabled="used" action="lobby:team {n} 3">4</button>
     </div>
     <div class="message">{seats.say}</div>
-    <div class="row call" show="friend">
+    <div class="row call" show="inviting">
+      <span>Friends choose Join a friend. If your battle isn't listed there, they type</span>
       <div class="address does">{friend.address}</div>
       <button action="lobby:copy">Copy</button>
     </div>
     <div class="halves">
       <div id="choose" class="half">
         <div class="part stamp">Starting plastic</div>
-        <div class="row"><button repeat="plastics" class="pickone {state}" action="lobby:plastic {n}">{name}</button></div>
+        <div class="row"><button repeat="plastics" class="pickone {state}" enabled="host" action="lobby:plastic {n}">{name}</button></div>
         <div class="part stamp">Most units in an army</div>
-        <div class="row"><button repeat="limits" class="pickone {state}" action="lobby:most {n}">{name}</button></div>
+        <div class="row"><button repeat="limits" class="pickone {state}" enabled="host" action="lobby:most {n}">{name}</button></div>
       </div>
       <div id="where" class="half">
         <div class="part stamp" show="!wide">Map: the table</div>
@@ -41,11 +53,20 @@
         <img id="picture" show="wide" src="corners.png"/>
       </div>
     </div>
+    <div id="talk" show="sharing">
+      <div id="chat">
+        <div repeat="chat" class="said {color}"><b show="name">{name}</b><span>{text}</span></div>
+      </div>
+      <div class="row">
+        <input id="words" value="{chat.draft}" placeholder="Say something" maxlength="100" action="lobby:chat"/>
+        <button action="lobby:say">Send</button>
+      </div>
+    </div>
     <div class="message bad">{menu.message}</div>
     <div class="ends">
       <button action="menu:back">Back</button>
-      <button class="go stamp" show="!friend" enabled="ready" action="lobby:start">Start</button>
-      <button class="go stamp" show="friend" enabled="!friend">Waiting for a friend</button>
+      <button class="go stamp" show="host" enabled="ready" action="lobby:start">{start.button}</button>
+      <button class="go stamp pickone {ready.state}" show="guest" action="lobby:ready"><div class="lamp on" show="set"></div>{ready.button}</button>
     </div>
   </div>
 </div>
@@ -57,7 +78,12 @@
       <div class="stripes"></div>
       <button action="menu:back">×</button>
     </div>
-    <div class="message">Type the address your friend sees after choosing Play, then Friend</div>
+    <div class="message">Your friend chooses Play, then Friend. Battles on your network show up here</div>
+    <div id="found">
+      <button repeat="found" class="mod" enabled="open" action="join:found {n}"><b class="does">{name}</b><span class="small">{detail}</span><span class="small">{address}</span></button>
+      <div class="small" show="!found">Looking for battles...</div>
+    </div>
+    <div class="message">Not in the list? Type the address your friend sees</div>
     <input name="address" placeholder="Like 192.168.1.20" maxlength="60"/>
     <div class="message">{menu.message}</div>
     <div class="ends">

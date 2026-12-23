@@ -1,5 +1,6 @@
 mod arms;
 mod base;
+mod burner;
 mod field;
 
 pub use arms::Class;
@@ -98,6 +99,8 @@ pub enum Act {
     Rally { site: u16, x: i32, z: i32 },
     Gather { pile: u16 },
     Work { site: u16 },
+    Leave,
+    Burn { target: u16 },
 }
 
 #[derive(Clone)]

@@ -15,13 +15,13 @@ const LEVELS: usize = 4;
 const BUCKETS: usize = FIGURES * LEVELS * 2;
 const LISTS: u64 = 16384;
 const SHADOW_SIZE: u32 = 2048;
+const STEP: f32 = 1.2;
 const WOOD_SIZE: u32 = 2048;
 const WOOD_LEVELS: u32 = 12;
 const NEAR: f32 = 0.5;
-const SAMPLES: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
-const HDR_FORMAT: Format = Format::B10G11R11_UFLOAT_PACK32;
+const HDR_FORMAT: Format = Format::A2B10G10R10_UNORM_PACK32;
 const DEPTH_FORMAT: Format = Format::D32_SFLOAT;
-const SHADOW_FORMAT: Format = Format::D16_UNORM;
+const SHADOW_FORMAT: Format = Format::D32_SFLOAT;
 pub const PASSES: [&str; 7] = ["sort", "shadow", "depth", "contact", "scene", "glow", "final"];
 
 mod slot {
@@ -181,6 +181,8 @@ pub struct Renderer {
     swapchain: Option<Swapchain>,
     vsync: bool,
     pub quality: u32,
+    samples: vk::SampleCountFlags,
+    reach: f32,
     stale: bool,
     instances: Buffer,
     draws: Buffer,
@@ -289,7 +291,7 @@ fn compute(gpu: &Gpu, layout: vk::PipelineLayout, code: &[u8]) -> Result<vk::Pip
 }
 
 impl Pipelines {
-    fn new(gpu: &Gpu, set: vk::DescriptorSetLayout, screen: Format) -> Result<Pipelines> {
+    fn new(gpu: &Gpu, set: vk::DescriptorSetLayout, screen: Format, samples: vk::SampleCountFlags) -> Result<Pipelines> {
         let sets = [set];
         let ranges = [vk::PushConstantRange { stage_flags: vk::ShaderStageFlags::ALL, offset: 0, size: size_of::<Push>() as u32 }];
         let info = vk::PipelineLayoutCreateInfo::default().set_layouts(&sets).push_constant_ranges(&ranges);
@@ -309,7 +311,7 @@ impl Pipelines {
         let depth = Raster {
             vertex: spirv!("depth"),
             depth: Some(DEPTH_FORMAT),
-            samples: SAMPLES,
+            samples,
             compare: vk::CompareOp::GREATER,
             bias: false,
             cull: vk::CullModeFlags::BACK,
@@ -475,7 +477,8 @@ impl Renderer {
 
             let letters = gpu.image(&mut fixed, &target(font.size[0], font.size[1], Format::R8_UNORM, sampled, one))?;
 
-            let pipelines = Pipelines::new(&gpu, set_layout, screen_format(&gpu)?.format)?;
+            let samples = gpu.fine;
+            let pipelines = Pipelines::new(&gpu, set_layout, screen_format(&gpu)?.format, samples)?;
             let ready = Layout::SHADER_READ_ONLY_OPTIMAL;
             write_slot(&gpu, set, 0, slot::SHADOW, shadow.view, ready);
             write_slot(&gpu, set, 0, slot::FONT, letters.view, ready);
@@ -587,6 +590,8 @@ impl Renderer {
                 swapchain: None,
                 vsync,
                 quality: 2,
+                samples,
+                reach: 0.0,
                 stale: true,
                 instances,
                 draws,
@@ -719,8 +724,8 @@ impl Renderer {
             let targets = Targets {
                 width: w,
                 height: h,
-                color_ms: gpu.image(arena, &target(w, h, HDR_FORMAT, Usage::COLOR_ATTACHMENT | transient, SAMPLES))?,
-                depth_ms: gpu.image(arena, &target(w, h, DEPTH_FORMAT, Usage::DEPTH_STENCIL_ATTACHMENT, SAMPLES))?,
+                color_ms: gpu.image(arena, &target(w, h, HDR_FORMAT, Usage::COLOR_ATTACHMENT | transient, self.samples))?,
+                depth_ms: gpu.image(arena, &target(w, h, DEPTH_FORMAT, Usage::DEPTH_STENCIL_ATTACHMENT, self.samples))?,
                 depth: gpu.image(arena, &target(w, h, DEPTH_FORMAT, Usage::DEPTH_STENCIL_ATTACHMENT | sampled, one))?,
                 color: gpu.image(arena, &target(w, h, HDR_FORMAT, Usage::COLOR_ATTACHMENT | sampled, one))?,
                 ao_raw: gpu.image(arena, &target(hw, hh, Format::R16G16_SFLOAT, storage, one))?,
@@ -750,6 +755,20 @@ impl Renderer {
     }
 
     pub fn draw(&mut self, size: (u32, u32), scene: &Scene, battle: &Battle, effects: &Effects, camera: &Camera, marker: ([f32; 2], f32, bool), screen: &Screen, time: f32, capture: Option<&str>) -> Result<bool> {
+        let samples = if self.quality > 1 { self.gpu.fine } else { vk::SampleCountFlags::TYPE_4 };
+        if samples != self.samples {
+            let fresh = Pipelines::new(&self.gpu, self.set_layout, screen_format(&self.gpu)?.format, samples)?;
+            unsafe {
+                self.gpu.device.device_wait_idle().map_err(vk_error)?;
+                let old = std::mem::replace(&mut self.pipelines, fresh);
+                for pipeline in old.all() {
+                    self.gpu.device.destroy_pipeline(pipeline, None);
+                }
+                self.gpu.device.destroy_pipeline_layout(old.layout, None);
+            }
+            self.samples = samples;
+            self.stale = true;
+        }
         if self.stale || self.targets.as_ref().is_none_or(|t| (t.width, t.height) != size) {
             self.resize(size.0, size.1)?;
         }
@@ -786,14 +805,18 @@ impl Renderer {
             let up = right.cross(forward);
             let tan = (FOV * 0.5).tan();
             let sun = vec3(-0.85, 0.42, -0.31).normalize();
-            let reach = (camera.now.distance * 0.75 * aspect.max(1.0)).clamp(12.0, 175.0);
+            let wanted = (camera.now.distance * 0.75 * aspect.max(1.0)).clamp(12.0, 175.0);
+            if self.reach < wanted || self.reach > wanted * STEP * STEP {
+                self.reach = STEP.powf((wanted.ln() / STEP.ln()).ceil() + 0.5).min(175.0).max(wanted);
+            }
+            let reach = self.reach;
             let side = if self.quality == 0 { SHADOW_SIZE / 2 } else { SHADOW_SIZE };
             let texel = reach * 2.0 / side as f32;
             let sun_right = (-sun).cross(Vec3::UP).normalize();
             let sun_up = sun_right.cross(-sun);
             let center = vec3(camera.now.focus.x, 0.0, camera.now.focus.z);
             let snap = |v: f32| (v / texel).round() * texel;
-            let center = sun_right * snap(center.dot(sun_right)) + sun_up * snap(center.dot(sun_up)) + sun * center.dot(sun);
+            let center = sun_right * snap(center.dot(sun_right)) + sun_up * snap(center.dot(sun_up));
             let range = 520.0;
             let globals = Globals {
                 view_projection: Mat4::perspective(FOV, aspect, NEAR) * Mat4::view(eye, forward, Vec3::UP),

@@ -1,0 +1,377 @@
+use crate::table::{Ask, FRIEND, LONGEST_CHAT, LONGEST_NAME, MOST, PLASTIC, Seat, Table, tidy};
+use sim::{ARMIES, Act, Order};
+
+pub const MOST_ORDERS: usize = 64;
+
+#[derive(Clone, Default)]
+pub struct Turn {
+    pub tick: u32,
+    pub check: Option<(u32, u64)>,
+    pub orders: Vec<Order>,
+}
+
+fn number(out: &mut Vec<u8>, mut v: u32) {
+    while v > 127 {
+        out.push(v as u8 | 128);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn signed(out: &mut Vec<u8>, v: i32) {
+    number(out, (v << 1 ^ v >> 31) as u32);
+}
+
+fn turn_out(out: &mut Vec<u8>, turn: &Turn) {
+    number(out, turn.tick);
+    number(out, turn.orders.len() as u32 * 2 + turn.check.is_some() as u32);
+    if let Some((at, sum)) = turn.check {
+        number(out, at);
+        out.extend(sum.to_le_bytes());
+    }
+    for order in &turn.orders {
+        let (kind, x, z, what) = match order.act {
+            Act::Halt => (0, 0, 0, 0),
+            Act::March { x, z } => (1, x, z, 0),
+            Act::Hunt { x, z } => (2, x, z, 0),
+            Act::Build { make, x, z } => (3, x, z, make as u16),
+            Act::Train { site, pick } => (4, pick as i32, 0, site),
+            Act::Cancel { site } => (5, 0, 0, site),
+            Act::Rally { site, x, z } => (6, x, z, site),
+            Act::Gather { pile } => (7, 0, 0, pile),
+            Act::Work { site } => (8, 0, 0, site),
+            Act::Upgrade { site } => (9, 0, 0, site),
+            Act::Duty { what } => (10, 0, 0, what as u16),
+            Act::Leave => (11, 0, 0, 0),
+            Act::Burn { target } => (12, 0, 0, target),
+        };
+        out.push(kind);
+        signed(out, x);
+        signed(out, z);
+        number(out, what as u32);
+        let mut units = order.units.clone();
+        units.sort_unstable();
+        units.dedup();
+        number(out, units.len() as u32);
+        let mut next = 0;
+        for u in units {
+            number(out, u as u32 - next);
+            next = u as u32 + 1;
+        }
+    }
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (head, rest) = self.0.split_first_chunk::<N>()?;
+        self.0 = rest;
+        Some(*head)
+    }
+
+    fn number(&mut self) -> Option<u32> {
+        let mut v = 0u64;
+        for shift in (0..35).step_by(7) {
+            let [byte] = self.take()?;
+            v |= ((byte & 127) as u64) << shift;
+            if byte < 128 {
+                return v.try_into().ok();
+            }
+        }
+        None
+    }
+
+    fn signed(&mut self) -> Option<i32> {
+        self.number().map(|v| (v >> 1) as i32 ^ -((v & 1) as i32))
+    }
+}
+
+fn turn_in(r: &mut Reader, army: u8) -> Option<Turn> {
+    let tick = r.number()?;
+    let head = r.number()?;
+    let count = head as usize / 2;
+    let check = if head & 1 == 1 { Some((r.number()?, u64::from_le_bytes(r.take()?))) } else { None };
+    if count > MOST_ORDERS {
+        return None;
+    }
+    let mut orders = Vec::with_capacity(count);
+    for _ in 0..count {
+        let [kind] = r.take()?;
+        let (x, z) = (r.signed()?, r.signed()?);
+        let what = u16::try_from(r.number()?).ok()?;
+        let act = match kind {
+            0 => Act::Halt,
+            1 => Act::March { x, z },
+            2 => Act::Hunt { x, z },
+            3 => Act::Build { make: u8::try_from(what).ok()?, x, z },
+            4 => Act::Train { site: what, pick: u8::try_from(x).ok()? },
+            5 => Act::Cancel { site: what },
+            6 => Act::Rally { site: what, x, z },
+            7 => Act::Gather { pile: what },
+            8 => Act::Work { site: what },
+            9 => Act::Upgrade { site: what },
+            10 => Act::Duty { what: u8::try_from(what).ok()? },
+            12 => Act::Burn { target: what },
+            _ => return None,
+        };
+        let size = r.number()? as usize;
+        if size > sim::MAX_UNITS {
+            return None;
+        }
+        let mut units = Vec::with_capacity(size);
+        let mut next = 0;
+        for _ in 0..size {
+            let u = r.number()?.checked_add(next)?;
+            units.push(u16::try_from(u).ok()?);
+            next = u + 1;
+        }
+        orders.push(Order { army, units, act });
+    }
+    Some(Turn { tick, check, orders })
+}
+
+pub enum Message {
+    Turn(u8, Turn),
+    Gone(u8),
+    Vote(u8),
+    Votes(u8, bool),
+    Table(Table, u8),
+    Start(u64, u8, Table),
+    Ask(Ask),
+    Chat(u8, String),
+    Ping(u32),
+    Pong(u32),
+    Sorry(u8),
+}
+
+fn text_out(out: &mut Vec<u8>, text: &str) {
+    number(out, text.len() as u32);
+    out.extend(text.as_bytes());
+}
+
+fn text_in(r: &mut Reader, most: usize) -> Option<String> {
+    let size = r.number()? as usize;
+    if size > most * 4 || size > r.0.len() {
+        return None;
+    }
+    let (text, rest) = r.0.split_at(size);
+    r.0 = rest;
+    let text = std::str::from_utf8(text).ok()?;
+    Some(text.chars().filter(|c| !c.is_control()).take(most).collect())
+}
+
+fn table_out(out: &mut Vec<u8>, table: &Table) {
+    for s in &table.seats {
+        out.extend([s.who, s.joined as u8 | (s.ready as u8) << 1, s.color, s.team]);
+        text_out(out, &s.name);
+    }
+    out.extend([table.plastic as u8, table.most as u8]);
+}
+
+fn table_in(r: &mut Reader) -> Option<Table> {
+    let mut table = Table::new();
+    let mut seen = 0;
+    for s in &mut table.seats {
+        let [who, flags, color, team] = r.take()?;
+        if who > FRIEND || color as usize >= ARMIES || team as usize >= ARMIES {
+            return None;
+        }
+        seen |= 1 << color;
+        *s = Seat { who, joined: flags & 1 == 1, ready: flags & 2 == 2, name: tidy(&text_in(r, LONGEST_NAME)?), color, team };
+    }
+    let [plastic, most] = r.take::<2>()?.map(|v| v as usize);
+    let fair = seen == (1 << ARMIES) - 1 && plastic < PLASTIC.len() && most < MOST.len();
+    (fair && table.person(0)).then_some(Table { plastic, most, ..table })
+}
+
+pub fn encode(message: &Message) -> Vec<u8> {
+    let mut out = vec![0; 4];
+    match message {
+        Message::Turn(seat, turn) => {
+            out.extend([1, *seat]);
+            turn_out(&mut out, turn);
+        }
+        Message::Gone(seat) => out.extend([2, *seat]),
+        Message::Vote(what) => out.extend([3, *what]),
+        Message::Votes(who, paused) => out.extend([4, *who, *paused as u8]),
+        Message::Table(table, seat) => {
+            out.extend([5, *seat]);
+            table_out(&mut out, table);
+        }
+        Message::Start(seed, delay, table) => {
+            out.extend([6, *delay]);
+            out.extend(seed.to_le_bytes());
+            table_out(&mut out, table);
+        }
+        Message::Ask(ask) => match ask {
+            Ask::Color => out.extend([7, 0]),
+            Ask::Team(team) => out.extend([7, 1, *team]),
+            Ask::Ready(ready) => out.extend([7, 2, *ready as u8]),
+            Ask::Name(name) => {
+                out.extend([7, 3]);
+                text_out(&mut out, name);
+            }
+        },
+        Message::Chat(seat, text) => {
+            out.extend([8, *seat]);
+            text_out(&mut out, text);
+        }
+        Message::Ping(stamp) => {
+            out.push(9);
+            out.extend(stamp.to_le_bytes());
+        }
+        Message::Pong(stamp) => {
+            out.push(10);
+            out.extend(stamp.to_le_bytes());
+        }
+        Message::Sorry(why) => out.extend([11, *why]),
+    }
+    let size = out.len() as u32 - 4;
+    out[..4].copy_from_slice(&size.to_le_bytes());
+    out
+}
+
+pub fn decode(data: &[u8]) -> Option<Message> {
+    let mut r = Reader(data);
+    let seat = |r: &mut Reader| r.take().map(|[s]| s).filter(|s| (*s as usize) < ARMIES);
+    let [kind] = r.take()?;
+    let message = match kind {
+        1 => {
+            let seat = seat(&mut r)?;
+            Message::Turn(seat, turn_in(&mut r, seat)?)
+        }
+        2 => Message::Gone(seat(&mut r)?),
+        3 => Message::Vote(r.take::<1>()?[0]),
+        4 => {
+            let [who, paused] = r.take()?;
+            Message::Votes(who, paused == 1)
+        }
+        5 => {
+            let seat = seat(&mut r)?;
+            Message::Table(table_in(&mut r)?, seat)
+        }
+        6 => {
+            let [delay] = r.take()?;
+            let seed = u64::from_le_bytes(r.take()?);
+            Message::Start(seed, delay, table_in(&mut r)?)
+        }
+        7 => Message::Ask(match r.take()? {
+            [0] => Ask::Color,
+            [1] => Ask::Team(seat(&mut r)?),
+            [2] => Ask::Ready(r.take()? == [1]),
+            [3] => Ask::Name(text_in(&mut r, LONGEST_NAME)?),
+            _ => return None,
+        }),
+        8 => {
+            let seat = seat(&mut r)?;
+            Message::Chat(seat, text_in(&mut r, LONGEST_CHAT)?)
+        }
+        9 => Message::Ping(u32::from_le_bytes(r.take()?)),
+        10 => Message::Pong(u32::from_le_bytes(r.take()?)),
+        11 => Message::Sorry(r.take::<1>()?[0]),
+        _ => return None,
+    };
+    r.0.is_empty().then_some(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Turn {
+        let orders = vec![
+            Order { army: 1, units: vec![1, 2, 700], act: Act::March { x: -5000, z: 77 } },
+            Order { army: 1, units: vec![], act: Act::Halt },
+            Order { army: 1, units: vec![], act: Act::Build { make: 2, x: -9, z: 8 } },
+            Order { army: 1, units: vec![], act: Act::Train { site: 4, pick: 2 } },
+            Order { army: 1, units: vec![], act: Act::Upgrade { site: 3 } },
+            Order { army: 1, units: vec![5], act: Act::Duty { what: 2 } },
+            Order { army: 1, units: vec![], act: Act::Cancel { site: 5 } },
+            Order { army: 1, units: vec![], act: Act::Rally { site: 6, x: 1, z: -2 } },
+            Order { army: 1, units: vec![3], act: Act::Gather { pile: 7 } },
+            Order { army: 1, units: vec![3, 4], act: Act::Work { site: 8 } },
+            Order { army: 1, units: vec![4], act: Act::Burn { target: 9 | sim::SITE } },
+        ];
+        Turn { tick: 9, check: Some((6, 0xDEAD_BEEF_0123)), orders }
+    }
+
+    fn body(turn: &Turn) -> Vec<u8> {
+        encode(&Message::Turn(1, turn.clone()))[4..].to_vec()
+    }
+
+    fn turn(data: &[u8]) -> Option<Turn> {
+        match decode(data)? {
+            Message::Turn(1, turn) => Some(turn),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn turns_survive_the_trip() {
+        let data = body(&sample());
+        let turn = turn(&data).unwrap();
+        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 11));
+        assert!(turn.orders.iter().all(|o| o.army == 1));
+        assert_eq!(body(&turn), data);
+    }
+
+    #[test]
+    fn a_big_order_is_small_to_send() {
+        let order = |units: Vec<u16>| Turn { tick: 90000, check: None, orders: vec![Order { army: 1, units, act: Act::March { x: -120000, z: 90000 } }] };
+        assert!(body(&order((3000..3500).collect())).len() < 530);
+        assert!(body(&Turn { tick: 90000, ..Default::default() }).len() < 10);
+        let mixed = body(&order(vec![9, 2, 16383, 2]));
+        assert_eq!(turn(&mixed).unwrap().orders[0].units, [2, 9, 16383]);
+    }
+
+    fn room() -> Table {
+        let mut table = Table::new();
+        table.seat(1, FRIEND);
+        table.welcome(1, "Zo\u{eb}");
+        table.seats[1].ready = true;
+        table.seat(3, 3);
+        table.paint(0);
+        (table.plastic, table.most) = (3, 0);
+        table
+    }
+
+    #[test]
+    fn the_lobby_survives_the_trip() {
+        let data = encode(&Message::Table(room(), 1));
+        assert!(matches!(decode(&data[4..]), Some(Message::Table(t, 1)) if t == room()));
+        let data = encode(&Message::Start(7, 3, room()));
+        assert!(matches!(decode(&data[4..]), Some(Message::Start(7, 3, t)) if t == room()));
+        for ask in [Ask::Color, Ask::Team(3), Ask::Ready(true), Ask::Ready(false), Ask::Name("Sam".into())] {
+            let data = encode(&Message::Ask(ask.clone()));
+            assert!(matches!(decode(&data[4..]), Some(Message::Ask(a)) if a == ask));
+        }
+        let data = encode(&Message::Chat(2, "hello\nyou".into()));
+        assert!(matches!(decode(&data[4..]), Some(Message::Chat(2, t)) if t == "helloyou"));
+    }
+
+    #[test]
+    fn nobody_can_send_an_army_away() {
+        let turn = Turn { orders: vec![Order { army: 1, units: vec![], act: Act::Leave }], ..Default::default() };
+        assert!(decode(&body(&turn)).is_none());
+    }
+
+    #[test]
+    fn broken_messages_are_refused() {
+        for data in [body(&sample()), encode(&Message::Table(room(), 1))[4..].to_vec(), encode(&Message::Start(7, 3, room()))[4..].to_vec()] {
+            for size in 0..data.len() {
+                assert!(decode(&data[..size]).is_none());
+            }
+        }
+        let mut random = 7u32;
+        for _ in 0..40000 {
+            let mut junk: Vec<u8> = (0..random % 90 + 1).map(|i| {
+                random = random.wrapping_mul(1664525).wrapping_add(1013904223 + i);
+                (random >> 24) as u8
+            }).collect();
+            junk[0] %= 12;
+            decode(&junk);
+            random = random.wrapping_add(1);
+        }
+    }
+}

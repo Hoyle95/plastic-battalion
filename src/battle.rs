@@ -1,4 +1,4 @@
-use crate::net::Link;
+use crate::link::Link;
 use crate::colors::{Colors, USUAL, tints};
 use crate::scene::Scene;
 use kit::math::Vec3;
@@ -157,12 +157,16 @@ impl Battle {
         self.working = true;
     }
 
+    pub fn shared(&self) -> bool {
+        self.link.as_ref().is_some_and(|l| l.shared() || l.trouble.is_some())
+    }
+
     pub fn paused(&self) -> bool {
         self.link.as_ref().is_some_and(|l| l.paused())
     }
 
-    pub fn trouble(&self) -> Option<&'static str> {
-        self.link.as_ref().and_then(|l| l.trouble)
+    pub fn trouble(&self) -> Option<&str> {
+        self.link.as_ref().and_then(|l| l.trouble.as_deref())
     }
 
     pub fn update(&mut self, dt: f32) {
@@ -223,6 +227,10 @@ impl Battle {
 
     pub fn truck(&self, i: usize) -> bool {
         self.units[i].figure & 15 == crate::scene::TRUCK && self.units[i].figure != FALLEN
+    }
+
+    pub fn melting(&self, site: u16) -> usize {
+        self.board.hoses.iter().filter(|h| h.prey == Some(site | sim::SITE) && self.units[h.unit as usize].army & 127 == self.side).count()
     }
 
     pub fn winner(&self) -> Option<u8> {

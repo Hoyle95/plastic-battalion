@@ -220,7 +220,8 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     let trains = site.filter(|s| s.ready()).map_or(&[][..], |s| s.make.trains());
     let rises = site.is_some_and(|s| s.ready() && s.make == Make::Quarters && s.level < sim::LEVELS && !s.rising);
     let undo = site.is_some_and(|s| s.ready() && (s.queue > 0 || s.rising));
-    values.rows("commands", site.map_or(if trucks > 0 { 2 } else { 0 }, |_| open as usize + trains.len() + rises as usize + undo as usize));
+    let melts = command.picked_site().is_some_and(|n| board.meltable(n as usize, battle.side));
+    values.rows("commands", site.map_or(if trucks > 0 { 2 } else { 0 }, |_| open as usize + trains.len() + rises as usize + undo as usize + melts as usize));
     let mut count = 0;
     let mut put = |action: &str, key: &str, name: &str, detail: std::fmt::Arguments, able: bool, on: bool| {
         values.put("commands", count, "action", format_args!("{action}"));
@@ -252,13 +253,18 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
                 let detail = if site.queue > 0 { format_args!("{} waiting", site.queue) } else { format_args!("stop upgrade") };
                 put("cancel", keys.first(Deed::Undo), "Cancel", detail, true, false);
             }
+            if melts {
+                let on = command.picked_site().is_some_and(|n| battle.melting(n) > 0);
+                let detail = if on { "on".to_string() } else { format!("{} plastic back", site.paid / 2) };
+                put("melt", keys.first(Deed::Melt), "Melt down", format_args!("{detail}"), true, on);
+            }
         }
         None if trucks == 0 => {}
         None => {
             let duty = Command::duty(battle);
             for (what, action, name) in [(Duty::Collect, "truck:collect", "Collect"), (Duty::Build, "truck:build", "Build")] {
                 let on = duty == Some(what);
-                put(action, keys.first(Deed::Duty(what as usize)), name, format_args!("{}", if on { "comes first" } else { "put first" }), true, on);
+                put(action, keys.first(Deed::Duty(what as usize)), name, format_args!("{}", if on { "on" } else { "off" }), true, on);
             }
         }
     }
@@ -289,11 +295,15 @@ fn say(values: &mut Values, battle: &Battle, command: &Command) {
         return values.set("message", format_args!("Click near your base to place the {}. Esc to stop", make.plan().name));
     }
     if let Some(site) = command.site(battle) {
+        let crew = command.picked_site().map_or(0, |n| battle.melting(n));
+        if crew > 0 {
+            return values.set("message", format_args!("Melting down, trucks at work: {crew}. The pool holds {} plastic", site.paid / 2));
+        }
         let more = match site.make {
             _ if site.unfinished() => {
                 let (paid, cost) = (site.paid, site.make.plan().cost);
                 return match battle.board.hoses.iter().filter(|h| h.work == command.picked_site()).count() {
-                    0 => values.set("message", format_args!("{paid} of {cost} plastic. Waiting for a truck")),
+                    0 => values.set("message", format_args!("{paid} of {cost} plastic. Waiting for a truck set to Build")),
                     1 => values.set("message", format_args!("{paid} of {cost} plastic, 1 truck building")),
                     n => values.set("message", format_args!("{paid} of {cost} plastic, {n} trucks building")),
                 };
@@ -313,9 +323,8 @@ fn say(values: &mut Values, battle: &Battle, command: &Command) {
     let trucks = battle.picked().iter().filter(|&&u| battle.truck(u as usize)).count();
     if trucks > 0 && trucks == count {
         let does = match Command::duty(battle) {
-            Some(Duty::Collect) => "collecting comes first",
-            Some(Duty::Build) => "building comes first",
-            Some(Duty::Auto) => "builds when needed, else collects",
+            Some(Duty::Collect) => "collecting plastic",
+            Some(Duty::Build) => "building, and collecting when there is nothing to build",
             None => "different jobs",
         };
         return values.set("message", format_args!("{count} {}: {does}", if count == 1 { "truck" } else { "trucks" }));

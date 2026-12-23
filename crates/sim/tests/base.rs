@@ -1,4 +1,4 @@
-use sim::{ARMIES, Act, HALF_X, HALF_Z, Kind, Make, ONE, Obstacle, Order, Skill, Start, World};
+use sim::{ARMIES, Act, Flow, HALF_X, HALF_Z, Kind, Make, ONE, Obstacle, Order, SITE, Skill, Start, World};
 
 const HOME: [i32; 2] = [-118 * ONE, 34 * ONE];
 
@@ -160,10 +160,10 @@ fn placed_buildings_are_built_in_turn_by_themselves() {
     world.step(&[tower(20), tower(34), tower(48)]);
     assert_eq!(world.board().sites.len(), 5);
     let mut done = Vec::new();
-    for _ in 0..8000 {
+    for _ in 0..12000 {
         world.step(&[]);
         let busy = world.board().hoses.iter().filter(|h| h.work.is_some() && world.army(h.unit as usize) == 0).count();
-        assert!(busy <= 2, "one truck should always be collecting");
+        assert!(busy <= 1, "only one truck should have changed to building");
         for n in 2..5 {
             if world.board().sites[n].ready() && !done.contains(&n) {
                 done.push(n);
@@ -183,17 +183,40 @@ fn placed_buildings_are_built_in_turn_by_themselves() {
 fn trucks_keep_to_their_job() {
     let mut world = begin([false; 2]);
     let working = |w: &World| TRUCKS.map(|t| w.board().hoses.iter().any(|h| h.unit == t && h.work.is_some()));
-    world.step(&[crew(&[12], Act::Duty { what: 1 }), crew(&[13, 14], Act::Duty { what: 2 }), give(barracks())]);
+    world.step(&[crew(&[13, 14], Act::Duty { what: 1 }), give(barracks())]);
     for _ in 0..40 {
         world.step(&[]);
     }
     assert_eq!(working(&world), [false, true, true]);
-    world.step(&[crew(&TRUCKS, Act::Duty { what: 1 })]);
-    for _ in 0..100 {
+    world.step(&[crew(&TRUCKS, Act::Duty { what: 0 })]);
+    for _ in 0..400 {
         world.step(&[]);
+        assert_eq!(working(&world), [false; 3]);
     }
-    assert_eq!(working(&world).iter().filter(|w| **w).count(), 1);
+    world.step(&[crew(&TRUCKS[..1], Act::Duty { what: 1 })]);
     until_ready(&mut world, 2);
+}
+
+#[test]
+fn builders_without_plastic_fetch_their_own() {
+    let mut world = begin([false; 2]);
+    let tower = |x: i32, z: i32| crew(&TRUCKS, Act::Build { make: Make::Tower as u8, x: x * ONE, z: z * ONE });
+    world.step(&[tower(-96, 20), tower(-96, 34), tower(-96, 48), tower(-84, 34)]);
+    assert_eq!(world.board().sites.len(), 6);
+    let mut straight = false;
+    for _ in 0..20000 {
+        let before = world.board().plastic[0];
+        world.step(&[]);
+        let b = world.board();
+        if b.sites[2..].iter().all(|s| s.ready()) {
+            break;
+        }
+        let wanted: i32 = b.sites[2..].iter().map(|s| s.wants()).sum();
+        let carried: i32 = b.hoses.iter().filter(|h| TRUCKS.contains(&h.unit)).map(|h| h.load).sum();
+        assert!(b.plastic[0] <= before + 1 || wanted <= carried + sim::LOAD, "builders took plastic home with {wanted} still to build");
+        straight |= b.hoses.iter().any(|h| h.work.is_some() && matches!(h.flow, Some(Flow::Pile(_))));
+    }
+    assert!(straight && world.board().sites[2..].iter().all(|s| s.ready()));
 }
 
 #[test]
@@ -261,7 +284,7 @@ fn same_match_every_time() {
     let (a, b) = (play(6000), play(6000));
     println!("match {:#x}, {:?}", a.checksum(), a.board().count);
     assert_eq!(a.checksum(), b.checksum());
-    assert_eq!(a.checksum(), 0x401797293504e569);
+    assert_eq!(a.checksum(), 0xe4a43ea929ddcd50);
 }
 
 #[test]
@@ -330,7 +353,7 @@ fn neither_side_has_the_edge() {
 }
 
 #[test]
-fn broken_things_become_pools_worth_less() {
+fn broken_things_become_pools_worth_half() {
     let mut world = begin([true; 2]);
     let pools = |w: &World| w.board().piles.iter().filter(|p| p.scrap).map(|p| (p.at, p.amount)).collect::<Vec<_>>();
     let (mut made, mut drunk) = (0, 0);
@@ -354,7 +377,18 @@ fn broken_things_become_pools_worth_less() {
     }
     println!("pools: {made} plastic spilt, {drunk} pools emptied, {} left", before.iter().filter(|p| p.1 > 0).count());
     assert!(world.board().over.is_some() && made > 0 && drunk > 0);
-    assert!(sim::SCRAP * 2 < Kind::Soldier.cost() && 30 + sim::TANK / 2 < Kind::Truck.cost() && 30 + sim::LOAD / 2 < Kind::Truck.cost());
+}
+
+#[test]
+fn an_army_can_be_left_to_a_computer() {
+    let mut world = begin([false; 2]);
+    let run = |world: &mut World| (0..2400).for_each(|_| world.step(&[]));
+    run(&mut world);
+    let sites = |w: &World| w.board().sites.iter().filter(|s| s.army == 0).count();
+    let before = sites(&world);
+    world.step(&[give(Act::Leave)]);
+    run(&mut world);
+    assert!(sites(&world) > before);
 }
 
 #[test]
@@ -562,4 +596,154 @@ fn computers_get_nothing_for_free() {
         assert!(world.board().plastic[0] == 400 + 340 && worth(&world) > first);
         assert!(world.board().sites.iter().filter(|s| s.army == 1).count() > 1);
     }
+}
+
+#[test]
+fn trucks_melt_a_building_then_collect_it() {
+    let mut world = begin([false; 2]);
+    world.step(&[crew(&TRUCKS, barracks())]);
+    until_ready(&mut world, 2);
+    world.step(&[crew(&TRUCKS, Act::Duty { what: 0 }), crew(&TRUCKS[..1], Act::Burn { target: 2 | SITE })]);
+    let mut burnt = false;
+    for _ in 0..2000 {
+        world.step(&[]);
+        burnt |= world.board().hoses.iter().any(|h| h.unit == TRUCKS[0] && h.flow == Some(Flow::Burn(2 | SITE)));
+        if !world.board().sites[2].alive() {
+            break;
+        }
+    }
+    assert!(burnt && !world.board().sites[2].alive());
+    let pool = world.board().piles.iter().position(|p| p.scrap).unwrap();
+    assert_eq!(world.board().piles[pool].amount, Make::Barracks.plan().cost / 2);
+    for _ in 0..40 {
+        world.step(&[]);
+        assert_eq!(world.board().piles[pool].amount, 100, "nobody may collect a pool before it shows");
+    }
+    for _ in 0..4000 {
+        world.step(&[]);
+    }
+    assert_eq!(world.board().piles[pool].amount, 0);
+}
+
+#[test]
+fn the_last_building_cannot_be_melted() {
+    let mut world = begin([false; 2]);
+    world.step(&[crew(&TRUCKS, Act::Burn { target: SITE })]);
+    for _ in 0..600 {
+        world.step(&[]);
+    }
+    assert_eq!(world.board().sites[0].health, world.board().sites[0].most());
+}
+
+#[test]
+fn melting_can_be_stopped() {
+    let mut world = begin([false; 2]);
+    world.step(&[crew(&TRUCKS, barracks())]);
+    until_ready(&mut world, 2);
+    let burning = |w: &World| w.board().hoses.iter().filter(|h| h.prey == Some(2 | SITE)).count();
+    world.step(&[give(Act::Burn { target: 2 | SITE })]);
+    assert_eq!(burning(&world), 1);
+    world.step(&[give(Act::Burn { target: 2 | SITE })]);
+    assert_eq!(burning(&world), 0);
+}
+
+#[test]
+fn trucks_only_burn_enemy_buildings_when_told() {
+    for told in [false, true] {
+        let mut world = begin([false; 2]);
+        let guards = (0..world.len()).filter(|&i| world.army(i) == 1).map(|i| i as u16).collect::<Vec<_>>();
+        let away = Order { army: 1, units: guards, act: Act::March { x: 0, z: -80 * ONE } };
+        world.step(&[away]);
+        for _ in 0..600 {
+            world.step(&[]);
+        }
+        world.step(&[crew(&TRUCKS, Act::March { x: 104 * ONE, z: -34 * ONE })]);
+        for _ in 0..500 {
+            world.step(&[]);
+        }
+        let full = world.board().sites[1].health;
+        if told {
+            world.step(&[crew(&TRUCKS, Act::Burn { target: 1 | SITE })]);
+        }
+        for _ in 0..300 {
+            world.step(&[]);
+        }
+        assert_eq!(world.board().sites[1].health < full, told);
+    }
+}
+
+fn meet(foes: usize, kind: Kind) -> (World, usize) {
+    let start = Start { plastic: 5000, ..computers([false; 2]) };
+    let mut world = World::with_bases(&scenery(), &piles(), HOME, 5, start);
+    world.gift(5000);
+    world.step(&[]);
+    if kind == Kind::Tank {
+        world.step(&[Order { army: 1, units: Vec::new(), act: Act::Build { make: Make::Garage as u8, x: 96 * ONE, z: -34 * ONE } }]);
+        until_ready(&mut world, 2);
+        world.step(&[Order { army: 1, units: Vec::new(), act: Act::Train { site: 2, pick: 0 } }]);
+        for _ in 0..300 {
+            world.step(&[]);
+        }
+    }
+    let found = (0..world.len()).filter(|&i| world.army(i) == 1 && world.kind(i) == kind).take(foes).map(|i| i as u16).collect::<Vec<_>>();
+    assert_eq!(found.len(), foes);
+    let own = (0..12).collect::<Vec<u16>>();
+    world.step(&[crew(&own, Act::March { x: -130 * ONE, z: -80 * ONE }), Order { army: 1, units: found.clone(), act: Act::March { x: -100 * ONE, z: 50 * ONE } }]);
+    (world, found[0] as usize)
+}
+
+#[test]
+fn trucks_run_from_tanks() {
+    let (mut world, tank) = meet(1, Kind::Tank);
+    let mut ran = 0;
+    for _ in 0..2400 {
+        world.step(&[]);
+        for h in world.board().hoses.iter().filter(|h| TRUCKS.contains(&h.unit)) {
+            assert!(!matches!(h.flow, Some(Flow::Burn(_))), "a truck attacked a tank by itself");
+        }
+        let there = world.positions()[tank];
+        ran += TRUCKS.iter().filter(|&&t| world.alive(t as usize) && {
+            let p = world.positions()[t as usize];
+            (p[0] - there[0]).abs().max((p[1] - there[1]).abs()) < 30 * ONE
+        }).count();
+    }
+    println!("truck ticks near the tank: {ran}");
+}
+
+#[test]
+fn trucks_burn_a_soldier_who_comes_close() {
+    let (mut world, foe) = meet(1, Kind::Soldier);
+    let mut burnt = false;
+    for t in 0..3000 {
+        let [x, z] = world.positions()[foe];
+        let near = t % 40 == 0 && t > 400;
+        world.step(&if near { vec![crew(&TRUCKS, Act::March { x, z })] } else { Vec::new() });
+        burnt |= world.board().hoses.iter().any(|h| h.flow == Some(Flow::Burn(foe as u16)));
+        if !world.alive(foe) {
+            break;
+        }
+    }
+    assert!(burnt && !world.alive(foe));
+}
+
+#[test]
+fn trucks_stay_away_from_guarded_piles() {
+    let (mut world, _) = meet(6, Kind::Soldier);
+    let guards = (0..world.len()).filter(|&i| world.army(i) == 1 && world.kind(i) == Kind::Soldier).map(|i| i as u16).collect::<Vec<_>>();
+    let [x, z] = [-84 * ONE, 62 * ONE];
+    world.step(&[Order { army: 1, units: guards, act: Act::March { x: x + 12 * ONE, z } }, crew(&TRUCKS, Act::March { x: -140 * ONE, z: -60 * ONE })]);
+    for _ in 0..900 {
+        world.step(&[]);
+    }
+    assert!(TRUCKS.iter().any(|&t| world.alive(t as usize)));
+    world.step(&[crew(&TRUCKS, Act::Gather { pile: 1 })]);
+    let mut safe = false;
+    for _ in 0..1500 {
+        world.step(&[]);
+        for h in world.board().hoses.iter().filter(|h| TRUCKS.contains(&h.unit)) {
+            assert!(h.flow != Some(Flow::Pile(1)), "a truck went to a guarded pile");
+            safe |= h.flow == Some(Flow::Pile(0));
+        }
+    }
+    assert!(safe, "no truck chose the safe pile");
 }

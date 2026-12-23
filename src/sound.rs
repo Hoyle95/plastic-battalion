@@ -355,13 +355,14 @@ impl Sound {
                 Some(Flow::Pile(_)) => (0, 0.55),
                 Some(Flow::Fill(_)) => (0, 0.4),
                 Some(Flow::Build(_) | Flow::Empty(_)) => (1, 0.6),
+                Some(Flow::Burn(_)) => (2, 0.6),
                 None => continue,
             };
             let [x, z] = battle.place(h.unit as usize);
             let (sides, _) = place(camera, kit::math::vec3(x, 2.0, z));
             for side in 0..2 {
                 goal[n][side] = goal[n][side].hypot(sides[side] * gain * near);
-                if matches!(h.flow, Some(Flow::Pile(_))) {
+                if matches!(h.flow, Some(Flow::Pile(n)) if !battle.board.piles[n as usize].scrap) {
                     goal[2][side] = goal[2][side].hypot(sides[side] * 0.4 * near);
                 }
             }

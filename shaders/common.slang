@@ -206,6 +206,17 @@ float value_noise(float3 p)
     return lerp(d.x, d.y, f.y);
 }
 
+float3 squeeze(float3 c)
+{
+    return sqrt(c / (2.0 + max(c.r, max(c.g, c.b))));
+}
+
+float3 unsqueeze(float3 c)
+{
+    c *= c;
+    return 2.0 * c / (1.0 - min(max(c.r, max(c.g, c.b)), 0.99));
+}
+
 float view_depth(float d)
 {
     return push.globals.near / max(d, 1e-6);
