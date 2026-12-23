@@ -204,22 +204,23 @@ void joint(uint id, uint figure, Unit u, float t, float gait, float kick)
     if ((u.lift >> 31) != 0)
         pose = fetch(keys + 2 * ROWS);
 
-    Bone* bones = g.bones + id * BONES;
+    Bone* bones = g.bones;
+    uint own = id * BONES;
     float3 waist = head[0].xyz;
     float3 neck = head[1].xyz;
     float3 grip = head[2].xyz;
     Bone root = about(float4(0, 0, 0, 1), 0.0, 0.0);
     Bone torso = about(pose.row[0], waist, waist + float3(pose.row[5].w, pose.row[7].w, pose.row[8].w));
-    bones[0] = root;
-    bones[1] = torso;
-    bones[2] = about(multiply(torso.turn, pose.row[1]), neck, apply(torso, neck));
+    bones[own] = root;
+    bones[own + 1] = torso;
+    bones[own + 2] = about(multiply(torso.turn, pose.row[1]), neck, apply(torso, neck));
     float4 turn = multiply(torso.turn, pose.row[2]);
     float3 at = apply(torso, waist + pose.row[3].xyz);
     Bone gun;
     gun.turn = turn;
     gun.size = pose.row[3].w;
     gun.shift = at - rotate(turn, grip) * gun.size;
-    bones[9] = gun;
+    bones[own + 9] = gun;
     for (uint i = 0; i < 2; i++)
     {
         float4 hold = pose.row[4 + i * 2];
@@ -240,9 +241,9 @@ void joint(uint id, uint figure, Unit u, float t, float gait, float kick)
         float near = (far * far + upper * upper - lower * lower) / (2.0 * far);
         float3 elbow = from + way * near + aside * sqrt(max(upper * upper - near * near, 0.0));
         float3 plane = cross(elbow - from, wrist - elbow);
-        bones[3 + i * 3] = about(multiply(facing(elbow - from, plane), arm[3]), arm[0].xyz, from);
-        bones[4 + i * 3] = about(multiply(facing(wrist - elbow, plane), arm[4]), arm[2].xyz, elbow);
-        bones[5 + i * 3] = hand;
+        bones[own + 3 + i * 3] = about(multiply(facing(elbow - from, plane), arm[3]), arm[0].xyz, from);
+        bones[own + 4 + i * 3] = about(multiply(facing(wrist - elbow, plane), arm[4]), arm[2].xyz, elbow);
+        bones[own + 5 + i * 3] = hand;
     }
 }
 

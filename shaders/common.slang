@@ -184,9 +184,10 @@ bool posed(Instance i)
 float3 pull(uint index, Vertex v, float3 p, bool way)
 {
     uint word = v.words[4];
-    Bone* bones = push.globals.bones + (index - push.globals.prop_count) * BONES;
-    Bone a = bones[word >> 8 & 15];
-    Bone b = bones[word >> 12 & 15];
+    Bone* bones = push.globals.bones;
+    uint own = (index - push.globals.prop_count) * BONES;
+    Bone a = bones[own + (word >> 8 & 15)];
+    Bone b = bones[own + (word >> 12 & 15)];
     float share = float(word >> 16 & 255) / 255.0;
     precise float3 q = rotate(a.turn, p);
     precise float3 r = rotate(b.turn, p);
