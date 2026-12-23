@@ -790,7 +790,7 @@ fn run() -> Result<(), String> {
         }
         screen.lists(&battle, &command);
         let (w, h) = (size.0 as f32, size.1 as f32);
-        let scale = (h / 1080.0).min(w / 1700.0).max(0.8);
+        let scale = (h / 1080.0).min(w / 1700.0).max(0.8f32.min(h / 850.0).max(0.4));
         let lines = if let Lobby::Open(link) = &lobby { link.heard } else { 0 };
         if lines != std::mem::replace(&mut read, lines) && lines > 0 {
             screen.ui.show_row("chat", screen.ui.values.list("chat").map_or(0, |l| l.1.saturating_sub(1)));
