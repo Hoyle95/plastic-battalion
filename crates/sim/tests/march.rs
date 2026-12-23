@@ -38,7 +38,7 @@ fn same_result_every_time() {
     let sums = [march(1000, 400).checksum(), march(1000, 400).checksum()];
     assert_eq!(sums[0], sums[1]);
     println!("checksum {:#x}", sums[0]);
-    assert_eq!(sums[0], 0xabe66594a6f3370e);
+    assert_eq!(sums[0], 0x19147decf38da30b);
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn same_battle_every_time() {
     let (a, b) = (war(1200), war(1200));
     assert_eq!(a.checksum(), b.checksum());
     println!("battle {:#x}, left {} and {}", a.checksum(), living(&a, 0), living(&a, 1));
-    assert_eq!(a.checksum(), 0xef8c446d35f61ba8);
+    assert_eq!(a.checksum(), 0xab23007788f76f7d);
 }
 
 #[test]
@@ -185,5 +185,16 @@ fn speed() {
         let start = std::time::Instant::now();
         world.step(&[send(army(&world, 0), 60, 20)]);
         println!("  order: {:.3} ms", start.elapsed().as_secs_f64() * 1000.0);
+    }
+}
+
+#[test]
+fn both_armies_are_the_same_size() {
+    for count in [2, 100, 500, 1000, 2500, 5000] {
+        let world = World::new(count, &[], 5, WAR);
+        let mut units = Vec::new();
+        world.view(&mut units);
+        let tan = units.iter().filter(|u| u.army == 1).count();
+        assert_eq!((units.len(), tan), (count, count / 2));
     }
 }

@@ -1,7 +1,7 @@
 use crate::camera::{Camera, FOV};
 use crate::gpu::{Arena, Buffer, Gpu, Image, ImageInfo, Result, vk_error};
 use crate::battle::Battle;
-use crate::effects::{Effects, MAX_PIECES, MAX_SPARKS, Spark};
+use crate::effects::{Effects, FIXTURES, MAX_PIECES, MAX_SPARKS, Spark};
 use crate::scene::{FIGURES, FIRST_FIGURE, Instance, MESHES, SOLDIERS, Scene};
 use crate::text::{MAX_GLYPHS, Text};
 use ash::vk::{self, Format, ImageLayout as Layout, ImageUsageFlags as Usage};
@@ -12,7 +12,7 @@ const MAX_UNITS: usize = sim::MAX_UNITS;
 const MAX_PROPS: usize = 64;
 const LEVELS: usize = 4;
 const BUCKETS: usize = FIGURES * LEVELS * 2;
-const LISTS: u64 = 2048;
+const LISTS: u64 = 4096;
 const SHADOW_SIZE: u32 = 2048;
 const WOOD_SIZE: u32 = 2048;
 const WOOD_LEVELS: u32 = 12;
@@ -65,7 +65,9 @@ struct Globals {
     marker: [f32; 2],
     marker_age: f32,
     marker_kind: f32,
-    spare: [f32; 2],
+    chosen: [f32; 2],
+    chosen_radius: f32,
+    spare: f32,
 }
 
 #[repr(C)]
@@ -452,7 +454,7 @@ impl Renderer {
                     units: gpu.buffer(&mut fixed, (MAX_UNITS * size_of::<sim::UnitView>()) as u64, storage, true)?,
                     counts: gpu.buffer(&mut fixed, (BUCKETS * 20) as u64, vk::BufferUsageFlags::TRANSFER_DST, true)?,
                     version: u64::MAX,
-                    pieces: gpu.buffer(&mut fixed, (MAX_PIECES * size_of::<Instance>()) as u64, storage, true)?,
+                    pieces: gpu.buffer(&mut fixed, ((FIXTURES + MAX_PIECES) * size_of::<Instance>()) as u64, storage, true)?,
                     pieces_version: 0,
                     sparks: gpu.buffer(&mut fixed, (MAX_SPARKS * size_of::<Spark>()) as u64, storage, true)?,
                     glyphs: gpu.buffer(&mut fixed, (MAX_GLYPHS * 16) as u64, storage, true)?,
@@ -506,7 +508,7 @@ impl Renderer {
             for lod in meshes.iter_mut().flat_map(|m| &mut m.lods) {
                 lod.vertices += geometry.address;
             }
-            let instances = gpu.buffer(&mut fixed, ((MAX_PROPS + MAX_UNITS + MAX_PIECES) * size_of::<Instance>()) as u64, B::STORAGE_BUFFER | B::TRANSFER_DST, false)?;
+            let instances = gpu.buffer(&mut fixed, ((MAX_PROPS + MAX_UNITS + FIXTURES + MAX_PIECES) * size_of::<Instance>()) as u64, B::STORAGE_BUFFER | B::TRANSFER_DST, false)?;
             let draws_use = B::STORAGE_BUFFER | B::INDIRECT_BUFFER | B::TRANSFER_DST | B::TRANSFER_SRC;
             let draws = gpu.buffer(&mut fixed, LISTS + (BUCKETS * MAX_UNITS * 4) as u64, draws_use, false)?;
             let template = (0..BUCKETS).map(|b| {
@@ -755,7 +757,9 @@ impl Renderer {
                 marker: marker.0,
                 marker_age: marker.1,
                 marker_kind: marker.2 as u32 as f32,
-                spare: [0.0; 2],
+                chosen: [effects.chosen[0], effects.chosen[1]],
+                chosen_radius: effects.chosen[2],
+                spare: 0.0,
             };
             (frame.globals.mapped as *mut Globals).write(globals);
             if frame.version != battle.version {
@@ -763,8 +767,12 @@ impl Renderer {
                 frame.version = battle.version;
             }
             if frame.pieces_version != effects.version {
-                std::ptr::copy_nonoverlapping(effects.pieces.as_ptr(), frame.pieces.mapped as *mut Instance, effects.pieces.len().min(MAX_PIECES));
+                std::ptr::copy_nonoverlapping(effects.pieces.as_ptr(), (frame.pieces.mapped as *mut Instance).add(FIXTURES), effects.pieces.len().min(MAX_PIECES));
                 frame.pieces_version = effects.version;
+            }
+            let fixtures = std::slice::from_raw_parts_mut(frame.pieces.mapped as *mut Instance, FIXTURES);
+            for (i, slot) in fixtures.iter_mut().enumerate() {
+                *slot = effects.fixtures.get(i).copied().unwrap_or(std::mem::zeroed());
             }
             std::ptr::copy_nonoverlapping(effects.sparks.as_ptr(), frame.sparks.mapped as *mut Spark, effects.sparks.len().min(MAX_SPARKS));
             if frame.timed {
@@ -835,8 +843,8 @@ impl Renderer {
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipelines.cull);
                 send(&Push { vertices: frame.units.address, list: self.draws.address, ..base });
                 d.cmd_dispatch(cmd, (battle.units.len() as u32).div_ceil(64), 1, 1);
-                let pieces = effects.pieces.len().min(MAX_PIECES) as u32;
-                if pieces > 0 {
+                let pieces = (FIXTURES + effects.pieces.len().min(MAX_PIECES)) as u32;
+                if pieces > FIXTURES as u32 || !effects.fixtures.is_empty() {
                     send(&Push { vertices: frame.pieces.address, list: self.draws.address, source: 1, target: pieces, ..base });
                     d.cmd_dispatch(cmd, pieces.div_ceil(64), 1, 1);
                 }
@@ -893,7 +901,7 @@ impl Renderer {
             send(&base);
             d.cmd_draw(cmd, 3, 1, 0, 0);
             bind(self.pipelines.ring);
-            d.cmd_draw(cmd, 6, globals.unit_count + 1, 0, 0);
+            d.cmd_draw(cmd, 6, globals.unit_count + 2, 0, 0);
             if !effects.sparks.is_empty() {
                 bind(self.pipelines.spark);
                 send(&Push { instances: frame.sparks.address, ..base });

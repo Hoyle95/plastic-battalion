@@ -128,7 +128,7 @@ float4 fragment_main(Varying v) : SV_Target
     float soft = 0.0;
     float detail = saturate(1.6 - distance * 0.022);
 
-    if (item.kind == 1)
+    if ((item.kind & 3) == 1)
     {
         float2 uv = v.world.xz / 38.0;
         float4 wood = textures[WOOD_COLOR].Sample(linear_repeat, uv);
@@ -141,13 +141,13 @@ float4 fragment_main(Varying v) : SV_Target
         float2 tilt = (bump.xy - 0.5) * 0.5;
         n = normalize(n + float3(tilt.x, 0.0, tilt.y) * abs(n.y));
     }
-    else if (item.kind != 1 && team > 0.5)
+    else if (item.kind != 0 && team > 0.5)
     {
         albedo = item.tint;
         soft = 1.0;
         float3 p = v.local;
         float seam = p.x + 0.04 * sin(p.y * 2.3) + 0.05;
-        float ridge = exp(-seam * seam * 5200.0) * step(0.24, p.y) * detail;
+        float ridge = exp(-seam * seam * 5200.0) * step(0.24, p.y) * detail * ((item.kind & 16) != 0 ? 0.0 : 1.0);
         float3 own = float3(v.index % 61, v.index % 53, v.index % 47);
         float3 cell = p * 26.0 + own;
         float speckle = value_noise(cell);
@@ -222,8 +222,12 @@ float4 fragment_main(Varying v) : SV_Target
     float hidden = saturate(pow(nv + ao, exp2(-16.0 * rough * rough - 1.0)) - 1.0 + ao);
     ambient += environment(r, rough) * (f0 * ab.x + ab.y) * hidden;
 
-    if (item.kind == 2)
+    if ((item.kind & 3) == 2)
         ambient += float3(0.42, 0.85, 0.16) * (0.025 + 0.6 * pow(1.0 - nv, 2.5));
+    if ((item.kind & 3) == 3)
+        ambient += item.tint * (0.6 + 2.0 * pow(1.0 - nv, 2.0));
+    if (item.kind >> 16 != 0 && v.local.y > float(item.kind >> 16) * 0.01 - 0.22)
+        ambient += float3(0.3, 0.17, 0.06);
 
     return float4(clamp(direct * light + ambient, 0.0, 200.0), 1.0);
 }

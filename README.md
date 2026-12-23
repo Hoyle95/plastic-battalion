@@ -5,7 +5,7 @@ A real-time strategy game about plastic toy soldiers, fought across bedrooms, ki
 Built from scratch for Windows and Linux, with its own engine.
 
 > [!NOTE]
-> This is a pre-alpha. For now two armies fight it out on a table, on your own or against a friend on the same network. There are no bases, vehicles or sound yet.
+> This is a pre-alpha. Gather plastic, build a base, make soldiers and destroy every enemy building, against the computer or a friend on the same network. There are no tanks or sound yet.
 
 ## Trying it
 
@@ -32,15 +32,26 @@ You both need the same version of the game, on the same network.
 1. One of you presses **F9** to host. The game shows an address. If Windows asks, let the game use private networks.
 2. The other presses **F10**, types that address and presses Enter.
 
-The host is the green army and picks the army size first, with F5 to F8. To play over the internet, the host has to forward TCP port 24680 on their router, and the friend types the host's internet address.
+The host is the green army. To play over the internet, the host has to forward TCP port 24680 on their router, and the friend types the host's internet address.
 
 Only play with people you trust: the game connects you directly, so you can see each other's address, and nothing you send is encrypted.
+
+## What's new
+
+See the [changelog](CHANGELOG.md).
 
 ## Building it
 
 You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windows you also need CMake and the Visual Studio C++ build tools. On Linux you need SDL3 installed.
 
     cargo run --release
+
+## How to play
+
+- Trucks collect plastic from the piles of toy bricks by themselves, and from broken soldiers too
+- Build a barracks first, then make soldiers there. A depot near a pile makes the trucks' trip shorter. Towers guard your base
+- The first attack comes after about three minutes
+- You win when the enemy has no buildings left
 
 ## Controls
 
@@ -52,10 +63,15 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 - Choose the whole army: Ctrl and A
 - Send them: right click. They keep marching, and shoot at what is in front of them
 - Attack: right click an enemy, or hold Ctrl and right click the table. They stop to fight whoever they meet on the way
+- Build: click a button at the bottom, or press Z, X, C or V, then click near your base. Hold Shift to place more than one
+- Make soldiers or trucks: click the building, then press T. G cancels one. Hold Shift for five
+- Choose where new soldiers gather: click the barracks, then right click the table. A flag marks the place, and a trail shows the way
+- Send trucks to a pile: choose them, then right click it. Right click your headquarters to let them choose for themselves
+- Look somewhere else: click the small map
 - New battle, once this one is over: Enter
 - Stop: H
 - Save a group: Ctrl and 1 to 9. Choose it again: 1 to 9
-- Army size: F5 to F8 (500, 1,000, 2,500 or 5,000 soldiers)
+- Big battle without bases: F5 to F8 (500, 1,000, 2,500 or 5,000 soldiers). Enter goes back to a match with bases
 - F1 stats, F2 vsync, F3 benchmark, F4 background blur, F11 full screen, F12 screenshot, Home resets the view, Esc quits
 
 ## Licence

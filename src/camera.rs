@@ -14,12 +14,13 @@ pub const FOV: f32 = 0.56;
 
 pub struct Camera {
     goal: Pose,
+    pub home: Pose,
     pub now: Pose,
 }
 
 impl Camera {
     pub fn new(pose: Pose) -> Camera {
-        Camera { goal: pose, now: pose }
+        Camera { goal: pose, home: START, now: pose }
     }
 
     pub fn jump(&mut self, pose: Pose) {
@@ -27,11 +28,19 @@ impl Camera {
         self.now = pose;
     }
 
+    pub fn look(&mut self, at: [f32; 2]) {
+        self.goal.focus = vec3(at[0], 1.0, at[1]);
+    }
+
     pub fn goal(&self) -> Pose {
         self.goal
     }
 
     pub fn ground(&self, at: [f32; 2], aspect: f32) -> Option<[f32; 2]> {
+        self.level(at, aspect, 0.0)
+    }
+
+    pub fn level(&self, at: [f32; 2], aspect: f32, height: f32) -> Option<[f32; 2]> {
         let (eye, forward) = (self.eye(), self.forward());
         let right = forward.cross(Vec3::UP).normalize();
         let up = right.cross(forward);
@@ -40,7 +49,7 @@ impl Camera {
         if ray.y > -1e-3 {
             return None;
         }
-        let hit = eye + ray * (eye.y / -ray.y);
+        let hit = eye + ray * ((eye.y - height) / -ray.y);
         (hit.x.abs() < 170.0 && hit.z.abs() < 110.0).then_some([hit.x.clamp(-148.0, 148.0), hit.z.clamp(-88.0, 88.0)])
     }
 
@@ -60,7 +69,7 @@ impl Camera {
     pub fn update(&mut self, input: &Input, dt: f32) {
         let g = &mut self.goal;
         if input.reset {
-            *g = START;
+            *g = self.home;
         }
         let zoom = (-input.wheel * 0.14).exp();
         let old = g.distance;

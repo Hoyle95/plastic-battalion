@@ -20,10 +20,16 @@ pub enum Model {
     Mug,
 }
 
-pub const FIGURES: usize = 8;
+pub const FIGURES: usize = 17;
+pub const FLAG: u32 = 16;
+pub const PARTS: usize = 6;
+pub const SHARD: usize = 10;
+pub const BUILDING: u32 = 11;
+pub const HEAP: u32 = 15;
+pub const TALL: [f32; 4] = [12.9, 5.3, 6.9, 12.6];
 pub const SOLDIERS: usize = 2;
 pub const FIRST_FIGURE: usize = 5;
-pub const MESHES: [&[u8]; 13] = [
+pub const MESHES: [&[u8]; 22] = [
     include_bytes!("../assets/meshes/table.mesh"),
     include_bytes!("../assets/meshes/book.mesh"),
     include_bytes!("../assets/meshes/block.mesh"),
@@ -37,6 +43,15 @@ pub const MESHES: [&[u8]; 13] = [
     include_bytes!("../assets/meshes/charger_legs.mesh"),
     include_bytes!("../assets/meshes/charger_chest.mesh"),
     include_bytes!("../assets/meshes/charger_head.mesh"),
+    include_bytes!("../assets/meshes/truck.mesh"),
+    include_bytes!("../assets/meshes/truck_full.mesh"),
+    include_bytes!("../assets/meshes/shard.mesh"),
+    include_bytes!("../assets/meshes/quarters.mesh"),
+    include_bytes!("../assets/meshes/barracks.mesh"),
+    include_bytes!("../assets/meshes/depot.mesh"),
+    include_bytes!("../assets/meshes/tower.mesh"),
+    include_bytes!("../assets/meshes/heap.mesh"),
+    include_bytes!("../assets/meshes/flag.mesh"),
 ];
 
 const WHITE: Vec3 = vec3(1.0, 1.0, 1.0);
@@ -106,6 +121,22 @@ impl Scene {
         self.obstacles.push(Obstacle::Circle { x: fixed(x + turn.cos() * 5.0), z: fixed(z - turn.sin() * 5.0), radius: fixed(1.6) });
     }
 
+    pub fn arena() -> Scene {
+        let mut s = Scene { props: Vec::new(), obstacles: Vec::new() };
+        s.put(Model::Table, vec3(0.0, -2.0, 0.0), 0.0, WHITE);
+        s.props[0].1.kind = 1;
+        let half = std::f32::consts::PI;
+        for (k, turn) in [(1.0, 0.0), (-1.0, half)] {
+            s.books(k * 22.0, k * -22.0, 0.2 + turn, if k > 0.0 { &[RED, BLUE, YELLOW] } else { &[TEAL, YELLOW, RED] });
+            s.books(k * -76.0, k * -46.0, 0.9 + turn, if k > 0.0 { &[YELLOW, TEAL] } else { &[BLUE, RED] });
+            s.blocks(k * -48.0, k * 22.0, 0.35 + turn, true);
+            s.blocks(k * -18.0, k * 70.0, 1.2 + turn, k > 0.0);
+            s.mug(k * 26.0, k * -66.0, 0.7 + turn);
+            s.pencil(k * -52.0, k * -8.0, 0.9 + turn);
+        }
+        s
+    }
+
     pub fn tabletop() -> Scene {
         let mut s = Scene { props: Vec::new(), obstacles: Vec::new() };
         s.put(Model::Table, vec3(0.0, -2.0, 0.0), 0.0, WHITE);
@@ -125,4 +156,12 @@ impl Scene {
         s.pencil(58.0, 10.0, 1.3);
         s
     }
+}
+
+const HEAPS: [[i32; 2]; 5] = [[-132, -2], [-94, 74], [-108, -70], [-46, 52], [-12, -58]];
+
+pub const HOME: [i32; 2] = [-118 * ONE, 36 * ONE];
+
+pub fn heaps() -> Vec<[i32; 2]> {
+    HEAPS.iter().flat_map(|p| [p.map(|v| v * ONE), p.map(|v| -v * ONE)]).collect()
 }

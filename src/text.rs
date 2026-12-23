@@ -28,7 +28,15 @@ pub struct Glyph {
     bits: [u32; 2],
 }
 
-pub const MAX_GLYPHS: usize = 2048;
+pub const MAX_GLYPHS: usize = 4096;
+pub const GREEN: u32 = 0;
+pub const WHITE: u32 = 1;
+pub const BLACK: u32 = 2;
+pub const TAN: u32 = 3;
+pub const RED: u32 = 4;
+pub const PLASTIC: u32 = 5;
+const BARE: u32 = 1 << 30;
+const DIM: u32 = 1 << 29;
 
 pub struct Text {
     pub glyphs: Vec<Glyph>,
@@ -60,6 +68,23 @@ impl Text {
 
     pub fn foot(&mut self, size: (u32, u32), message: std::fmt::Arguments) {
         self.put([8.0 * self.scale, size.1 as f32 - 25.0 * self.scale], message);
+    }
+
+    pub fn over(&mut self, size: (u32, u32), message: &str) {
+        let left = (sim::HALF_X as f32 * 0.8 + 16.0) * self.scale;
+        self.put([left, size.1 as f32 - 58.0 * self.scale], format_args!("{message}"));
+    }
+
+    pub fn fill(&mut self, at: [f32; 2], size: [f32; 2], color: u32, strength: u32) {
+        self.block(at.map(f32::round), size.map(|v| v.round().max(1.0)), color << 8 | strength);
+    }
+
+    pub fn plain(&mut self, at: [f32; 2], message: &str, bright: bool) {
+        let first = self.glyphs.len();
+        self.put(at.map(f32::round), format_args!("{message}"));
+        for g in &mut self.glyphs[first..] {
+            g.bits[1] |= BARE | if bright { 0 } else { DIM };
+        }
     }
 
     fn block(&mut self, at: [f32; 2], size: [f32; 2], strength: u32) {
