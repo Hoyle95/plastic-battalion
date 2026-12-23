@@ -1,4 +1,4 @@
-use sim::{Act, HALF_X, HALF_Z, Kind, Make, ONE, Obstacle, Order, Skill, Start, World};
+use sim::{ARMIES, Act, HALF_X, HALF_Z, Kind, Make, ONE, Obstacle, Order, Skill, Start, World};
 
 const HOME: [i32; 2] = [-118 * ONE, 34 * ONE];
 
@@ -11,8 +11,12 @@ fn piles() -> Vec<[i32; 2]> {
     [[-126, -6], [-84, 62], [-20, 50], [126, 6], [84, -62], [20, -50]].iter().map(|p| p.map(|v| v * ONE)).collect()
 }
 
+fn seats(ai: [Skill; 2]) -> [Skill; ARMIES] {
+    [ai[0], ai[1], Skill::Empty, Skill::Empty]
+}
+
 fn computers(ai: [bool; 2]) -> Start {
-    Start { ai: ai.map(|a| if a { Skill::Normal } else { Skill::Person }), ..Default::default() }
+    Start { ai: seats(ai.map(|a| if a { Skill::Normal } else { Skill::Person })), ..Default::default() }
 }
 
 fn begin(ai: [bool; 2]) -> World {
@@ -221,7 +225,7 @@ fn bad_orders_do_nothing() {
         Order { army: 0, units: vec![1, 2], act: Act::March { x: i32::MIN, z: i32::MAX } },
     ]);
     assert_eq!(world.board().sites.len(), 2);
-    assert_eq!(world.board().plastic, [400, 400]);
+    assert_eq!(world.board().plastic, [400, 400, 0, 0]);
     for _ in 0..200 {
         world.step(&[]);
     }
@@ -257,7 +261,7 @@ fn same_match_every_time() {
     let (a, b) = (play(6000), play(6000));
     println!("match {:#x}, {:?}", a.checksum(), a.board().count);
     assert_eq!(a.checksum(), b.checksum());
-    assert_eq!(a.checksum(), 0xe2cd23917ee27ecb);
+    assert_eq!(a.checksum(), 0x11be4d791579097b);
 }
 
 #[test]
@@ -503,7 +507,7 @@ fn harder_computers_win_more() {
                 return;
             }
             let ai = if n % 2 == 0 { [weak, strong] } else { [strong, weak] };
-            let mut world = World::with_bases(&scenery(), &piles(), HOME, 77 + n * 991, Start { ai, ..Default::default() });
+            let mut world = World::with_bases(&scenery(), &piles(), HOME, 77 + n * 991, Start { ai: seats(ai), ..Default::default() });
             let end = (0..60000).find_map(|t| {
                 world.step(&[]);
                 world.board().over.map(|army| (t / 1200, ai[army as usize] == strong))
@@ -525,20 +529,21 @@ fn harder_computers_win_more() {
 
 #[test]
 fn the_start_can_be_chosen() {
-    let start = Start { ai: [Skill::Normal; 2], plastic: 5000, most: 40 };
+    let start = Start { ai: seats([Skill::Normal; 2]), plastic: 5000, most: 40, ..Default::default() };
     let mut world = World::with_bases(&scenery(), &piles(), HOME, 5, start);
-    assert_eq!(world.board().plastic, [5000; 2]);
+    assert_eq!(world.board().plastic, [5000, 5000, 0, 0]);
+    let mut peak = 0;
     for _ in 0..6000 {
         world.step(&[]);
-        assert!(world.board().count.iter().all(|c| *c <= 42), "{:?}", world.board().count);
+        peak = peak.max(*world.board().count.iter().max().unwrap());
     }
-    assert!(world.board().count.iter().any(|c| *c >= 36));
+    assert!((36..=42).contains(&peak), "{peak}");
 }
 
 #[test]
 fn computers_get_nothing_for_free() {
     for skill in [Skill::Easy, Skill::Normal, Skill::Hard] {
-        let mut world = World::with_bases(&scenery(), &[], HOME, 9, Start { ai: [Skill::Person, skill], ..Default::default() });
+        let mut world = World::with_bases(&scenery(), &[], HOME, 9, Start { ai: seats([Skill::Person, skill]), ..Default::default() });
         let worth = |w: &World| {
             let board = w.board();
             let units: i32 = (0..w.len()).filter(|&i| i >= 30).map(|i| w.kind(i).cost()).sum();

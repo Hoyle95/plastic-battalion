@@ -5,42 +5,46 @@
       <div class="stripes"></div>
       <button action="menu:back">×</button>
     </div>
+    <div class="row"><button repeat="modes" class="pickone {state}" action="lobby:mode {n}">{name}</button></div>
+    <div repeat="seats" class="seat {color}">
+      <button class="flag" action="lobby:color {n}" enabled="used"><div></div><span>{name}</span></button>
+      <div class="you stamp" show="you">You</div>
+      <div class="who" show="!you">
+        <button class="pickone {empty}" action="lobby:seat {n} 0">Empty</button>
+        <button class="pickone {easy}" action="lobby:seat {n} 1">Easy</button>
+        <button class="pickone {normal}" action="lobby:seat {n} 2">Normal</button>
+        <button class="pickone {hard}" action="lobby:seat {n} 3">Hard</button>
+        <button class="pickone {friend}" show="guest" action="lobby:seat {n} 4">Friend</button>
+      </div>
+      <span class="side small">Team</span>
+      <button class="team pickone {team1}" enabled="used" action="lobby:team {n} 0">1</button>
+      <button class="team pickone {team2}" enabled="used" action="lobby:team {n} 1">2</button>
+      <button class="team pickone {team3}" enabled="used" action="lobby:team {n} 2">3</button>
+      <button class="team pickone {team4}" enabled="used" action="lobby:team {n} 3">4</button>
+    </div>
+    <div class="message">{seats.say}</div>
+    <div class="row call" show="friend">
+      <div class="address does">{friend.address}</div>
+      <button action="lobby:copy">Copy</button>
+    </div>
     <div class="halves">
-      <div class="half">
-        <div class="part stamp">Armies</div>
-        <div class="seat green">
-          <div class="flag"></div>
-          <span class="does stamp">You</span>
-          <span class="small">Green</span>
-        </div>
-        <div class="seat tan">
-          <div class="flag"></div>
-          <span class="does stamp" show="!friend">Computer</span>
-          <span class="does stamp" show="friend">Friend</span>
-          <span class="small">Tan</span>
-        </div>
-        <div class="row"><button repeat="rivals" class="pickone {state}" action="lobby:rival {n}">{name}</button></div>
-        <div class="message">{rival.says}</div>
-        <div class="row call" show="friend">
-          <div class="address does">{friend.address}</div>
-          <button action="lobby:copy">Copy</button>
-        </div>
+      <div id="choose" class="half">
         <div class="part stamp">Starting plastic</div>
         <div class="row"><button repeat="plastics" class="pickone {state}" action="lobby:plastic {n}">{name}</button></div>
         <div class="part stamp">Most units in an army</div>
         <div class="row"><button repeat="limits" class="pickone {state}" action="lobby:most {n}">{name}</button></div>
       </div>
-      <div class="half">
-        <div class="part stamp">Map</div>
-        <img id="picture" src="table.png"/>
-        <div class="stamp">The table</div>
-        <div class="message">Books and mugs for cover, with ten heaps of bricks to melt</div>
+      <div id="where" class="half">
+        <div class="part stamp" show="!wide">Map: the table</div>
+        <div class="part stamp" show="wide">Map: four corners</div>
+        <img id="picture" show="!wide" src="table.png"/>
+        <img id="picture" show="wide" src="corners.png"/>
       </div>
     </div>
     <div class="message bad">{menu.message}</div>
     <div class="ends">
       <button action="menu:back">Back</button>
-      <button class="go stamp" show="!friend" action="lobby:start">Start</button>
+      <button class="go stamp" show="!friend" enabled="ready" action="lobby:start">Start</button>
       <button class="go stamp" show="friend" enabled="!friend">Waiting for a friend</button>
     </div>
   </div>

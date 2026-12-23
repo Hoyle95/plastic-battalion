@@ -1,5 +1,6 @@
 use crate::battle::Battle;
 use crate::camera::Camera;
+use crate::colors::NAMES;
 use crate::command::Command;
 use crate::panel::Screen;
 use crate::window::{self, Input};
@@ -115,7 +116,7 @@ impl Screen {
                 let plan = s.make.plan();
                 let own = s.army == side;
                 values.put("bases", row, "name", format_args!("{}", plan.name));
-                values.put("bases", row, "army", format_args!("{}", if s.army == 0 { "green" } else { "tan" }));
+                values.put("bases", row, "army", format_args!("{}", NAMES[battle.colors[s.army as usize] as usize]));
                 values.put("bases", row, "mine", format_args!("{}", if own { "yes" } else { "" }));
                 values.put("bases", row, "chosen", format_args!("{}", if command.picked_site() == Some(n as u16) { "yes" } else { "" }));
                 values.put("bases", row, "x", format_args!("{:.1}", real(s.at[0])));

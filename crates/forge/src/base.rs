@@ -118,7 +118,7 @@ impl Model for Barracks {
         let mut hut = smax(round - 3.75 - ribs, p.x.abs() - 5.0, 0.12);
         hut = smax(hut, 3.45 - round.max(4.75 - (p.x.abs() - 4.75).max(0.0) * 99.0), 0.05);
         let lip = smax((round - 3.8).abs() - 0.2, (p.x.abs() - 4.95).abs() - 0.18, 0.08);
-        hut = hut.min(lip);
+        hut = smin(hut, lip, 0.2);
         let q = p - vec3(4.8, 1.45, 0.0);
         hut = hole(q, vec3(0.6, 1.45, 1.0), hut);
         hut = hut.min(frame(q + vec3(0.0, 0.05, 0.0), vec3(0.2, 1.45, 1.0)));

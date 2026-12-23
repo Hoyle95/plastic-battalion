@@ -3,6 +3,7 @@
 mod battle;
 mod bricks;
 mod benchmark;
+mod colors;
 mod camera;
 mod command;
 mod effects;
@@ -29,6 +30,7 @@ use command::Command;
 use keys::{Deed, Keys};
 use kit::math::vec3;
 use sound::{Noise, Sound};
+use battle::Setup;
 use menu::{Choice, Menu, Page};
 use sim::{Skill, Start};
 use std::time::Instant;
@@ -63,6 +65,7 @@ struct Options {
     play: Vec<(u32, String, f32, f32)>,
     skip: u32,
     both: bool,
+    teams: Option<[u8; sim::ARMIES]>,
     host: Option<bool>,
     join: Option<String>,
     keys: Option<String>,
@@ -90,6 +93,7 @@ fn options() -> Options {
         play: Vec::new(),
         skip: 0,
         both: false,
+        teams: None,
         host: None,
         join: None,
         keys: None,
@@ -118,6 +122,11 @@ fn options() -> Options {
             "--benchmark" => o.benchmark = true,
             "--rich" => {}
             "--both" => o.both = true,
+            "--teams" => {
+                let mut list = next().bytes().map(|b| b.wrapping_sub(b'1') % 4).collect::<Vec<_>>();
+                list.resize(4, 0);
+                o.teams = list.try_into().ok();
+            }
             "--skip" => o.skip = next().parse().unwrap_or(0),
             "--host" => o.host = Some(false),
             "--host-private" => o.host = Some(true),
@@ -158,10 +167,10 @@ fn options() -> Options {
     o
 }
 
-fn home(side: u8) -> Pose {
-    let k = if side == 0 { 1.0 } else { -1.0 };
-    let at = scene::HOME.map(|v| v as f32 / sim::ONE as f32 * k);
-    Pose { focus: vec3(at[0] + k * 10.0, 1.0, at[1]), distance: 105.0, yaw: 0.0, pitch: 0.85 }
+fn home(scene: &scene::Scene, side: u8) -> Pose {
+    let ways = sim::ways(side);
+    let at = [0, 1].map(|i| (scene.home[i] * ways[i]) as f32 / sim::ONE as f32);
+    Pose { focus: vec3(at[0] + ways[0] as f32 * 10.0, 1.0, at[1]), distance: 105.0, yaw: 0.0, pitch: 0.85 }
 }
 
 fn drift(seconds: f32) -> Pose {
@@ -176,15 +185,18 @@ fn run() -> Result<(), String> {
     let mut screen = panel::Screen::new()?;
     let mut renderer = renderer::Renderer::new(gpu, screen.ui.font(), o.vsync)?;
     let loaded = started.elapsed().as_secs_f32() * 1000.0;
-    let scenes = [scene::Scene::arena(), scene::Scene::tabletop()];
-    let mut scene = &scenes[(o.crowd > 0) as usize];
+    let scenes = [scene::Scene::arena(), scene::Scene::tabletop(), scene::Scene::corners()];
     let direct = o.crowd > 0 || o.skip > 0 || o.benchmark || o.bench.is_some() || o.capture.is_some() || o.pose.is_some() || !o.play.is_empty();
     let mut menu = Menu::new(o.menu.unwrap_or(!direct || o.host.is_some() || o.join.is_some()));
-    if menu.open() {
-        scene = &scenes[1];
+    let mut game = Setup::new(o.crowd, if o.both { BACKDROP } else { GAME });
+    game.start.team = o.teams.unwrap_or(game.start.team);
+    if o.teams.is_some() {
+        game.start.ai = [Skill::Normal; sim::ARMIES];
     }
-    let mut game = (o.crowd, Start { ai: [if o.both { Skill::Normal } else { Skill::Person }, Skill::Normal], ..Default::default() });
-    let mut battle = if menu.open() { Battle::new(CROWD, &scene.obstacles, 0, BACKDROP, game.1, battle::SEED, None) } else { Battle::new(o.crowd, &scene.obstacles, 0, if o.both { BACKDROP } else { GAME }, game.1, battle::SEED, None) };
+    game.start.ai[0] = if o.both { Skill::Normal } else { Skill::Person };
+    let first = if menu.open() { Setup::new(CROWD, BACKDROP) } else { game };
+    let mut scene = first.stage(&scenes);
+    let mut battle = Battle::new(first, scene, 0, None);
     battle.skip(o.skip);
     let mut benchmark: Option<(Benchmark, bool)> = None;
     let place = o.folder.as_ref().map(std::path::PathBuf::from).or_else(keys::place);
@@ -216,9 +228,9 @@ fn run() -> Result<(), String> {
     }
     let mut effects = effects::Effects::new(&scene.obstacles);
     let mut command = Command::default();
-    let mut camera = Camera::new(o.pose.unwrap_or(if o.crowd == 0 { home(0) } else { START }));
-    if o.crowd == 0 {
-        camera.home = home(0);
+    let mut camera = Camera::new(o.pose.unwrap_or(if battle.based { home(scene, 0) } else { START }));
+    if battle.based {
+        camera.home = home(scene, 0);
     }
     let (mut pointer, mut down) = (None, false);
     let mut told = f32::MAX;
@@ -284,6 +296,7 @@ fn run() -> Result<(), String> {
             Some(Choice::Join(to)) => lobby = Lobby::Joining(net::join(to, VERSION)),
             Some(Choice::Volume(steps)) => sound.change(*steps),
             Some(Choice::Mute) => sound.silence(),
+            Some(Choice::Music) => sound.quieten(),
             Some(Choice::Quality(n)) => {
                 renderer.quality = *n;
                 if let Some(path) = &kept {
@@ -345,12 +358,15 @@ fn run() -> Result<(), String> {
             },
         }
         menu.waiting = matches!(lobby, Lobby::Joining(_));
-        let mut change: Option<(usize, Start, sim::Rules, u64, Option<net::Link>)> = None;
+        let mut change: Option<(Setup, Option<net::Link>)> = None;
         if let Some((link, met)) = found {
             lobby = Lobby::Idle;
-            change = Some((0, Start { ai: [Skill::Person; 2], plastic: met.plastic, most: met.most as usize }, GAME, met.seed, Some(link)));
+            let mut setup = Setup { seed: met.seed, ..Setup::new(0, GAME) };
+            setup.start = Start { plastic: met.plastic, most: met.most as usize, ..setup.start };
+            setup.start.ai[1] = Skill::Person;
+            change = Some((setup, Some(link)));
         }
-        let over = battle.trouble().is_some() || battle.winner().is_some();
+        let over = battle.trouble().is_some() || battle.won().is_some();
         input.again &= over && menu.playing;
         if battle.link.is_some() {
             wanted = None;
@@ -362,35 +378,35 @@ fn run() -> Result<(), String> {
         let seed = battle::SEED ^ started.elapsed().as_nanos() as u64;
         if change.is_none() && benchmark.is_none() {
             let next = match choice {
-                Some(Choice::Start) => Some((0, menu.start())),
-                Some(Choice::Crowd(n)) => Some((n, Start::default())),
+                Some(Choice::Start) => Some(Setup { start: menu.start(), colors: menu.colors, ..Setup::new(0, GAME) }),
+                Some(Choice::Crowd(n)) => Some(Setup::new(n, GAME)),
                 Some(Choice::Restart) => Some(game),
-                _ if wanted.is_some() => wanted.map(|n| (n, Start::default())),
+                _ if wanted.is_some() => wanted.map(|n| Setup::new(n, GAME)),
                 _ if input.again => Some(game),
                 _ => None,
             };
-            if let Some((count, mut start)) = next {
-                if start.ai == [Skill::Person; 2] {
-                    start.ai[1] = Skill::Normal;
+            if let Some(mut setup) = next {
+                if setup.start.ai[1] == Skill::Person {
+                    setup.start.ai[1] = Skill::Normal;
                 }
-                change = Some((count, start, GAME, seed, None));
+                change = Some((Setup { seed, ..setup }, None));
             } else if choice == Some(Choice::Leave) || (!menu.playing && battle.winner().is_some()) {
                 menu.playing = false;
-                change = Some((CROWD, Start::default(), BACKDROP, seed, None));
+                change = Some((Setup { seed, ..Setup::new(CROWD, BACKDROP) }, None));
             }
         }
-        if let Some((count, start, rules, seed, link)) = change {
-            if rules.roam != BACKDROP.roam {
+        if let Some((setup, link)) = change {
+            if setup.rules.roam != BACKDROP.roam {
                 (menu.playing, menu.page) = (true, Page::Shut);
-                game = (count, start);
+                game = setup;
             }
             menu.linked = link.is_some();
-            scene = &scenes[(count > 0) as usize];
+            scene = setup.stage(&scenes);
             begun += 1;
             command.forget();
             effects.clear(&scene.obstacles);
-            battle = Battle::new(count, &scene.obstacles, battle.version + 1, rules, start, seed, link);
-            camera.home = if battle.based { home(battle.side) } else { START };
+            battle = Battle::new(setup, scene, battle.version + 1, link);
+            camera.home = if battle.based { home(scene, battle.side) } else { START };
             camera.jump(camera.home);
         }
         if (input.benchmark || choice == Some(Choice::Measure) || (o.benchmark && frames == 0)) && benchmark.is_none() {
@@ -405,13 +421,13 @@ fn run() -> Result<(), String> {
             scene = &scenes[1];
             command.forget();
             effects.clear(&scene.obstacles);
-            battle = Battle::new(ARMIES[0], &scene.obstacles, battle.version + 1, SHOW, Start::default(), battle::SEED, None);
+            battle = Battle::new(Setup::new(ARMIES[0], SHOW), scene, battle.version + 1, None);
         }
         let mut finished = false;
         if let Some((run, ..)) = &mut benchmark {
             match run.frame(dt, renderer.stats.units, renderer.stats.gpu) {
                 Step::Run => {}
-                Step::Next(n) => battle = Battle::new(n, &scene.obstacles, battle.version + 1, SHOW, Start::default(), battle::SEED, None),
+                Step::Next(n) => battle = Battle::new(Setup::new(n, SHOW), scene, battle.version + 1, None),
                 Step::Finished => finished = true,
             }
         } else {
@@ -437,7 +453,7 @@ fn run() -> Result<(), String> {
                 break;
             }
             effects.clear(&scene.obstacles);
-            battle = Battle::new(CROWD, &scene.obstacles, battle.version + 1, BACKDROP, Start::default(), battle::SEED, None);
+            battle = Battle::new(Setup::new(CROWD, BACKDROP), scene, battle.version + 1, None);
         }
         let covered = settings.open || menu.open();
         let flow = if (settings.open || menu.open() && menu.playing) && battle.link.is_none() { 0.0 } else { dt };
@@ -449,7 +465,8 @@ fn run() -> Result<(), String> {
         let ghost = command.ghost(&camera, size.0 as f32 / size.1 as f32, &battle, &scene.obstacles);
         effects.stand(&battle, command.picked_site(), ghost);
         sound.watch(&battle, begun, menu.playing && benchmark.is_none());
-        sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.4 }, flow > 0.0 && battle.winner().is_none());
+        sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
+        sound.accompany(covered && benchmark.is_none());
         sound.record(dt);
         let alive = [battle.living(0), battle.living(1)];
         notice.1 -= dt;
@@ -508,17 +525,19 @@ fn run() -> Result<(), String> {
         menu.show(values, &mods, &keys, settings.open || benchmark.is_some());
         banner.clear();
         if benchmark.is_none() {
-            let won = battle.winner();
+            let won = battle.won();
             let press = |to: &str| match keys.first(Deed::Again) {
                 "" => format!("Choose a key for Play again to {to}"),
                 key => format!("Press {key} to {to}"),
             };
-            let army = ["green", "tan"][battle.side as usize];
+            let army = colors::NAMES[battle.colors[battle.side as usize] as usize];
             match battle.trouble() {
                 _ if !menu.playing => {}
-                _ if won == Some(battle.side) => banner.extend([("big", "You won!".into()), ("", press("play again"))]),
+                _ if won == Some(true) => banner.extend([("big", "You won!".into()), ("", press("play again"))]),
                 _ if won.is_some() => banner.extend([("big", "You lost".into()), ("", press("play again"))]),
                 Some(trouble) => banner.extend([("", trouble.to_string()), ("", press("carry on alone"))]),
+                _ if battle.link.as_ref().is_some_and(|l| l.late()) => banner.push(("", "Waiting for your friend".into())),
+                _ if battle.based && !battle.board.stands(battle.side) => banner.push(("", "Your base is gone, but your team fights on".into())),
                 _ if battle.link.is_some() => banner.push(("", format!("You are the {army} army"))),
                 _ => {}
             }
@@ -533,13 +552,15 @@ fn run() -> Result<(), String> {
         values.set("sound.volume", format_args!("{}", sound.volume));
         values.set("sound.state", format_args!("{}", if sound.mute { "off" } else { "" }));
         values.set("sound.button", format_args!("{}", if sound.mute { "Sound on" } else { "Mute" }));
+        values.set("music.state", format_args!("{}", if sound.music { "" } else { "off" }));
+        values.set("music.button", format_args!("{}", if sound.music { "Music off" } else { "Music on" }));
         values.rows("graphics", LOOKS.len());
         for (n, name) in LOOKS.iter().enumerate() {
             values.put("graphics", n, "n", format_args!("{n}"));
             values.put("graphics", n, "name", format_args!("{name}"));
             values.put("graphics", n, "state", format_args!("{}", if n as u32 == renderer.quality { "on" } else { "" }));
         }
-        values.set("battle.size", format_args!("{}", if battle.based { extras::SIZE } else { game.0 }));
+        values.set("battle.size", format_args!("{}", if battle.based { extras::SIZE } else { game.count }));
         screen.lists(&battle, &command);
         let (w, h) = (size.0 as f32, size.1 as f32);
         let scale = (h / 1080.0).min(w / 1700.0).max(0.8);
@@ -592,7 +613,7 @@ fn run() -> Result<(), String> {
             if frames > 60 {
                 times.push(dt * 1000.0);
             }
-            if started.elapsed().as_secs_f32() > 8.0 {
+            if times.iter().sum::<f32>() > 8000.0 {
                 times.sort_by(f32::total_cmp);
                 let s = &renderer.stats;
                 let mean = times.iter().sum::<f32>() / times.len() as f32;

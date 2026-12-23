@@ -2,11 +2,15 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
-## 0.6.0-pre-alpha (not released yet)
+## 0.6.0-pre-alpha (2026-12-23)
 
 ### Added
 
 - Set up a battle before you play: an easy, normal or hard computer or a friend, how much plastic you both start with, and the most units an army can have.
+- Up to four armies in a battle: one against one, two against two, or everyone for themselves. Choose who plays, which team they are on and your own colour: green, tan, grey or blue.
+- A new table with a corner for each of the four armies.
+- Your team fights on if you lose your base, and you win or lose together.
+- Music in the menus, with its own switch in Settings.
 - Easy and hard computers. Hard is quicker and builds better. No computer cheats: they all pay the same prices, wait the same times and give the same orders as you.
 - A Benchmark page in the menu, with the results on the screen and a button to copy them. Big battles with up to 5,000 soldiers are there too.
 - Start again, in the Esc menu.
@@ -18,8 +22,15 @@ What changed in each version of Plastic Battalion, newest first.
 
 - Hosting and joining have their own screens in the menu. You can paste an address, and copy yours.
 - F5 to F10 do nothing now. What they did is in the menu.
-- Smoother shadow edges, and no more dark blotches on bricks and buildings.
+- Smooth, soft shadow edges without grain or dots, and no more dark blotches on bricks and buildings.
+- Book pages no longer shimmer, book edges no longer glow, and the barracks roof has a cleaner edge.
+- Playing with a friend: orders arrive quicker on a home network, slower connections get the time they need, and far less is sent. The game tells you when it is waiting for your friend, and ends the battle if their game stops answering.
+- Putting up a building in a big battle takes less than half the work it did.
 - Toy bricks now have true proportions and are all the same scale.
+- The computer defends its base with as many soldiers as it needs, helps its team, brings bazookas against tanks and no longer waits forever to attack.
+- Trucks collect equally fast for every army. Some armies used to get slower trucks.
+- Soldiers without orders stay where they are. Before, a new building could send them walking into an enemy base.
+- Both players in a two-player battle need this version.
 
 ## 0.5.0-pre-alpha (2026-12-23)
 

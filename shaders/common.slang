@@ -17,6 +17,7 @@ struct Globals
     float2 resolution;
     float2 half_resolution;
     float4 irradiance[9];
+    float4 tints[4];
     float tick_blend;
     uint unit_count;
     uint prop_count;

@@ -13,6 +13,8 @@
 
   --green: #8fc04a;
   --tan: #d9a860;
+  --grey: #b4bcc4;
+  --blue: #4f7bff;
   --plastic: #7db4e0;
   --good: #8fb03e;
   --bad: #d8553c;
@@ -62,6 +64,8 @@ input:disabled { color: #7f8a76; }
 .count.plastic b { color: var(--plastic); }
 .count.green b { color: var(--green); }
 .count.tan b { color: var(--tan); }
+.count.grey b { color: var(--grey); }
+.count.blue b { color: var(--blue); }
 #banner { text-align: center; padding: 8px 22px 12px 22px; font-size: 15px; }
 #banner .stripes { margin: 0 -14px 8px -14px; }
 .line.big { font-size: 28px; font-weight: 760; color: var(--bright); }
@@ -122,16 +126,26 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 #benchmark { width: 640px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 #lobby .message, #join .message, #benchmark .message { height: 18px; }
 #join input { height: 34px; font-size: 18px; }
-.halves { display: flex; gap: 18px; height: 372px; }
+.halves { display: flex; gap: 18px; height: 206px; }
 .half { width: 398px; display: flex; flex-direction: column; gap: 8px; }
-.seat { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 14px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
-.flag { width: 16px; height: 16px; border: 1px solid #12160f; }
-.seat.green .flag { background: #4d9a2c; }
-.seat.tan .flag { background: #c9a566; }
+.seat { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+.seat .flag { width: 112px; height: 28px; padding: 0 9px; gap: 9px; justify-content: start; }
+.flag div { width: 14px; height: 14px; border: 1px solid #12160f; }
+.seat.green .flag div { background: #4d9a2c; }
+.seat.tan .flag div { background: #c9a566; }
+.seat.grey .flag div { background: #8b939b; }
+.seat.blue .flag div { background: #3b66cc; }
+.seat .you { width: 454px; padding: 0 0 0 10px; }
+.seat .who { display: flex; gap: 6px; width: 454px; }
+.seat .who button { width: 84px; height: 28px; padding: 0; }
+.seat .side { padding: 0 2px 0 14px; }
+.seat .team { width: 34px; height: 28px; padding: 0; }
 .row .pickone { flex-grow: 1; height: 30px; }
 .pickone.on { background: var(--button-on); }
 .address { height: 30px; padding: 4px 10px; font-size: 18px; color: var(--bright); background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
-#picture { width: 398px; height: 239px; border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+#choose { width: 509px; }
+#where { width: 288px; }
+#picture { width: 288px; height: 173px; border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
 .ends .go { height: 34px; padding: 0 26px; font-size: 17px; background: var(--button-on); }
 .ends .go:hover { background: #998b45; }
 .ends .go:disabled { background: var(--well); color: var(--quiet); }

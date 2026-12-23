@@ -2,15 +2,21 @@ use sim::{Act, Order};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::time::Duration;
+use std::ops::RangeInclusive;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel, sync_channel};
+use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 24680;
-pub const DELAY: u32 = 3;
-const HELLO: &[u8; 8] = b"PLASTIC5";
-const LARGEST: usize = 1 << 20;
+const DELAYS: RangeInclusive<u32> = 2..=8;
+const HELLO: &[u8; 8] = b"PLASTIC6";
+const LARGEST: usize = 1 << 18;
 const MOST_ORDERS: usize = 64;
+const AHEAD: usize = 64;
+const PINGS: usize = 6;
+const SLACK: u128 = 35;
 const PATIENCE: Duration = Duration::from_secs(8);
+const LATE: Duration = Duration::from_millis(700);
+const GONE: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Match {
@@ -32,16 +38,29 @@ pub struct Turn {
     pub orders: Vec<Order>,
 }
 
+fn number(out: &mut Vec<u8>, mut v: u32) {
+    while v > 127 {
+        out.push(v as u8 | 128);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn signed(out: &mut Vec<u8>, v: i32) {
+    number(out, (v << 1 ^ v >> 31) as u32);
+}
+
 pub fn encode(turn: &Turn) -> Vec<u8> {
     let mut out = vec![0; 4];
-    out.extend(turn.tick.to_le_bytes());
-    let (at, sum) = turn.check.unwrap_or((u32::MAX, 0));
-    out.extend(at.to_le_bytes());
-    out.extend(sum.to_le_bytes());
-    out.extend((turn.orders.len().min(MOST_ORDERS) as u16).to_le_bytes());
-    for order in turn.orders.iter().take(MOST_ORDERS) {
+    number(&mut out, turn.tick);
+    number(&mut out, turn.orders.len() as u32 * 2 + turn.check.is_some() as u32);
+    if let Some((at, sum)) = turn.check {
+        number(&mut out, at);
+        out.extend(sum.to_le_bytes());
+    }
+    for order in &turn.orders {
         let (kind, x, z, what) = match order.act {
-            Act::Halt => (0u8, 0, 0, 0),
+            Act::Halt => (0, 0, 0, 0),
             Act::March { x, z } => (1, x, z, 0),
             Act::Hunt { x, z } => (2, x, z, 0),
             Act::Build { make, x, z } => (3, x, z, make as u16),
@@ -54,12 +73,17 @@ pub fn encode(turn: &Turn) -> Vec<u8> {
             Act::Duty { what } => (10, 0, 0, what as u16),
         };
         out.push(kind);
-        out.extend(x.to_le_bytes());
-        out.extend(z.to_le_bytes());
-        out.extend(what.to_le_bytes());
-        out.extend((order.units.len() as u16).to_le_bytes());
-        for u in &order.units {
-            out.extend(u.to_le_bytes());
+        signed(&mut out, x);
+        signed(&mut out, z);
+        number(&mut out, what as u32);
+        let mut units = order.units.clone();
+        units.sort_unstable();
+        units.dedup();
+        number(&mut out, units.len() as u32);
+        let mut next = 0;
+        for u in units {
+            number(&mut out, u as u32 - next);
+            next = u as u32 + 1;
         }
     }
     let size = out.len() as u32 - 4;
@@ -75,23 +99,38 @@ impl Reader<'_> {
         self.0 = rest;
         Some(*head)
     }
+
+    fn number(&mut self) -> Option<u32> {
+        let mut v = 0u64;
+        for shift in (0..35).step_by(7) {
+            let [byte] = self.take()?;
+            v |= ((byte & 127) as u64) << shift;
+            if byte < 128 {
+                return v.try_into().ok();
+            }
+        }
+        None
+    }
+
+    fn signed(&mut self) -> Option<i32> {
+        self.number().map(|v| (v >> 1) as i32 ^ -((v & 1) as i32))
+    }
 }
 
 pub fn decode(data: &[u8], army: u8) -> Option<Turn> {
     let mut r = Reader(data);
-    let tick = u32::from_le_bytes(r.take()?);
-    let at = u32::from_le_bytes(r.take()?);
-    let sum = u64::from_le_bytes(r.take()?);
-    let count = u16::from_le_bytes(r.take()?) as usize;
+    let tick = r.number()?;
+    let head = r.number()?;
+    let count = head as usize / 2;
+    let check = if head & 1 == 1 { Some((r.number()?, u64::from_le_bytes(r.take()?))) } else { None };
     if count > MOST_ORDERS {
         return None;
     }
     let mut orders = Vec::with_capacity(count);
     for _ in 0..count {
         let [kind] = r.take()?;
-        let x = i32::from_le_bytes(r.take()?);
-        let z = i32::from_le_bytes(r.take()?);
-        let what = u16::from_le_bytes(r.take()?);
+        let (x, z) = (r.signed()?, r.signed()?);
+        let what = u16::try_from(r.number()?).ok()?;
         let act = match kind {
             0 => Act::Halt,
             1 => Act::March { x, z },
@@ -106,21 +145,26 @@ pub fn decode(data: &[u8], army: u8) -> Option<Turn> {
             10 => Act::Duty { what: u8::try_from(what).ok()? },
             _ => return None,
         };
-        let size = u16::from_le_bytes(r.take()?) as usize;
+        let size = r.number()? as usize;
         if size > sim::MAX_UNITS {
             return None;
         }
         let mut units = Vec::with_capacity(size);
+        let mut next = 0;
         for _ in 0..size {
-            units.push(u16::from_le_bytes(r.take()?));
+            let u = r.number()?.checked_add(next)?;
+            units.push(u16::try_from(u).ok()?);
+            next = u + 1;
         }
         orders.push(Order { army, units, act });
     }
-    r.0.is_empty().then_some(Turn { tick, check: (at != u32::MAX).then_some((at, sum)), orders })
+    r.0.is_empty().then_some(Turn { tick, check, orders })
 }
 
 pub struct Link {
     pub side: u8,
+    delay: u32,
+    heard: Instant,
     send: Sender<Vec<u8>>,
     receive: Receiver<Turn>,
     mine: VecDeque<Turn>,
@@ -130,11 +174,10 @@ pub struct Link {
     pub trouble: Option<&'static str>,
 }
 
-fn start(stream: TcpStream, side: u8) -> std::io::Result<Link> {
-    stream.set_nodelay(true)?;
+fn start(stream: TcpStream, side: u8, delay: u32) -> std::io::Result<Link> {
     stream.set_read_timeout(None)?;
     let (send, outgoing) = channel::<Vec<u8>>();
-    let (deliver, receive) = channel();
+    let (deliver, receive) = sync_channel(AHEAD);
     let mut writer = stream.try_clone()?;
     let mut reader = stream;
     std::thread::spawn(move || {
@@ -164,8 +207,8 @@ fn start(stream: TcpStream, side: u8) -> std::io::Result<Link> {
         }
         let _ = reader.shutdown(std::net::Shutdown::Both);
     });
-    let empty = || (0..DELAY).map(|tick| Turn { tick, ..Default::default() }).collect();
-    Ok(Link { side, send, receive, mine: empty(), theirs: empty(), sums: VecDeque::new(), checks: Vec::new(), trouble: None })
+    let empty = || (0..delay).map(|tick| Turn { tick, ..Default::default() }).collect();
+    Ok(Link { side, delay, heard: Instant::now(), send, receive, mine: empty(), theirs: empty(), sums: VecDeque::new(), checks: Vec::new(), trouble: None })
 }
 
 impl Link {
@@ -177,21 +220,31 @@ impl Link {
                 self.sums.pop_front();
             }
         }
-        let turn = Turn { tick: tick + DELAY, check, orders };
+        let turn = Turn { tick: tick + self.delay, check, orders };
         if self.send.send(encode(&turn)).is_err() {
             self.trouble = Some("Your friend has left the battle");
         }
         self.mine.push_back(turn);
     }
 
+    pub fn late(&self) -> bool {
+        self.theirs.is_empty() && self.heard.elapsed() > LATE
+    }
+
     pub fn orders(&mut self, tick: u32) -> Option<Vec<Order>> {
         loop {
             match self.receive.try_recv() {
                 Ok(turn) => {
+                    self.heard = Instant::now();
                     self.checks.extend(turn.check);
                     self.theirs.push_back(turn);
                 }
-                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Empty) => {
+                    if self.theirs.is_empty() && self.heard.elapsed() > GONE {
+                        self.trouble = Some("Your friend's game stopped answering, so the battle has ended");
+                    }
+                    break;
+                }
                 Err(TryRecvError::Disconnected) => {
                     if self.theirs.is_empty() {
                         self.trouble = Some("Your friend has left the battle");
@@ -209,7 +262,7 @@ impl Link {
             }
             None => true,
         });
-        if differ {
+        if differ || self.checks.len() > AHEAD {
             self.trouble = Some("The two games stopped matching, so the battle has ended");
         }
         if self.theirs.front()?.tick != tick || self.mine.front()?.tick != tick {
@@ -235,9 +288,37 @@ fn greeting(version: &str, game: Match) -> Vec<u8> {
     out
 }
 
+fn pace(stream: &mut TcpStream, host: bool) -> std::io::Result<u32> {
+    let mut byte = [0];
+    if !host {
+        for _ in 0..PINGS {
+            stream.read_exact(&mut byte)?;
+            stream.write_all(&byte)?;
+        }
+        stream.read_exact(&mut byte)?;
+        return Ok(byte[0] as u32);
+    }
+    let mut slowest = 0;
+    for _ in 0..PINGS {
+        let sent = Instant::now();
+        stream.write_all(&byte)?;
+        stream.read_exact(&mut byte)?;
+        slowest = slowest.max(sent.elapsed().as_millis());
+    }
+    let delay = delay(slowest);
+    stream.write_all(&[delay as u8])?;
+    Ok(delay)
+}
+
+fn delay(there_and_back: u128) -> u32 {
+    let ticks = (there_and_back / 2 + SLACK).div_ceil(1000 / sim::TICKS_PER_SECOND as u128);
+    (ticks as u32 + 1).clamp(*DELAYS.start(), *DELAYS.end())
+}
+
 fn meet(stream: &mut TcpStream, version: &str, game: Match) -> Result<Match, String> {
     let lost = |_| "The connection was lost".to_string();
     stream.set_nonblocking(false).map_err(lost)?;
+    stream.set_nodelay(true).map_err(lost)?;
     stream.set_read_timeout(Some(PATIENCE)).map_err(lost)?;
     stream.write_all(&greeting(version, game)).map_err(lost)?;
     let mut theirs = [0; 48];
@@ -279,7 +360,7 @@ impl Host {
             let (tell, greet) = channel();
             let game = self.game;
             std::thread::spawn(move || {
-                let link = meet(&mut stream, version, game).ok().and_then(|_| start(stream, 0).ok());
+                let link = meet(&mut stream, version, game).ok().and_then(|_| pace(&mut stream, true).ok()).and_then(|delay| start(stream, 0, delay).ok());
                 let _ = tell.send(link);
             });
             self.greet = Some(greet);
@@ -300,7 +381,11 @@ pub fn join(address: &str, version: &'static str) -> Receiver<Result<(Link, Matc
             if !game.fair() {
                 return Err("That game can't be joined".to_string());
             }
-            let link = start(stream, 1).map_err(|_| "The connection was lost")?;
+            let delay = pace(&mut stream, false).map_err(|_| "The connection was lost")?;
+            if !DELAYS.contains(&delay) {
+                return Err("That game can't be joined".to_string());
+            }
+            let link = start(stream, 1, delay).map_err(|_| "The connection was lost")?;
             Ok((link, game))
         };
         let _ = tell.send(attempt());
@@ -348,7 +433,7 @@ mod tests {
     fn pair() -> (Link, Link) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let guest = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        (start(listener.accept().unwrap().0, 0).unwrap(), start(guest, 1).unwrap())
+        (start(listener.accept().unwrap().0, 0, 3).unwrap(), start(guest, 1, 3).unwrap())
     }
 
     fn wait(link: &mut Link, tick: u32) -> Option<Vec<Order>> {
@@ -379,7 +464,7 @@ mod tests {
             let armies = |o: Option<Vec<Order>>| o.unwrap().iter().map(|o| (o.army, o.units.clone())).collect::<Vec<_>>();
             let one = armies(one);
             assert_eq!(one, armies(two));
-            assert_eq!(one.len(), if tick < DELAY { 0 } else { 2 });
+            assert_eq!(one.len(), if tick < 3 { 0 } else { 2 });
         }
         (a, b)
     }
@@ -405,6 +490,30 @@ mod tests {
             wait(&mut a, tick);
         }
         assert!(a.trouble.unwrap().contains("left"));
+    }
+
+    #[test]
+    fn a_silent_friend_is_not_waited_for_forever() {
+        let (mut a, _b) = pair();
+        assert!((0..3).all(|tick| a.orders(tick).is_none() || !a.late()));
+        a.heard -= LATE * 2;
+        assert!(a.late() && a.orders(3).is_none() && a.trouble.is_none());
+        a.heard -= GONE;
+        assert!(a.orders(3).is_none() && a.trouble.unwrap().contains("stopped answering"));
+    }
+
+    #[test]
+    fn slow_connections_get_more_time() {
+        assert_eq!([0, 20, 100, 300, 5000].map(delay), [2, 2, 3, 5, 8]);
+    }
+
+    #[test]
+    fn a_big_order_is_small_to_send() {
+        let order = |units: Vec<u16>| Turn { tick: 90000, check: None, orders: vec![Order { army: 0, units, act: Act::March { x: -120000, z: 90000 } }] };
+        assert!(encode(&order((3000..3500).collect())).len() < 530);
+        assert!(encode(&Turn { tick: 90000, ..Default::default() }).len() < 10);
+        let mixed = encode(&order(vec![9, 2, 16383, 2]));
+        assert_eq!(decode(&mixed[4..], 0).unwrap().orders[0].units, [2, 9, 16383]);
     }
 
     #[test]
@@ -437,6 +546,9 @@ mod tests {
             let answer = join(&listener.local_addr().unwrap().to_string(), "1");
             let mut stream = listener.accept().unwrap().0;
             meet(&mut stream, "1", game).unwrap();
+            if fair {
+                assert_eq!(pace(&mut stream, true).unwrap(), 2);
+            }
             match answer.recv().unwrap() {
                 Ok((_, got)) => assert!(fair && got == game),
                 Err(e) => assert!(!fair && e.contains("can't be joined")),

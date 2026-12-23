@@ -1,10 +1,31 @@
 use crate::net::Link;
-use crate::scene;
-use sim::{Board, Event, FALLEN, Obstacle, Order, Rules, Start, TICKS_PER_SECOND, UnitView, World};
+use crate::colors::{Colors, USUAL, tints};
+use crate::scene::Scene;
+use kit::math::Vec3;
+use sim::{ARMIES, Board, Event, FALLEN, Order, Rules, Start, TICKS_PER_SECOND, UnitView, World};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 const TICK: f32 = 1.0 / TICKS_PER_SECOND as f32;
 pub const SEED: u64 = 20261222;
+
+#[derive(Clone, Copy)]
+pub struct Setup {
+    pub count: usize,
+    pub rules: Rules,
+    pub start: Start,
+    pub colors: Colors,
+    pub seed: u64,
+}
+
+impl Setup {
+    pub fn new(count: usize, rules: Rules) -> Setup {
+        Setup { count, rules, start: Start::default(), colors: USUAL, seed: SEED }
+    }
+
+    pub fn stage(self, scenes: &[Scene; 3]) -> &Scene {
+        &scenes[if self.count > 0 { 1 } else if self.start.armies().any(|a| a > 1) { 2 } else { 0 }]
+    }
+}
 
 struct Work {
     board: Board,
@@ -36,6 +57,8 @@ pub struct Battle {
     clock: f32,
     pub link: Option<Link>,
     pub side: u8,
+    pub colors: Colors,
+    pub tints: [Vec3; ARMIES],
     tick: u32,
     planned: u32,
     working: bool,
@@ -44,11 +67,12 @@ pub struct Battle {
 }
 
 impl Battle {
-    pub fn new(count: usize, obstacles: &[Obstacle], version: u64, rules: Rules, start: Start, seed: u64, link: Option<Link>) -> Battle {
+    pub fn new(setup: Setup, scene: &Scene, version: u64, link: Option<Link>) -> Battle {
+        let Setup { count, rules, start, colors, seed } = setup;
         let (send, work) = channel::<Work>();
         let (finish, receive) = channel::<Done>();
         let based = count == 0;
-        let mut world = if based { World::with_bases(obstacles, &scene::heaps(), scene::HOME, seed, start) } else { World::new(count, obstacles, seed, rules) };
+        let mut world = if based { World::with_bases(&scene.obstacles, &scene.heaps, scene.home, seed, start) } else { World::new(count, &scene.obstacles, seed, rules) };
         if based && link.is_none() && std::env::args().any(|a| a == "--rich") {
             world.gift(20000);
         }
@@ -88,6 +112,8 @@ impl Battle {
             clock: 0.0,
             link,
             side,
+            colors,
+            tints: tints(colors),
             tick: 0,
             planned: 0,
             working: false,
@@ -199,6 +225,22 @@ impl Battle {
         (0..2).find(|&a| self.living(1 - a) == 0)
     }
 
+    pub fn foe(&self, army: u8) -> bool {
+        self.board.foes(army & 127, self.side)
+    }
+
+    pub fn ally(&self) -> bool {
+        self.board.sites.iter().any(|s| s.alive() && s.army != self.side && !self.foe(s.army))
+    }
+
+    pub fn won(&self) -> Option<bool> {
+        let team = self.board.team[self.side as usize];
+        match self.winner() {
+            Some(winner) => Some(winner == team),
+            None => (self.based && !self.board.stands(self.side) && !self.ally()).then_some(false),
+        }
+    }
+
     pub fn living(&self, army: u8) -> usize {
         self.units.iter().filter(|u| u.army & 127 == army && u.figure != FALLEN).count()
     }
@@ -222,5 +264,52 @@ impl Battle {
 
     pub fn blend(&self) -> f32 {
         (self.clock / TICK).min(1.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::Skill;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn matches(count: u64, team: [u8; ARMIES]) -> Vec<Option<(u32, u8, usize)>> {
+        let scene = Scene::corners();
+        let (next, ends) = (AtomicU64::new(0), Mutex::new(Vec::new()));
+        let play = || loop {
+            let n = next.fetch_add(1, Ordering::Relaxed);
+            if n >= count {
+                return;
+            }
+            let start = Start { ai: [Skill::Normal; ARMIES], team, ..Start::default() };
+            let mut world = World::with_bases(&scene.obstacles, &scene.heaps, scene.home, 47 + n * 991, start);
+            let end = (0..72000).find_map(|t| {
+                world.step(&[]);
+                world.board().over.map(|team| (t / 1200, team, world.len()))
+            });
+            ends.lock().unwrap().push(end);
+        };
+        std::thread::scope(|s| {
+            for _ in 0..12 {
+                s.spawn(play);
+            }
+        });
+        ends.into_inner().unwrap()
+    }
+
+    #[test]
+    #[ignore]
+    fn every_corner_is_fair() {
+        for (team, sides) in [([0, 1, 2, 3], 4), ([0, 1, 0, 1], 2), ([0, 0, 1, 1], 2)] {
+            let ends = matches(480, team);
+            let mut wins = vec![0; sides];
+            ends.iter().flatten().for_each(|e| wins[e.1 as usize] += 1);
+            let mut minutes: Vec<_> = ends.iter().flatten().map(|e| e.0).collect();
+            minutes.sort_unstable();
+            let made = ends.iter().flatten().map(|e| e.2).max();
+            println!("teams {team:?}: {} finished, wins {wins:?}, middle {} minutes, longest {:?}, most made {made:?}", minutes.len(), minutes[minutes.len() / 2], minutes.last());
+            assert!(minutes.len() == 480 && wins.iter().all(|w| (480 / sides * 3 / 4..=480 / sides * 5 / 4).contains(w)));
+        }
     }
 }

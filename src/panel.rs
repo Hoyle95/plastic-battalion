@@ -1,5 +1,6 @@
 use crate::battle::Battle;
 use crate::camera::Camera;
+use crate::colors::NAMES;
 use crate::command::Command;
 use crate::keys::{Deed, Keys};
 use kit::math::vec3;
@@ -13,7 +14,8 @@ const TRAIN: [&str; 6] = ["train", "train:grenadier", "train:bazooka", "train:gu
 pub const MAX_QUADS: usize = 8192;
 pub const LAYOUT: &str = include_str!("../assets/ui/screen.html");
 pub const STYLE: &str = include_str!("../assets/ui/screen.css");
-const PICTURES: [(&str, &[u8]); 3] = [("icons.png", ICONS), ("pixel.png", LETTERS), ("table.png", TABLE)];
+const PICTURES: [(&str, &[u8]); 4] = [("icons.png", ICONS), ("pixel.png", LETTERS), ("table.png", TABLE), ("corners.png", CORNERS)];
+const CORNERS: &[u8] = include_bytes!("../assets/ui/corners.png");
 const TABLE: &[u8] = include_bytes!("../assets/ui/table.png");
 pub const ICONS: &[u8] = include_bytes!("../assets/ui/icons.png");
 pub const LETTERS: &[u8] = include_bytes!("../assets/ui/pixel.png");
@@ -137,7 +139,8 @@ impl Screen {
 
     pub fn map(&mut self, battle: &Battle, camera: &Camera) {
         let Some((low, area)) = self.ui.map() else { return };
-        let [green, tan, plastic, view] = ["--green", "--tan", "--plastic", "--view"].map(|n| self.ui.color(n));
+        let [plastic, view] = ["--plastic", "--view"].map(|n| self.ui.color(n));
+        let colors = battle.colors.map(|c| self.ui.color(&format!("--{}", NAMES[c as usize])));
         let over = &mut self.over;
         let mut dot = |at: [f32; 2], half: [f32; 2], color| {
             let part = [(at[0] / HALF_X as f32 + 1.0) * 0.5, (at[1] / HALF_Z as f32 + 1.0) * 0.5];
@@ -149,16 +152,15 @@ impl Screen {
                 over.push(Quad::fill(a, size, 0.0, color));
             }
         };
-        let colors = [green, tan];
         for p in battle.board.piles.iter().filter(|p| p.amount > 0) {
             let [r, g, b, a] = plastic;
             dot(p.at.map(|v| v as f32 / ONE as f32), [if p.scrap { 1.4 } else { 4.0 }; 2], [r, g, b, if p.scrap { a * 0.5 } else { a }]);
         }
         for site in battle.board.sites.iter().filter(|s| s.alive()) {
-            dot(site.at.map(|v| v as f32 / ONE as f32), site.make.plan().half.map(|v| v as f32 / ONE as f32), colors[site.army as usize & 1]);
+            dot(site.at.map(|v| v as f32 / ONE as f32), site.make.plan().half.map(|v| v as f32 / ONE as f32), colors[site.army as usize]);
         }
         for u in battle.units.iter().filter(|u| u.figure != FALLEN) {
-            dot(u.to, [1.4; 2], colors[(u.army & 1) as usize]);
+            dot(u.to, [1.4; 2], colors[(u.army & 127) as usize]);
         }
         let look = camera.now;
         let half = [look.distance * 0.45, look.distance * 0.3];
@@ -196,7 +198,7 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
         values.put("counts", 0, "value", format_args!("{}", board.plastic[side]));
         values.put("counts", 1, "value", format_args!("{}/{}", board.count[side], board.most));
     } else {
-        for (i, name) in ["green", "tan"].into_iter().enumerate() {
+        for (i, name) in battle.colors.map(|c| NAMES[c as usize]).into_iter().take(2).enumerate() {
             values.put("counts", i, "kind", format_args!("{name}"));
             values.put("counts", i, "name", format_args!("{name}"));
             values.put("counts", i, "value", format_args!("{}", alive[i]));

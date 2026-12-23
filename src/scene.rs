@@ -1,5 +1,5 @@
 use kit::math::{Quat, Vec3, vec3};
-use sim::{ONE, Obstacle};
+use sim::{ARMIES, ONE, Obstacle, ways};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -125,6 +125,8 @@ const TEAL: Vec3 = vec3(0.04, 0.24, 0.2);
 pub struct Scene {
     pub props: Vec<(Model, Instance)>,
     pub obstacles: Vec<Obstacle>,
+    pub heaps: Vec<[i32; 2]>,
+    pub home: [i32; 2],
 }
 
 fn fixed(v: f32) -> i32 {
@@ -183,10 +185,33 @@ impl Scene {
         self.obstacles.push(Obstacle::Circle { x: fixed(x + turn.cos() * 5.0), z: fixed(z - turn.sin() * 5.0), radius: fixed(1.6) });
     }
 
-    pub fn arena() -> Scene {
-        let mut s = Scene { props: Vec::new(), obstacles: Vec::new() };
+    fn table() -> Scene {
+        let mut s = Scene { props: Vec::new(), obstacles: Vec::new(), heaps: Vec::new(), home: [0; 2] };
         s.put(Model::Table, vec3(0.0, -2.0, 0.0), 0.0, WHITE);
         s.props[0].1.kind = 1;
+        s
+    }
+
+    pub fn corners() -> Scene {
+        let mut s = Scene::table();
+        let half = std::f32::consts::PI;
+        for army in 0..ARMIES as u8 {
+            let [x, z] = ways(army).map(|v| v as f32);
+            let face = |turn: f32| if x * z > 0.0 { turn } else { -turn } + if x > 0.0 { 0.0 } else { half };
+            s.books(x * -48.0, z * 24.0, face(0.5), if z > 0.0 { &[RED, YELLOW, TEAL] } else { &[TEAL, BLUE, RED] });
+            s.blocks(x * -60.0, z * 66.0, face(1.2), x > 0.0);
+            s.mug(x * -104.0, z * 12.0, face(0.7));
+            s.pencil(x * -16.0, z * 58.0, face(1.1));
+            s.heaps.extend(CORNER.map(|p| [p[0] * x as i32 * ONE, p[1] * z as i32 * ONE]));
+        }
+        s.blocks(-15.0, 0.0, half * 0.5, false);
+        s.blocks(15.0, 0.0, half * 0.5, false);
+        s.home = [-118 * ONE, 54 * ONE];
+        s
+    }
+
+    pub fn arena() -> Scene {
+        let mut s = Scene::table();
         let half = std::f32::consts::PI;
         for (k, turn) in [(1.0, 0.0), (-1.0, half)] {
             s.books(k * 22.0, k * -22.0, 0.2 + turn, if k > 0.0 { &[RED, BLUE, YELLOW] } else { &[TEAL, YELLOW, RED] });
@@ -196,13 +221,13 @@ impl Scene {
             s.mug(k * 26.0, k * -66.0, 0.7 + turn);
             s.pencil(k * -52.0, k * -8.0, 0.9 + turn);
         }
+        s.heaps = HEAPS.iter().flat_map(|p| [p.map(|v| v * ONE), p.map(|v| -v * ONE)]).collect();
+        s.home = [-118 * ONE, 36 * ONE];
         s
     }
 
     pub fn tabletop() -> Scene {
-        let mut s = Scene { props: Vec::new(), obstacles: Vec::new() };
-        s.put(Model::Table, vec3(0.0, -2.0, 0.0), 0.0, WHITE);
-        s.props[0].1.kind = 1;
+        let mut s = Scene::table();
         s.blocks(-14.0, -10.0, 0.25, true);
         s.blocks(30.0, 34.0, -0.7, true);
         s.blocks(-62.0, 30.0, 1.1, false);
@@ -221,9 +246,4 @@ impl Scene {
 }
 
 const HEAPS: [[i32; 2]; 5] = [[-132, -2], [-94, 74], [-108, -70], [-46, 52], [-12, -58]];
-
-pub const HOME: [i32; 2] = [-118 * ONE, 36 * ONE];
-
-pub fn heaps() -> Vec<[i32; 2]> {
-    HEAPS.iter().flat_map(|p| [p.map(|v| v * ONE), p.map(|v| -v * ONE)]).collect()
-}
+const CORNER: [[i32; 2]; 4] = [[-138, 20], [-80, 78], [-78, 34], [-24, 30]];

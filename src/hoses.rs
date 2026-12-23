@@ -1,7 +1,8 @@
 use crate::battle::Battle;
+use crate::colors::blend;
 use crate::scene::{ARM, BLOB, BRICK, GOO, HATCH, HOSE, Instance, MIXED, NOZZLE, POOL, PUFF, TALL, TORCH};
 use kit::math::{Quat, Vec3, vec3};
-use sim::{Flow, LOAD, ONE, Pile, Site, TANK};
+use sim::{ARMIES, Flow, LOAD, ONE, Pile, Site, TANK};
 use std::f32::consts::PI;
 
 const MOUNT: Vec3 = vec3(0.0, 3.25, 0.75);
@@ -65,11 +66,6 @@ fn real(p: [i32; 2]) -> Vec3 {
     vec3(p[0] as f32 / ONE as f32, 0.0, p[1] as f32 / ONE as f32)
 }
 
-pub fn blend(mix: [i32; 2], tints: [Vec3; 2]) -> Vec3 {
-    let part = mix[1] as f32 / (mix[0] + mix[1]).max(1) as f32;
-    tints[0].lerp(tints[1], part)
-}
-
 fn wall(site: &Site, from: Vec3, inward: f32) -> Vec3 {
     let (at, half) = (real(site.at), real(site.make.plan().half));
     let reach = vec3((half.x - inward).max(0.0), 0.0, (half.z - inward).max(0.0));
@@ -86,7 +82,7 @@ impl Hoses {
         self.list.iter().find(|h| h.unit == unit).map(|h| h.tip)
     }
 
-    pub fn draw(&mut self, battle: &Battle, tints: [Vec3; 2], dt: f32, out: &mut Vec<Instance>) {
+    pub fn draw(&mut self, battle: &Battle, tints: [Vec3; ARMIES], dt: f32, out: &mut Vec<Instance>) {
         self.clock = (self.clock + dt) % 600.0;
         let clock = self.clock;
         let board = &battle.board;
@@ -99,7 +95,7 @@ impl Hoses {
             let look = [0, 1].map(|i| u.facing_from[i] as f32 + (u.facing_to[i] - u.facing_from[i]) as f32 * t);
             let turn = Quat::axis_angle(Vec3::UP, look[0].atan2(look[1]));
             let mount = base + turn.rotate(MOUNT);
-            let tint = tints[(u.army & 1) as usize];
+            let tint = tints[(u.army & 127) as usize];
             let id = state.unit as u32;
             let sway = (clock * 2.6 + id as f32).sin();
             let along = |p: Vec3| {

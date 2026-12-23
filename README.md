@@ -50,7 +50,7 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 
 ## How to play
 
-- Choose **Play** in the menu, then an easy, normal or hard computer, how much plastic you both start with, and how big the armies can get. The computer plays by the same rules as you, at every level
+- Choose **Play** in the menu, then one against one, two against two or everyone for themselves, with easy, normal or hard computers, how much plastic you both start with, and how big the armies can get. The computer plays by the same rules as you, at every level
 - Trucks collect plastic from the piles of toy bricks by themselves, and from the pools that broken soldiers melt into
 - Trucks build too: place a building and they come by themselves, fill up with plastic at your base, then squirt it onto the building until it is finished. Several buildings are built in the order you placed them
 - Build a barracks first, then make soldiers there. Grenadiers are best against crowds
