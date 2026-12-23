@@ -136,7 +136,7 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .said.nobody { color: var(--quiet); }
 #talk .row input { flex-grow: 1; width: auto; height: 30px; text-align: left; font-size: 16px; }
 #talk .row button { width: 90px; height: 30px; }
-#found { height: 186px; padding: 6px; display: flex; flex-direction: column; gap: 5px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+#found { height: 232px; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 5px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
 #found .mod { height: 38px; }
 #join { width: 560px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 #benchmark { width: 640px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -159,6 +159,12 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .seat .side { padding: 0 2px 0 14px; }
 .seat .team { width: 34px; height: 28px; padding: 0; }
 .row .pickone { flex-grow: 1; height: 30px; }
+.online input { width: 170px; height: 30px; text-align: left; font-size: 16px; }
+.online #title { width: 210px; }
+.online button { width: 92px; height: 30px; }
+.online .lamp { margin: 0 7px 0 0; }
+.pick.on { background: var(--button-on); color: #ffffff; }
+.pick.on:disabled { background: #5f5730; color: #c9c7a4; }
 .pickone.on { background: var(--button-on); }
 .pickone.on:disabled { background: #5f5730; color: #c9c7a4; }
 .address { height: 30px; padding: 4px 10px; font-size: 18px; color: var(--bright); background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }

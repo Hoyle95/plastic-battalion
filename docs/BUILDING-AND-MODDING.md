@@ -13,6 +13,18 @@ Then, in the game's folder:
 
     cargo run --release
 
+## Running your own online service
+
+The small program that introduces players to each other is here too. It needs one open UDP port, 24681, and keeps everything in memory only.
+
+    cargo run --release -p meet
+
+Add `--port` for another port, or `--no-relay` so it only makes introductions. Everyone who wants to use it adds this line to `settings.txt`, in the same folder as `keys.txt`:
+
+    server = your.address.example
+
+The names it refuses are in `crates/meet/blocked-names.txt`.
+
 ## Making a mod
 
 A mod changes how the screen looks, how it is laid out, or both. It can't change the battle or run programs.

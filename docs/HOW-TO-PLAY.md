@@ -57,18 +57,23 @@ Each truck is set to **Collect** or **Build**, and starts on Collect.
 
 ## Playing with friends
 
-Up to four people, on the same network, with the same version of the game.
+Up to four people, on the same network or over the internet, with the same version of the game.
 
 1. One of you chooses **Play**, then **Friend** in each place a friend will take. If Windows asks, let the game use private networks.
-2. The others choose **Join a friend** and pick the battle. If it isn't listed, type the address the host sees.
+2. **On the same network:** the others choose **Join a friend** and pick the battle. If it isn't listed, they type the address the host sees.
+   **Over the internet:** the host types a name for the lobby and presses **Go online**. The others choose **Join a friend**, then pick the lobby or type its name.
 3. Everyone picks a colour and a team, then presses **Ready**. The host starts the battle.
 
 The host sets the starting plastic and army size, and can fill other places with computers. If a friend leaves, a computer takes over their army.
 
-**Over the internet:** the host forwards TCP port 24680 on their router, and friends type the host's internet address.
+**Keeping it private:** give your lobby a password, or press **Listed** to change it to **Hidden**, so only people who know its name can join. Set these before you go online. People on your own network don't need the password.
+
+**Names:** offensive names are blocked, for players and lobbies.
+
+**How it connects:** our small online service introduces your computers, then they talk to each other directly. If a router blocks that, the battle goes through the service instead. It keeps lobby names and addresses only while they are needed, and never saves them.
 
 > [!WARNING]
-> Only play with people you trust. The game connects you directly, so you can see each other's address, and nothing you send is encrypted.
+> Only play with people you trust. The game connects you directly, so you can see each other's internet address. Nothing you send is encrypted, so don't use a lobby password you use anywhere else.
 
 ## Controls
 

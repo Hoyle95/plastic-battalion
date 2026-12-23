@@ -107,6 +107,22 @@ impl Link {
         self.side == 0
     }
 
+    pub fn door(&self) -> Option<&Door> {
+        self.door.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn relayed(&self) -> bool {
+        self.lines.iter().any(|l| l.1.relayed())
+    }
+
+    pub fn show(&self, server: &str, name: &str, password: &str, listed: bool) {
+        if let Some(door) = &self.door {
+            let places = self.table.seats.iter().filter(|s| s.who == FRIEND).count();
+            door.show(server, self.version, name, password, listed, self.table.people(), places);
+        }
+    }
+
     pub fn shared(&self) -> bool {
         !self.lines.is_empty()
     }
@@ -196,6 +212,9 @@ impl Link {
         if !playing {
             let places = table.seats.iter().filter(|s| s.who == FRIEND).count();
             door.answer(self.version, &name, table.people(), places);
+        }
+        if playing {
+            door.hush();
         }
         let Some((line, guest)) = door.knock(self.version, &name) else { return };
         match table.free().filter(|_| !playing) {
@@ -481,7 +500,11 @@ mod tests {
     }
 
     fn come(room: &mut Room, name: &str) -> Result<(), String> {
-        let to = format!("127.0.0.1:{}", room[0].0.door.as_ref().unwrap().port());
+        let to = net::tests::call(&format!("127.0.0.1:{}", room[0].0.door.as_ref().unwrap().port()));
+        arrive(room, name, to)
+    }
+
+    fn arrive(room: &mut Room, name: &str, to: net::Call) -> Result<(), String> {
         let name = name.to_string();
         let guest = std::thread::spawn(move || net::enter(&to, "1.0", &name));
         while !guest.is_finished() {
@@ -573,6 +596,38 @@ mod tests {
         room.remove(0);
         pump(&mut room);
         assert!(room.iter().all(|r| r.0.trouble.as_deref() == Some("The host has left")));
+    }
+
+    #[test]
+    fn friends_meet_by_name_even_behind_a_wall() {
+        for wall in [false, true] {
+            let middle = net::tests::middle();
+            middle.wall.store(wall, std::sync::atomic::Ordering::Relaxed);
+            let mut table = Table::new();
+            (1..3).for_each(|n| table.seat(n, FRIEND));
+            let mut room = vec![(Link::host(Door::at(0, 1, true).unwrap(), &table, "1.0"), table)];
+            room[0].0.show(&middle.at, "Friday", "secret", true);
+            let since = Instant::now();
+            while room[0].0.door().unwrap().online() != Some(net::Online::Up) {
+                assert!(since.elapsed() < Duration::from_secs(5));
+                pump(&mut room);
+            }
+            let call = |password: &str| net::Call { to: " friday ".into(), password: password.into(), server: middle.at.clone() };
+            assert!(arrive(&mut room, "Sam", call("wrong")).unwrap_err().contains("password"));
+            arrive(&mut room, "Sam", call("secret")).unwrap();
+            arrive(&mut room, "Alex", call("secret")).unwrap();
+            assert!(room.iter().all(|r| r.0.relayed() == wall));
+            room[0].0.begin(9);
+            for (link, table) in &mut room[1..] {
+                assert!((0..200).any(|_| {
+                    std::thread::sleep(Duration::from_millis(5));
+                    link.lobby(table).is_some()
+                }));
+            }
+            let heard = step(&mut room, 0..40, None);
+            assert!(room.iter().all(|r| r.0.trouble.is_none()) && heard.iter().all(|h| *h == heard[0]) && heard[0].len() == 3 * 38);
+            assert_eq!(arrive(&mut room, "Late", call("secret")).unwrap_err(), net::sorry(STARTED));
+        }
     }
 
     #[test]

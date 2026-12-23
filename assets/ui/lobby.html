@@ -34,8 +34,19 @@
       <button class="team pickone {team4}" enabled="used" action="lobby:team {n} 3">4</button>
     </div>
     <div class="message">{seats.say}</div>
+    <div class="row online" show="inviting">
+      <span class="small">Lobby</span>
+      <input id="title" value="{lobby.name}" placeholder="Lobby name" maxlength="24" enabled="lobby.edit" action="lobby:title"/>
+      <span class="small">Password</span>
+      <input value="{lobby.password}" placeholder="If you want one" maxlength="24" enabled="lobby.edit" action="lobby:password"/>
+      <button class="pick {lobby.listed}" enabled="lobby.edit" action="lobby:unlisted">{lobby.listing}</button>
+      <button class="pick {lobby.state}" action="lobby:online"><div class="lamp {lobby.state}"></div>{lobby.button}</button>
+    </div>
     <div class="row call" show="inviting">
-      <span>Friends choose Join a friend. If your battle isn't listed there, they type</span>
+      <span class="message {lobby.warn}">{lobby.says}</span>
+    </div>
+    <div class="row call" show="inviting">
+      <span class="small">Friends on your own network see your battle by itself, or type</span>
       <div class="address does">{friend.address}</div>
       <button action="lobby:copy">Copy</button>
     </div>
@@ -78,13 +89,15 @@
       <div class="stripes"></div>
       <button action="menu:back">×</button>
     </div>
-    <div class="message">Your friend chooses Play, then Friend. Battles on your network show up here</div>
+    <div class="message">Pick a battle on your network, or a lobby online</div>
     <div id="found">
-      <button repeat="found" class="mod" enabled="open" action="join:found {n}"><b class="does">{name}</b><span class="small">{detail}</span><span class="small">{address}</span></button>
+      <button repeat="found" class="mod" enabled="open" action="join:found {n}"><b class="does">{name}</b><span class="small">{detail}</span><span class="small">{where}</span></button>
       <div class="small" show="!found">Looking for battles...</div>
     </div>
-    <div class="message">Not in the list? Type the address your friend sees</div>
-    <input name="address" placeholder="Like 192.168.1.20" maxlength="60"/>
+    <div class="message bad" show="silent.online">The online service isn't answering, so only your own network is listed</div>
+    <div class="message">Not in the list? Type the lobby's name, or your friend's address</div>
+    <input name="address" placeholder="Lobby name" maxlength="60"/>
+    <input id="secret" name="password" placeholder="Password, if it has one" maxlength="24"/>
     <div class="message">{menu.message}</div>
     <div class="ends">
       <button action="menu:back">Back</button>

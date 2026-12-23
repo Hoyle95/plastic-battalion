@@ -23,6 +23,7 @@ mod renderer;
 mod scene;
 mod settings;
 mod sound;
+mod stream;
 mod table;
 mod window;
 mod wire;
@@ -72,6 +73,9 @@ struct Options {
     teams: Option<[u8; sim::ARMIES]>,
     host: Option<bool>,
     join: Option<String>,
+    server: Option<String>,
+    password: Option<String>,
+    lobby: Option<String>,
     keys: Option<String>,
     folder: Option<String>,
     graphics: Option<String>,
@@ -100,6 +104,9 @@ fn options() -> Options {
         teams: None,
         host: None,
         join: None,
+        server: None,
+        password: None,
+        lobby: None,
         keys: None,
         folder: None,
         graphics: None,
@@ -135,6 +142,9 @@ fn options() -> Options {
             "--host" => o.host = Some(false),
             "--host-private" => o.host = Some(true),
             "--join" => o.join = Some(next()),
+            "--server" => o.server = Some(next()),
+            "--password" => o.password = Some(next()),
+            "--lobby" => o.lobby = Some(next()),
             "--folder" => o.folder = Some(next()),
             "--graphics" => o.graphics = Some(next()),
             "--menu" => o.menu = Some(true),
@@ -229,16 +239,21 @@ fn run() -> Result<(), String> {
     let mut lobby = Lobby::Idle;
     let mut search: Option<net::Search> = None;
     let known = kept.as_ref().and_then(|p| std::fs::read_to_string(p.join("settings.txt")).ok());
-    menu.table.seats[0].name = known.and_then(|t| mods::setting(&t, "name").map(table::tidy)).unwrap_or_default();
+    menu.table.seats[0].name = known.as_ref().and_then(|t| mods::setting(t, "name").map(table::tidy)).unwrap_or_default();
+    menu.server = o.server.clone().or_else(|| known.as_ref().and_then(|t| mods::setting(t, "server").map(str::to_string))).unwrap_or(net::SERVER.into());
     if let Some(private) = o.host {
         menu.invite();
         menu.address = net::own_address();
         lobby = Lobby::Open(link::Link::host(net::Door::new(battle::SEED ^ std::process::id() as u64, private)?, &menu.table, VERSION));
     }
+    if let (Some(name), Lobby::Open(link)) = (&o.lobby, &lobby) {
+        (menu.lobby, menu.password) = (name.clone(), o.password.clone().unwrap_or_default());
+        link.show(&menu.server, name, &menu.password, true);
+    }
     if let Some(to) = &o.join {
         (menu.page, menu.waiting) = (Page::Join, true);
         menu.message = "Joining...".into();
-        lobby = Lobby::Joining(net::join(to, VERSION, &menu.table.seats[0].name));
+        lobby = Lobby::Joining(net::join(net::Call { to: to.clone(), password: o.password.clone().unwrap_or_default(), server: menu.server.clone() }, VERSION, &menu.table.seats[0].name));
     }
     let mut effects = effects::Effects::new(&scene.obstacles);
     let mut command = Command::default();
@@ -291,7 +306,20 @@ fn run() -> Result<(), String> {
                 menu.write(&value);
                 continue;
             }
+            if name == "lobby:title" {
+                menu.lobby = meet::tidy(&value, meet::LONGEST_LOBBY);
+                menu.message = if meet::decent(&menu.lobby) { "" } else { menu::UNFIT }.into();
+                continue;
+            }
+            if name == "lobby:password" {
+                menu.password = meet::tidy(&value, meet::LONGEST_PASSWORD);
+                continue;
+            }
             if name == "lobby:name" {
+                menu.message = if meet::decent(&value) { "" } else { menu::UNFIT }.into();
+                if !menu.message.is_empty() {
+                    continue;
+                }
                 let new = table::tidy(&value);
                 if let Some(path) = &kept {
                     let _ = mods::remember(&path.join("settings.txt"), "name", &new);
@@ -335,10 +363,20 @@ fn run() -> Result<(), String> {
                     Err(e) => (menu.address, menu.message) = ("-".into(), e),
                 }
             }
-            Some(Choice::Join(to)) => lobby = Lobby::Joining(net::join(to, VERSION, &menu.table.seats[0].name)),
+            Some(Choice::Join(to)) => lobby = Lobby::Joining(net::join(to.clone(), VERSION, &menu.table.seats[0].name)),
             Some(Choice::Ask(ask)) => {
                 if let Lobby::Open(link) = &mut lobby {
                     link.ask(ask.clone());
+                }
+            }
+            Some(Choice::Online(on)) => {
+                if let Lobby::Open(link) = &lobby {
+                    log::note(if *on { "Lobby goes online" } else { "Lobby goes offline" });
+                    match link.door() {
+                        Some(_) if *on => link.show(&menu.server, &menu.lobby, &menu.password, !menu.unlisted),
+                        Some(door) => door.hide(),
+                        None => {}
+                    }
                 }
             }
             Some(Choice::Volume(steps)) => sound.change(*steps),
@@ -415,7 +453,7 @@ fn run() -> Result<(), String> {
             }
             Lobby::Joining(answer) => match answer.try_recv() {
                 Ok(Ok((line, table, seat))) => {
-                    log::note("Joined a lobby");
+                    log::note(if line.relayed() { "Joined a lobby through the online service" } else { "Joined a lobby directly" });
                     menu.visit(table.clone(), seat);
                     lobby = Lobby::Open(link::Link::guest(line, table, seat, VERSION));
                 }
@@ -429,9 +467,11 @@ fn run() -> Result<(), String> {
             },
         }
         menu.waiting = matches!(lobby, Lobby::Joining(_));
+        menu.online = if let Lobby::Open(link) = &lobby { link.door().and_then(net::Door::online) } else { None };
         if menu.page == Page::Join && benchmark.is_none() {
-            let search = search.get_or_insert_with(net::Search::new);
+            let search = search.get_or_insert_with(|| net::Search::new(&menu.server));
             search.look(VERSION);
+            menu.silent = search.silent;
             if menu.found != search.found {
                 menu.found.clone_from(&search.found);
             }

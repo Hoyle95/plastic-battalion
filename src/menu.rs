@@ -2,12 +2,14 @@ use crate::colors::{Colors, NAMES, TITLES};
 use crate::keys::Keys;
 use crate::link::Said;
 use crate::mods::Mods;
-use crate::net::Found;
+use crate::net::{Call, Found, Online};
 use crate::panel::Screen;
 use crate::table::{Ask, FRIEND, LONGEST_CHAT, MODES, MOST, PLASTIC, Table};
 use crate::window::{Input, copy};
 use sim::{ARMIES, Start};
 use ui::{Hit, Values};
+
+pub const UNFIT: &str = "That name can't be used. Choose a different one";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -25,7 +27,8 @@ pub enum Choice {
     Restart,
     Pause,
     Host,
-    Join(String),
+    Join(Call),
+    Online(bool),
     Ask(Ask),
     Say,
     Measure,
@@ -50,7 +53,13 @@ pub struct Menu {
     pub table: Table,
     pub side: usize,
     pub found: Vec<Found>,
+    pub silent: bool,
     pub draft: String,
+    pub lobby: String,
+    pub password: String,
+    pub unlisted: bool,
+    pub online: Option<Online>,
+    pub server: String,
     fresh: bool,
 }
 
@@ -74,7 +83,13 @@ impl Menu {
             table: Table::new(),
             side: 0,
             found: Vec::new(),
+            silent: false,
             draft: String::new(),
+            lobby: String::new(),
+            password: String::new(),
+            unlisted: false,
+            online: None,
+            server: String::new(),
             fresh: false,
         }
     }
@@ -140,6 +155,28 @@ impl Menu {
         }
     }
 
+    fn go_online(&mut self) -> Option<Choice> {
+        if self.online.is_some_and(|o| !matches!(o, Online::Refused(_))) {
+            return Some(Choice::Online(false));
+        }
+        self.message = match self.lobby.as_str() {
+            "" => "Type a name for your lobby first",
+            name if !meet::decent(name) => UNFIT,
+            _ => "",
+        }.into();
+        self.message.is_empty().then_some(Choice::Online(true))
+    }
+
+    fn call(&mut self, to: &str, locked: bool, screen: &Screen) -> Option<Choice> {
+        let password = screen.ui.values.field("password").trim().to_string();
+        if locked && password.is_empty() {
+            self.message = "That lobby has a password. Type it below, then choose the lobby again".into();
+            return None;
+        }
+        self.message = "Joining...".into();
+        Some(Choice::Join(Call { to: to.to_string(), password, server: self.server.clone() }))
+    }
+
     fn host_pick(&mut self, name: &str, mut pick: impl FnMut(usize) -> usize) -> Option<Choice> {
         let before = self.table.inviting();
         match name {
@@ -153,6 +190,8 @@ impl Menu {
             "lobby:color" => self.table.paint(pick(ARMIES)),
             "lobby:mode" => self.table.arrange(pick(MODES.len())),
             "lobby:plastic" => (self.table.plastic, _) = (pick(PLASTIC.len()), self.table.unready()),
+            "lobby:online" if self.table.inviting() => return self.go_online(),
+            "lobby:unlisted" if self.online.is_none_or(|o| matches!(o, Online::Refused(_))) => self.unlisted = !self.unlisted,
             "lobby:most" => (self.table.most, _) = (pick(MOST.len()), self.table.unready()),
             _ => return None,
         }
@@ -202,9 +241,8 @@ impl Menu {
                 }
                 "join:go" => join = true,
                 "join:found" if self.page == Page::Join => {
-                    if let Some(to) = self.found.get(pick(usize::MAX)).filter(|f| f.same && f.people < f.places).filter(|_| !self.waiting) {
-                        self.message = "Joining...".into();
-                        choice = Some(Choice::Join(to.address.clone()));
+                    if let Some(to) = self.found.get(pick(usize::MAX)).filter(|f| f.same && f.people < f.places).filter(|_| !self.waiting).cloned() {
+                        choice = self.call(&to.address, to.locked, screen);
                     }
                 }
                 "benchmark:run" => choice = Some(Choice::Measure),
@@ -232,10 +270,9 @@ impl Menu {
         if join && choice.is_none() && self.page == Page::Join && !self.waiting {
             let to = screen.ui.values.field("address").trim().to_string();
             if to.is_empty() {
-                self.message = "Type your friend's address first, or choose a battle above".into();
+                self.message = "Type the lobby's name first, or choose one above".into();
             } else {
-                self.message = "Joining...".into();
-                choice = Some(Choice::Join(to));
+                choice = self.call(&to, false, screen);
             }
         }
         *input = Input {
@@ -330,10 +367,15 @@ impl Menu {
                 (_, false) => "Full".to_string(),
                 _ => format!("{} of {} here", f.people, f.places),
             }));
-            values.put("found", n, "address", format_args!("{}", f.address));
+            values.put("found", n, "where", format_args!("{}", match (f.far, f.locked) {
+                (false, _) => "On your network",
+                (true, false) => "Online",
+                (true, true) => "Online, needs a password",
+            }));
             values.put("found", n, "open", format_args!("{}", yes(f.same && f.people < f.places && !self.waiting)));
         }
         values.flag("found", !self.found.is_empty());
+        values.flag("silent.online", self.silent);
         let mut list = |list: &str, chosen: usize, names: &mut dyn Iterator<Item = String>| {
             let names: Vec<String> = names.collect();
             values.rows(list, names.len());
@@ -362,6 +404,24 @@ impl Menu {
         values.flag("wide", self.start().armies().any(|a| a > 1));
         values.set("chat.draft", format_args!("{}", self.draft));
         values.set("friend.address", format_args!("{}", self.address));
+        let refused = matches!(self.online, Some(Online::Refused(_)));
+        let shown = self.online.is_some() && !refused;
+        values.set("lobby.name", format_args!("{}", self.lobby));
+        values.set("lobby.password", format_args!("{}", self.password));
+        values.flag("lobby.edit", !shown);
+        values.set("lobby.listed", format_args!("{}", if self.unlisted { "" } else { "on" }));
+        values.set("lobby.listing", format_args!("{}", if self.unlisted { "Hidden" } else { "Listed" }));
+        values.set("lobby.state", format_args!("{}", if shown { "on" } else { "" }));
+        values.set("lobby.button", format_args!("{}", if shown { "Online" } else { "Go online" }));
+        values.set("lobby.warn", format_args!("{}", if refused || self.online == Some(Online::Silent) { "bad" } else { "" }));
+        values.set("lobby.says", format_args!("{}", match self.online {
+            None => "To play over the internet, name your lobby and go online. People who join can see your internet address",
+            Some(Online::Asking) => "Going online...",
+            Some(Online::Up) if self.unlisted => "Online and hidden. Friends choose Join a friend, then type the lobby's name",
+            Some(Online::Up) => "Online. Friends choose Join a friend, then pick your lobby or type its name",
+            Some(Online::Silent) => "The online service isn't answering. Still trying. Your own network still works",
+            Some(Online::Refused(why)) => why,
+        }));
         values.set("menu.message", format_args!("{}", self.message));
         values.set("seats.say", format_args!("{}", match (host, table.opposed()) {
             (false, _) if own => "You are ready. The host starts the battle when everyone is",

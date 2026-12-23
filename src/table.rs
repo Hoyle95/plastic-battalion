@@ -35,9 +35,7 @@ pub enum Ask {
 }
 
 pub fn tidy(text: &str) -> String {
-    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let kept: String = words.chars().filter(|c| c.is_ascii_graphic() || *c == ' ' || c.is_alphanumeric()).take(LONGEST_NAME).collect();
-    kept.trim().to_string()
+    meet::proper(text, LONGEST_NAME)
 }
 
 impl Table {
@@ -185,6 +183,8 @@ mod tests {
         table.paint(0);
         assert_eq!(table.colors(), [2, 1, 0, 3]);
         assert_eq!(table.title(3), "Player 4");
+        table.ask(1, Ask::Name("Hitler".into()));
+        assert_eq!(table.title(1), "Player 2");
     }
 
     #[test]
