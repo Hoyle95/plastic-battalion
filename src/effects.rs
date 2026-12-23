@@ -305,10 +305,10 @@ impl Effects {
             let whole = if s.make != Make::Tower && s.level > 1 { ANNEX_TALL } else { high };
             let broken = |cut: u32| if stage > 0 && cut == 0 { ((whole + 0.5) * 100.0) as u32 } else { cut };
             let (height, taller) = (broken(height), if s.level > 1 { broken(taller) } else { taller });
-            let mark = if picked == Some(n as u16) { 2 } else { 0 } | stage << 2 | (((half[0] + half[1]) * 0.5) as u32).min(15) << 4;
+            let mark = if picked == Some(n as u16) { 2 } else { 0 } | stage << 2 | if s.make == Make::Tower { 15 } else { (((half[0] + half[1]) * 0.5) as u32).min(14) } << 4;
             if self.chance().abs() < SMOKE[stage as usize] * dt {
                 let side = [self.chance(), self.chance()].map(|v| if v < 0.0 { -0.5 } else { 0.5 });
-                let at = vec3(real(s.at[0]) + side[0] * half[0], high * (0.95 - 0.2 * stage as f32), real(s.at[1]) + side[1] * half[1]);
+                let at = vec3(real(s.at[0]) + side[0] * half[0], if s.make == Make::Tower { UP_THERE + 1.2 } else { high * (0.95 - 0.2 * stage as f32) }, real(s.at[1]) + side[1] * half[1]);
                 let (drift, wide, life) = (self.scatter(1.6), 1.1 + 0.4 * self.chance(), 1.7 + 0.5 * self.chance());
                 self.puff(at, vec3(3.0, 9.0, 1.0) + drift, wide, life, if stage == 3 { 1.0 } else { 0.0 }, vec3(0.05, 0.05, 0.05));
             }

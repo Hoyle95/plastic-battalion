@@ -240,7 +240,8 @@ uint damage(Instance i)
 float broken(Instance i, float2 at)
 {
     uint stage = damage(i);
-    float side = float(i.kind >> 12 & 15);
+    bool tower = (i.kind >> 12 & 15) == 15;
+    float side = tower ? 3.5 : float(i.kind >> 12 & 15);
     float tall = float(i.kind >> 16) * 0.01;
     float seed = hash(i.position.xz);
     uint bites = stage == 1 ? 1 : stage == 2 ? 2 : 4;
@@ -255,7 +256,9 @@ float broken(Instance i, float2 at)
         top = min(top, floor_at + max(length(at - center) - reach, 0.0) * 3.2);
     }
     float rough = (value_noise(float3(at * 1.1, seed * 40.0)) - 0.5) * 1.3 + (value_noise(float3(at * 2.7, seed * 90.0)) - 0.5) * 0.3;
-    return max(top + rough, 0.5);
+    if (tower && stage == 3)
+        top = lerp(5.0, 7.7, smoothstep(1.7, 2.5, length(at)));
+    return max(top + rough, tower ? 6.4 : 0.5);
 }
 
 float3 mould(Instance i, float3 local)
