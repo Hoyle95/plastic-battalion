@@ -1,3 +1,4 @@
+use crate::log;
 use crate::camera::{Camera, FOV};
 use crate::gpu::{Arena, Buffer, Gpu, Image, ImageInfo, Result, vk_error};
 use crate::battle::Battle;
@@ -226,8 +227,9 @@ struct Raster<'a> {
     cull: vk::CullModeFlags,
 }
 
-fn raster(gpu: &Gpu, layout: vk::PipelineLayout, r: &Raster) -> Result<vk::Pipeline> {
+fn raster(gpu: &Gpu, layout: vk::PipelineLayout, name: &str, r: &Raster) -> Result<vk::Pipeline> {
     unsafe {
+        log::note(&format!("Making {name}"));
         let vertex = gpu.shader(r.vertex)?;
         let fragment = r.fragment.map(|f| gpu.shader(f)).transpose()?;
         let mut stages = vec![vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vertex).name(c"main")];
@@ -285,8 +287,9 @@ fn raster(gpu: &Gpu, layout: vk::PipelineLayout, r: &Raster) -> Result<vk::Pipel
     }
 }
 
-fn compute(gpu: &Gpu, layout: vk::PipelineLayout, code: &[u8]) -> Result<vk::Pipeline> {
+fn compute(gpu: &Gpu, layout: vk::PipelineLayout, name: &str, code: &[u8]) -> Result<vk::Pipeline> {
     unsafe {
+        log::note(&format!("Making {name}"));
         let module = gpu.shader(code)?;
         let stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(module).name(c"main");
         let info = vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout);
@@ -345,21 +348,21 @@ impl Pipelines {
         let ui = Raster { vertex: spirv!("ui_vs"), fragment: Some(spirv!("ui_fs")), blend: true, ..last };
         Ok(Pipelines {
             layout,
-            cull: compute(gpu, layout, spirv!("cull"))?,
-            shadow: raster(gpu, layout, &shadow)?,
-            depth: raster(gpu, layout, &depth)?,
-            scene: raster(gpu, layout, &scene)?,
-            sky: raster(gpu, layout, &sky)?,
-            ring: raster(gpu, layout, &ring)?,
-            spark: raster(gpu, layout, &spark)?,
-            last: raster(gpu, layout, &last)?,
-            ui: raster(gpu, layout, &ui)?,
-            wood: compute(gpu, layout, spirv!("wood"))?,
-            ao: compute(gpu, layout, spirv!("ao"))?,
-            ao_blur: compute(gpu, layout, spirv!("ao_blur"))?,
-            halve: compute(gpu, layout, spirv!("halve"))?,
-            bloom_down: compute(gpu, layout, spirv!("bloom_down"))?,
-            bloom_up: compute(gpu, layout, spirv!("bloom_up"))?,
+            cull: compute(gpu, layout, "cull", spirv!("cull"))?,
+            shadow: raster(gpu, layout, "shadow", &shadow)?,
+            depth: raster(gpu, layout, "depth", &depth)?,
+            scene: raster(gpu, layout, "scene", &scene)?,
+            sky: raster(gpu, layout, "sky", &sky)?,
+            ring: raster(gpu, layout, "ring", &ring)?,
+            spark: raster(gpu, layout, "spark", &spark)?,
+            last: raster(gpu, layout, "last", &last)?,
+            ui: raster(gpu, layout, "ui", &ui)?,
+            wood: compute(gpu, layout, "wood", spirv!("wood"))?,
+            ao: compute(gpu, layout, "ao", spirv!("ao"))?,
+            ao_blur: compute(gpu, layout, "ao_blur", spirv!("ao_blur"))?,
+            halve: compute(gpu, layout, "halve", spirv!("halve"))?,
+            bloom_down: compute(gpu, layout, "bloom_down", spirv!("bloom_down"))?,
+            bloom_up: compute(gpu, layout, "bloom_up", spirv!("bloom_up"))?,
         })
     }
 
@@ -678,6 +681,7 @@ impl Renderer {
     }
 
     fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        log::note(&format!("Picture size {width}x{height}"));
         unsafe {
             let gpu = &self.gpu;
             gpu.device.device_wait_idle().map_err(vk_error)?;

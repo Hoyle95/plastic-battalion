@@ -251,6 +251,7 @@ impl Sound {
                     sound.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Some(feed), Arc::as_ptr(&mixer) as *mut _);
                 }
                 if sound.stream.is_null() {
+                    crate::log::note("No sound device could be opened");
                     return sound;
                 }
                 SDL_ResumeAudioStreamDevice(sound.stream);

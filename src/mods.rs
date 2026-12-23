@@ -290,6 +290,10 @@ impl Mods {
         }
     }
 
+    pub fn count(&self) -> usize {
+        self.list.len()
+    }
+
     pub fn news(&mut self) -> Option<String> {
         std::mem::take(&mut self.fresh).then(|| self.problems.iter().take(8).map(|p| short(p, 110)).collect::<Vec<_>>().join("\n"))
     }
