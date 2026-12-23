@@ -32,6 +32,7 @@ pub enum Deed {
     Benchmark,
     Full,
     Screenshot,
+    Plain,
 }
 
 pub struct Entry {
@@ -46,7 +47,7 @@ const fn entry(deed: Deed, name: &'static str, label: &'static str, tab: usize, 
     Entry { deed, name, label, tab, usual }
 }
 
-pub const COUNT: usize = 39;
+pub const COUNT: usize = 40;
 pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Up, "camera:up", "Move up", 0, "W, Up"),
     entry(Deed::Down, "camera:down", "Move down", 0, "S, Down"),
@@ -87,6 +88,7 @@ pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Benchmark, "screen:benchmark", "Benchmark", 4, "F3"),
     entry(Deed::Full, "screen:full", "Full screen", 4, "F11"),
     entry(Deed::Screenshot, "screen:screenshot", "Screenshot", 4, "F12"),
+    entry(Deed::Plain, "screen:built-in", "Built-in look, no mod", 4, "F4"),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -244,8 +246,7 @@ impl Keys {
 
     pub fn save(&self) -> Result<(), String> {
         let Some(path) = &self.path else { return Ok(()) };
-        let fresh: &Path = &path.with_extension("tmp");
-        std::fs::write(fresh, self.write()).and_then(|_| std::fs::rename(fresh, path)).map_err(|e| format!("The keys could not be saved: {e}"))
+        keep(path, &self.write()).map_err(|e| format!("The keys could not be saved: {e}"))
     }
 
     pub fn refresh(&mut self) {
@@ -326,6 +327,11 @@ impl Keys {
     }
 }
 
+pub fn keep(path: &Path, text: &str) -> std::io::Result<()> {
+    let fresh = path.with_extension("tmp");
+    std::fs::write(&fresh, text).and_then(|_| std::fs::rename(&fresh, path))
+}
+
 pub fn place() -> Option<PathBuf> {
     unsafe {
         let raw = SDL_GetPrefPath(std::ptr::null(), c"Plastic Battalion".as_ptr());
@@ -334,7 +340,7 @@ pub fn place() -> Option<PathBuf> {
         }
         let path = text(raw);
         SDL_free(raw.cast());
-        Some(Path::new(&path).join("keys.txt"))
+        Some(PathBuf::from(path))
     }
 }
 

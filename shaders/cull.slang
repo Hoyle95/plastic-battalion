@@ -1,8 +1,11 @@
 #include "common.slang"
 
-static const uint FIGURES = 17;
+static const uint FIGURES = 28;
 static const uint TRUCK = 8;
-static const uint SHARD = 10;
+static const uint SHARD = 9;
+static const uint HOSE = 15;
+static const uint POOL = 18;
+static const uint BRICK = 21;
 static const uint LEVELS = 4;
 static const uint BUCKET = 16384;
 static const uint FALLEN = 15;
@@ -26,7 +29,7 @@ void sort(uint slot, uint figure, float3 middle, float radius)
 {
     Globals* g = push.globals;
     Draw* draws = (Draw*)push.list;
-    uint* lists = (uint*)(push.list + 1024);
+    uint* lists = (uint*)(push.list + 2048);
     float3 to = middle - g.eye;
     float along = dot(to, g.forward);
     float3 right = normalize(g.right);
@@ -35,9 +38,13 @@ void sort(uint slot, uint figure, float3 middle, float radius)
         && abs(dot(to, right)) < along * g.side_slope + radius * sqrt(1.0 + g.side_slope * g.side_slope)
         && abs(dot(to, up)) < along * g.up_slope + radius * sqrt(1.0 + g.up_slope * g.up_slope);
     float size = g.resolution.y / (max(length(to), 1.0) * g.up_slope);
-    if (figure > SHARD)
+    if (figure > SHARD && figure < HOSE)
         size *= 2.6;
-    uint level = size > 170.0 ? 0 : size > 62.0 ? 1 : size > 26.0 ? 2 : 3;
+    if (figure == POOL || figure >= BRICK)
+        size *= radius * 0.5;
+    else if (figure >= HOSE)
+        size *= 0.5;
+    uint level = size > 85.0 ? 0 : size > 30.0 ? 1 : size > 11.0 ? 2 : 3;
     if (seen)
     {
         uint bucket = figure * LEVELS + level;
@@ -67,7 +74,9 @@ void piece(uint id)
     item.kind = (item.kind >> 8 & 3) | (item.kind & 0xffff0000) | (figure > SHARD ? 24 : 8);
     uint slot = push.globals.prop_count + BUCKET + id;
     push.instances[slot] = item;
-    if (figure > SHARD)
+    if (figure >= HOSE)
+        sort(slot, figure, item.position, figure == POOL ? item.scale * 1.2 : figure >= BRICK ? item.scale * 2.1 : 1.8);
+    else if (figure > SHARD)
         sort(slot, figure, item.position + float3(0, 5, 0), 12.0);
     else
         sort(slot, figure, item.position + rotate(item.rotation, float3(0, 3, 0)), 3.4);

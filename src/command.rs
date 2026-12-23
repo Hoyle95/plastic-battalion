@@ -18,6 +18,7 @@ pub struct Command {
     site: Option<u16>,
     placing: Option<Make>,
     mapping: bool,
+    nag: f32,
 }
 
 fn fixed(v: f32) -> i32 {
@@ -49,6 +50,14 @@ impl Command {
 
     pub fn placing(&self) -> Option<Make> {
         self.placing
+    }
+
+    pub fn nagging(&self) -> bool {
+        self.nag > 0.0
+    }
+
+    fn trucks(battle: &Battle) -> Vec<u16> {
+        battle.picked().into_iter().filter(|&u| battle.truck(u as usize)).collect()
     }
 
     pub fn escape(&mut self) -> bool {
@@ -84,8 +93,12 @@ impl Command {
         }
         if let Some(n) = input.menu {
             let make = MENU[n].0;
-            self.placing = if self.placing == Some(make) { None } else { Some(make) };
-            self.site = None;
+            let ready = !Self::trucks(battle).is_empty();
+            self.nag = if ready { 0.0 } else { 4.0 };
+            self.placing = if self.placing == Some(make) || !ready { None } else { Some(make) };
+        }
+        if self.placing.is_some() && Self::trucks(battle).is_empty() {
+            self.placing = None;
         }
         for _ in 0..if input.shift { 5 } else { 1 } {
             let Some(site) = self.site else { break };
@@ -103,7 +116,7 @@ impl Command {
                 Press::Table => {
                     if let Some(make) = self.placing {
                         if let Some((_, [x, z], true)) = self.ghost(camera, aspect, battle, scenery) {
-                            battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Build { make: make as u8, x: fixed(x), z: fixed(z) } });
+                            battle.order(Order { army: battle.side, units: Self::trucks(battle), act: Act::Build { make: make as u8, x: fixed(x), z: fixed(z) } });
                             if !input.shift {
                                 self.placing = None;
                             }
@@ -167,6 +180,7 @@ impl Command {
     }
 
     pub fn update(&mut self, input: &mut Input, screen: &mut Screen, camera: &mut Camera, size: (u32, u32), battle: &mut Battle, scenery: &[Obstacle], dt: f32) {
+        self.nag -= dt;
         self.manage(input, screen, size, camera, battle, scenery);
         let (camera, aspect) = (&*camera, size.0 as f32 / size.1 as f32);
         if let Some((_, age, _)) = &mut self.marker {
@@ -248,6 +262,13 @@ impl Command {
             let hunt = foe.is_some() || fort.is_some() || input.hunt;
             let (mut trucks, mut soldiers): (Vec<u16>, Vec<u16>) = battle.picked().into_iter().partition(|&u| battle.truck(u as usize));
             let army = battle.side;
+            let half = self.building(at, camera, aspect, battle).filter(|&n| {
+                let s = &battle.board.sites[n as usize];
+                table && s.army == army && s.unfinished()
+            });
+            if let Some(site) = half.filter(|_| !trucks.is_empty()) {
+                battle.order(Order { army, units: std::mem::take(&mut trucks), act: Act::Work { site } });
+            }
             if let Some(pile) = self.haul(at, camera, aspect, battle).filter(|_| table && !trucks.is_empty()) {
                 battle.order(Order { army, units: std::mem::take(&mut trucks), act: Act::Gather { pile } });
             }
@@ -291,9 +312,9 @@ impl Command {
 
     fn alike(&self, at: [f32; 2], camera: &Camera, aspect: f32, battle: &mut Battle) {
         let Some(u) = self.under(battle.side, at, camera, aspect, battle) else { return };
-        let figure = battle.units[u as usize].figure & 15 & !(battle.truck(u as usize) as u8);
+        let figure = battle.units[u as usize].figure & 15;
         let mut found = Self::seen(camera, aspect, battle, |p| (0..2).all(|i| (0.0..=1.0).contains(&p[i])));
-        found.retain(|&i| battle.units[i as usize].figure & 15 & !(battle.truck(i as usize) as u8) == figure);
+        found.retain(|&i| battle.units[i as usize].figure & 15 == figure);
         battle.choose(&found, false);
     }
 }

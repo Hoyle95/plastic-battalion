@@ -40,6 +40,7 @@ pub struct Input {
     pub enter: bool,
     pub keys: bool,
     pub key: Option<Bind>,
+    pub plain: bool,
 }
 
 impl Input {
@@ -63,6 +64,7 @@ impl Input {
             Deed::Benchmark => self.benchmark = true,
             Deed::Full => self.fullscreen = true,
             Deed::Screenshot => self.screenshot = true,
+            Deed::Plain => self.plain = true,
         }
     }
 }

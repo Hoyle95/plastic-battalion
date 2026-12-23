@@ -7,7 +7,7 @@ use std::time::Duration;
 
 pub const PORT: u16 = 24680;
 pub const DELAY: u32 = 3;
-const HELLO: &[u8; 8] = b"PLASTIC2";
+const HELLO: &[u8; 8] = b"PLASTIC3";
 const LARGEST: usize = 1 << 20;
 const MOST_ORDERS: usize = 64;
 const PATIENCE: Duration = Duration::from_secs(8);
@@ -42,6 +42,7 @@ pub fn encode(turn: &Turn) -> Vec<u8> {
             Act::Cancel { site } => (5, 0, 0, site),
             Act::Rally { site, x, z } => (6, x, z, site),
             Act::Gather { pile } => (7, 0, 0, pile),
+            Act::Work { site } => (8, 0, 0, site),
         };
         out.push(kind);
         out.extend(x.to_le_bytes());
@@ -91,6 +92,7 @@ pub fn decode(data: &[u8], army: u8) -> Option<Turn> {
             5 => Act::Cancel { site: what },
             6 => Act::Rally { site: what, x, z },
             7 => Act::Gather { pile: what },
+            8 => Act::Work { site: what },
             _ => return None,
         };
         let size = u16::from_le_bytes(r.take()?) as usize;
@@ -315,6 +317,7 @@ mod tests {
             Order { army: 1, units: vec![], act: Act::Cancel { site: 5 } },
             Order { army: 1, units: vec![], act: Act::Rally { site: 6, x: 1, z: -2 } },
             Order { army: 1, units: vec![3], act: Act::Gather { pile: 7 } },
+            Order { army: 1, units: vec![3, 4], act: Act::Work { site: 8 } },
         ];
         Turn { tick: 9, check: Some((6, 0xDEAD_BEEF_0123)), orders }
     }
@@ -323,7 +326,7 @@ mod tests {
     fn turns_survive_the_trip() {
         let data = encode(&sample());
         let turn = decode(&data[4..], 1).unwrap();
-        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 7));
+        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 8));
         assert_eq!(encode(&turn), data);
     }
 

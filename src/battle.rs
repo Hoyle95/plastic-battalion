@@ -186,7 +186,7 @@ impl Battle {
     }
 
     pub fn truck(&self, i: usize) -> bool {
-        matches!(self.units[i].figure & 15, 8 | 9) && self.units[i].figure != FALLEN
+        self.units[i].figure & 15 == 8 && self.units[i].figure != FALLEN
     }
 
     pub fn winner(&self) -> Option<u8> {

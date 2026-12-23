@@ -9,6 +9,9 @@ use ui::{Hit, Quad, Ui, Values};
 
 pub const MENU: [(Make, &str); 4] = [(Make::Barracks, "build:barracks"), (Make::Depot, "build:depot"), (Make::Tower, "build:tower"), (Make::Quarters, "build:headquarters")];
 pub const MAX_QUADS: usize = 8192;
+pub const LAYOUT: &str = include_str!("../assets/ui/screen.html");
+pub const STYLE: &str = include_str!("../assets/ui/screen.css");
+const MENUS: &str = include_str!("../assets/ui/menu.html");
 const HEIGHTS: [f32; 4] = [13.0, 6.0, 7.5, 13.5];
 
 pub enum Press {
@@ -26,9 +29,37 @@ pub struct Screen {
 
 impl Screen {
     pub fn new() -> Result<Screen, String> {
-        let mut ui = Ui::new(Font::read(include_bytes!("../assets/ui/font.bin")));
-        ui.load(include_str!("../assets/ui/screen.html"), include_str!("../assets/ui/screen.css")).map_err(|p| format!("screen.html, line {}: {}", p.line, p.says))?;
-        Ok(Screen { ui, under: Vec::with_capacity(256), over: Vec::with_capacity(2048), cost: 0.0 })
+        let ui = Ui::new(Font::read(include_bytes!("../assets/ui/font.bin")));
+        let mut screen = Screen { ui, under: Vec::with_capacity(256), over: Vec::with_capacity(2048), cost: 0.0 };
+        match screen.wear(None, None).first() {
+            Some(problem) => Err(problem.clone()),
+            None => Ok(screen),
+        }
+    }
+
+    pub fn wear(&mut self, layout: Option<&str>, style: Option<&str>) -> Vec<String> {
+        let mut says = Vec::new();
+        let mut body = LAYOUT;
+        if let Some(text) = layout {
+            let mut small = Vec::new();
+            match ui::markup::parse(text, &mut small) {
+                Ok(_) => body = text,
+                Err(p) => small.push(p),
+            }
+            says.extend(small.iter().map(|p| format!("screen.html, line {}: {}", p.line, p.says)));
+        }
+        let looks = format!("{STYLE}\n{}", style.unwrap_or(""));
+        let own = STYLE.matches('\n').count() + 1;
+        let mut small = Vec::new();
+        ui::css::parse(&looks, &mut small);
+        says.extend(small.iter().map(|p| match p.line.checked_sub(own) {
+            Some(line) if line > 0 => format!("screen.css, line {line}: {}", p.says),
+            _ => format!("the built-in screen.css, line {}: {}", p.line, p.says),
+        }));
+        if let Err(p) = self.ui.load(&format!("{body}\n{MENUS}"), &looks) {
+            says.push(format!("menu.html, line {}: {}", p.line, p.says));
+        }
+        says
     }
 
     pub fn press(&mut self, at: [f32; 2], size: (u32, u32)) -> Press {
@@ -149,8 +180,10 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     values.set("site.state", format_args!("{}", if (health as i64) * 100 > most as i64 * 35 { "" } else { "low" }));
     say(values, battle, command);
 
+    let trucks = battle.picked().iter().filter(|&&u| battle.truck(u as usize)).count();
+    let open = site.is_some_and(|s| s.unfinished());
     let trains = site.and_then(|s| s.make.trains().filter(|_| s.ready()));
-    values.rows("commands", site.map_or(MENU.len(), |s| trains.is_some() as usize * (1 + (s.queue > 0) as usize)));
+    values.rows("commands", site.map_or(if trucks > 0 { MENU.len() } else { 0 }, |s| open as usize + trains.is_some() as usize * (1 + (s.queue > 0) as usize)));
     let mut count = 0;
     let mut put = |action: &str, key: &str, name: &str, detail: std::fmt::Arguments, able: bool, on: bool| {
         values.put("commands", count, "action", format_args!("{action}"));
@@ -164,6 +197,9 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     let plastic = board.plastic[side];
     match site {
         Some(site) => {
+            if open {
+                put("cancel", keys.first(Deed::Undo), "Cancel", format_args!("{} plastic back", site.paid), true, false);
+            }
             if let Some(kind) = trains {
                 let able = plastic >= kind.cost() && (site.queue as usize) < sim::QUEUE;
                 put("train", keys.first(Deed::Train), if kind == sim::Kind::Truck { "Truck" } else { "Soldier" }, format_args!("{} plastic", kind.cost()), able, false);
@@ -172,6 +208,7 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
                 }
             }
         }
+        None if trucks == 0 => {}
         None => {
             for (n, (make, action)) in MENU.into_iter().enumerate() {
                 let plan = make.plan();
@@ -191,11 +228,18 @@ fn say(values: &mut Values, battle: &Battle, command: &Command) {
         };
     }
     if let Some(make) = command.placing() {
-        return values.set("message", format_args!("Click near your base to build a {}. Esc to stop", make.plan().name));
+        return values.set("message", format_args!("Click near your base to place the {}. Esc to stop", make.plan().name));
     }
     if let Some(site) = command.site(battle) {
         let more = match site.make {
-            _ if !site.ready() => "Being built",
+            _ if site.unfinished() => {
+                let (paid, cost) = (site.paid, site.make.plan().cost);
+                return match battle.board.hoses.iter().filter(|h| h.work == command.picked_site()).count() {
+                    0 => values.set("message", format_args!("{paid} of {cost} plastic. Choose trucks, then right click it")),
+                    1 => values.set("message", format_args!("{paid} of {cost} plastic, 1 truck building")),
+                    n => values.set("message", format_args!("{paid} of {cost} plastic, {n} trucks building")),
+                };
+            }
             Make::Quarters => "Right click some plastic to send new trucks there",
             Make::Barracks => "Right click the table to choose where soldiers gather",
             Make::Depot => "Trucks bring plastic here",
@@ -203,8 +247,18 @@ fn say(values: &mut Values, battle: &Battle, command: &Command) {
         };
         return values.set("message", format_args!("{more}"));
     }
+    if command.nagging() {
+        return values.set("message", format_args!("Choose a truck first, then what to build"));
+    }
+    let trucks = battle.picked().iter().filter(|&&u| battle.truck(u as usize)).count();
+    if trucks > 0 && trucks == count {
+        return match count {
+            1 => values.set("message", format_args!("1 truck. Build, or right click plastic to gather")),
+            n => values.set("message", format_args!("{n} trucks. Build, or right click plastic to gather")),
+        };
+    }
     match count {
-        0 => values.set("message", format_args!("Click a building, or drag to choose soldiers")),
+        0 => values.set("message", format_args!("Click a truck to build, or drag to choose soldiers")),
         n => values.set("message", format_args!("{n} chosen. Right click to send, or to attack")),
     }
 }

@@ -129,11 +129,25 @@ fn main() {
             s.spawn(move || sculpt("barracks", &Barracks, 0.07, &big, Some(700), 0.9));
             s.spawn(move || sculpt("depot", &Depot(Caps::new(34, 2.7, 2.4, 1.0)), 0.07, &big, Some(700), 0.9));
             s.spawn(move || sculpt("tower", &Tower(soldier::Soldier::rifleman()), 0.055, &big, Some(800), 0.9));
-            s.spawn(|| sculpt("heap", &Heap(Caps::new(75, 4.7, 4.4, 1.45)), 0.11, &[9000, 4000, 1800], Some(700), 0.9));
-            for (name, load) in [("truck", None), ("truck_full", Some(Caps::new(16, 1.1, 1.3, 0.62)))] {
-                s.spawn(move || sculpt(name, &Truck(load), 0.035, &[9000, 3500, 1300], Some(500), 0.9));
-            }
+            s.spawn(|| sculpt("truck", &Truck, 0.035, &[9000, 3500, 1300], Some(500), 0.9));
+            s.spawn(|| sculpt("goo", &Goo { mixed: false }, 0.035, &[2400, 900, 350], Some(120), 0.5));
+            s.spawn(|| sculpt("goo_mixed", &Goo { mixed: true }, 0.03, &[5000, 2000, 800], Some(200), 0.5));
             s.spawn(|| sculpt("flag", &Flag, 0.045, &[3000, 1200, 500], Some(250), 0.5));
+            s.spawn(|| sculpt("hose", &Hose, 0.03, &[700, 300, 120], Some(60), 0.5));
+            s.spawn(|| sculpt("nozzle", &Nozzle, 0.035, &[900, 400, 160], Some(80), 0.5));
+            for (name, long, wide, half, cut) in [
+                ("brick", 2, 1, 0.42, Cut::Plain),
+                ("brick_single", 1, 1, 0.42, Cut::Plain),
+                ("brick_square", 2, 2, 0.42, Cut::Plain),
+                ("brick_long", 4, 2, 0.42, Cut::Plain),
+                ("brick_flat", 4, 2, 0.14, Cut::Plain),
+                ("brick_roof", 2, 2, 0.42, Cut::Roof),
+                ("brick_round", 2, 2, 0.42, Cut::Round),
+            ] {
+                s.spawn(move || sculpt(name, &Brick { long, wide, half, cut }, 0.03, &[2600, 900, 320], Some(110), 0.6));
+            }
+            s.spawn(|| sculpt("pool", &Pool, 0.025, &[1200, 500, 200], Some(90), 0.5));
+            s.spawn(|| sculpt("blob", &Blob, 0.09, &[500, 200, 90], Some(50), 0.5));
             s.spawn(|| sculpt("shard", &Shard, 0.045, &[900, 400, 160], Some(80), 0.5));
         });
     }

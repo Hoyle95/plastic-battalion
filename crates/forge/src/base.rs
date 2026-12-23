@@ -198,22 +198,6 @@ impl Caps {
     }
 }
 
-pub struct Heap(pub Caps);
-
-impl Model for Heap {
-    fn distance(&self, p: Vec3) -> f32 {
-        smax(self.0.near(p).0, -p.y, 0.02)
-    }
-
-    fn paint(&self, p: Vec3) -> (u32, Paint) {
-        self.0.paint(p)
-    }
-
-    fn bounds(&self) -> (Vec3, Vec3) {
-        (vec3(-6.2, -0.1, -6.2), vec3(6.2, 6.2, 6.2))
-    }
-}
-
 pub struct Depot(pub Caps);
 
 impl Depot {
@@ -294,7 +278,7 @@ impl Model for Tower {
     }
 }
 
-pub struct Truck(pub Option<Caps>);
+pub struct Truck;
 
 impl Truck {
     fn built(p: Vec3) -> f32 {
@@ -322,30 +306,186 @@ impl Truck {
             wheel = wheel.min(cylinder_y(q, 0.15, 0.22, 0.05));
             d = smin(d, wheel, 0.02);
         }
+        let top = p - vec3(0.0, 2.95, 0.75);
+        d = smin(d, cylinder_y(top, 0.62, 0.13, 0.05), 0.05);
+        d = d.min(torus_y(top - vec3(0.0, 0.2, 0.0), 0.44, 0.13));
+        d = smin(d, sphere(top, vec3(0.0, 0.22, 0.0), 0.3), 0.04);
         d
-    }
-
-    fn goods(&self, p: Vec3) -> f32 {
-        let Some(caps) = &self.0 else { return f32::MAX };
-        let q = p - vec3(0.0, 1.5, -1.4);
-        smax(caps.near(q).0, cuboid(q, vec3(1.16, 3.0, 1.32), 0.05), 0.03)
     }
 }
 
 impl Model for Truck {
     fn distance(&self, p: Vec3) -> f32 {
-        Self::built(p).min(self.goods(p))
+        Self::built(p)
     }
 
-    fn paint(&self, p: Vec3) -> (u32, Paint) {
-        match &self.0 {
-            Some(caps) if self.goods(p) < Self::built(p) => caps.paint(p - vec3(0.0, 1.5, -1.4)),
-            _ => moulded(),
-        }
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
     }
 
     fn bounds(&self) -> (Vec3, Vec3) {
-        (vec3(-1.45, -0.05, -3.0), vec3(1.45, 3.4, 3.0))
+        (vec3(-1.45, -0.05, -3.0), vec3(1.45, 3.7, 3.0))
+    }
+}
+
+pub struct Hose;
+
+impl Model for Hose {
+    fn distance(&self, p: Vec3) -> f32 {
+        let d = capsule(p, vec3(0.0, -0.3, 0.0), vec3(0.0, 0.3, 0.0), 0.17);
+        let rib = p.y - (p.y / 0.2).round().clamp(-1.0, 1.0) * 0.2;
+        smin(d, torus_y(vec3(p.x, rib, p.z), 0.16, 0.055), 0.03)
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-0.3, -0.55, -0.3), vec3(0.3, 0.55, 0.3))
+    }
+}
+
+pub struct Nozzle;
+
+impl Model for Nozzle {
+    fn distance(&self, p: Vec3) -> f32 {
+        let mut d = cone(p, vec3(0.0, -0.45, 0.0), vec3(0.0, 0.4, 0.0), 0.2, 0.4);
+        d = smin(d, torus_y(p - vec3(0.0, -0.35, 0.0), 0.2, 0.1), 0.03);
+        d = smax(d, p.y - 0.55, 0.03);
+        smax(d, -cone(p, vec3(0.0, 0.0, 0.0), vec3(0.0, 0.8, 0.0), 0.1, 0.42), 0.03)
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-0.55, -0.8, -0.55), vec3(0.55, 0.7, 0.55))
+    }
+}
+
+pub enum Cut {
+    Plain,
+    Roof,
+    Round,
+}
+
+pub struct Brick {
+    pub long: u32,
+    pub wide: u32,
+    pub half: f32,
+    pub cut: Cut,
+}
+
+impl Brick {
+    fn size(&self) -> Vec3 {
+        vec3(self.long as f32 * 0.45 - 0.02, self.half, self.wide as f32 * 0.45 - 0.02)
+    }
+
+    fn shell(&self, p: Vec3, trim: f32) -> f32 {
+        let half = self.size() - vec3(trim, trim, trim);
+        let round = 0.05;
+        match self.cut {
+            Cut::Plain => cuboid(p, half, round),
+            Cut::Round => cylinder_y(p, half.x + 0.07, half.y, round),
+            Cut::Roof => smax(cuboid(p, half, round), (p.x * 0.58 + p.y * 0.815) - 0.43 + trim * 1.4, 0.04),
+        }
+    }
+}
+
+impl Model for Brick {
+    fn distance(&self, p: Vec3) -> f32 {
+        let mut d = self.shell(p, 0.0);
+        let near = |v: f32, n: u32| {
+            let edge = (n as f32 - 1.0) * 0.45;
+            v - (((v + edge) / 0.9).round().clamp(0.0, n as f32 - 1.0) * 0.9 - edge)
+        };
+        let across = if matches!(self.cut, Cut::Roof) { p.x + 0.45 } else { near(p.x, self.long) };
+        d = smin(d, cylinder_y(vec3(across, p.y - self.half - 0.04, near(p.z, self.wide)), 0.27, 0.16, 0.05), 0.03);
+        let hollow = self.shell(p, 0.13).max(p.y - self.half + 0.16);
+        let below = p + vec3(0.0, 0.13, 0.0);
+        let hollow = if matches!(self.cut, Cut::Roof) { hollow } else { hollow.min(self.shell(below, 0.13)) };
+        let mut open = hollow;
+        if self.long > 1 && self.wide > 1 {
+            let tube = cylinder_y(vec3(near(p.x, self.long - 1), p.y, near(p.z, self.wide - 1)), 0.34, 2.0, 0.02);
+            open = open.max(-tube.max(0.13 - tube.abs() - 0.13).max(-(tube + 0.12)));
+        }
+        smax(d, -open, 0.02)
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        let half = self.size() + vec3(0.1, 0.1, 0.1);
+        (vec3(-half.x, -half.y, -half.z), half + vec3(0.0, 0.25, 0.0))
+    }
+}
+
+pub struct Goo {
+    pub mixed: bool,
+}
+
+impl Model for Goo {
+    fn distance(&self, p: Vec3) -> f32 {
+        let side = (1.0 - (p.x / 1.15).powi(4)).max(0.0) * (1.0 - (p.z / 1.3).powi(4)).max(0.0);
+        let lumps = noise(vec3(p.x * 1.7 + 3.1, 0.0, p.z * 1.7)) + 0.5 * noise(vec3(p.x * 3.4, 5.0, p.z * 3.4 + 1.7));
+        let fold = (p.x * 3.0 + p.z * 1.6 + 2.6 * noise(vec3(p.x, 9.0, p.z))).sin();
+        let top = side * (0.16 + 0.1 * lumps + 0.03 * fold).max(0.02);
+        let body = cuboid(p + vec3(0.0, 0.05, 0.0), vec3(1.14, 0.6, 1.31), 0.05);
+        smax(body, (p.y - top) * 0.8, 0.03).max(-0.14 - p.y)
+    }
+
+    fn paint(&self, p: Vec3) -> (u32, Paint) {
+        if !self.mixed {
+            return moulded();
+        }
+        let bend = vec3(noise(vec3(p.x * 0.8, 2.0, p.z * 0.8)), 0.0, noise(vec3(p.x * 0.8 + 7.0, 4.0, p.z * 0.8)));
+        let flow = noise(vec3(p.x * 0.6 + bend.x * 1.1, 1.0, p.z * 0.6 + bend.z * 1.1)) * 4.5 + p.x * 0.6 + 10.0;
+        let color = flow.rem_euclid(CAPS.len() as f32) as usize % CAPS.len();
+        (color as u32 + 1, Paint { color: CAPS[color], rough: 0.17, metal: 0.0, team: 0.0 })
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-1.2, -0.2, -1.4), vec3(1.2, 0.65, 1.4))
+    }
+}
+
+pub struct Pool;
+
+impl Model for Pool {
+    fn distance(&self, p: Vec3) -> f32 {
+        let mut d = ellipsoid(p, Vec3::ZERO, vec3(0.72, 0.11, 0.66));
+        for (x, z, r) in [(0.5, 0.25, 0.36), (-0.42, 0.42, 0.34), (-0.5, -0.32, 0.4), (0.3, -0.52, 0.33), (0.05, 0.62, 0.26), (0.72, -0.2, 0.2)] {
+            d = smin(d, ellipsoid(p, vec3(x, 0.0, z), vec3(r, 0.085, r)), 0.06);
+        }
+        smax(d, -p.y - 0.03, 0.01)
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-1.05, -0.06, -1.05), vec3(1.05, 0.2, 1.05))
+    }
+}
+
+pub struct Blob;
+
+impl Model for Blob {
+    fn distance(&self, p: Vec3) -> f32 {
+        sphere(p, Vec3::ZERO, 1.0)
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-1.1, -1.1, -1.1), vec3(1.1, 1.1, 1.1))
     }
 }
 

@@ -86,7 +86,7 @@ impl Settings {
                 _ => {}
             }
         }
-        *input = Input { quit: input.quit, mouse: input.mouse, release: input.release, ..Default::default() };
+        *input = Input { quit: input.quit, mouse: input.mouse, release: input.release, plain: input.plain && self.wait.is_none(), ..Default::default() };
     }
 
     pub fn show(&self, values: &mut Values, keys: &Keys) {
