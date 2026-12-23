@@ -18,6 +18,15 @@ const FILE: usize = 8;
 const SLOT: i32 = 2870;
 const NEAR: i64 = (12 * ONE) as i64;
 const ALONE: u16 = u16::MAX;
+const CAMP: i32 = 10 * ONE;
+const CAMPS_X: i32 = 2 * HALF_X / 10 + 1;
+const CAMPS_Z: i32 = 2 * HALF_Z / 10 + 1;
+const HEALTH: i32 = 100;
+const RANGE: i64 = (32 * ONE) as i64;
+const KICK: u8 = 7;
+
+pub const BULLET: i32 = 13 * ONE;
+pub const FALLEN: u8 = 15;
 const WAYPOINTS: usize = 24;
 const ROOM: i32 = 9 * ONE;
 const APART: i64 = (25 * ONE) as i64;
@@ -53,6 +62,7 @@ impl Obstacle {
 #[derive(Clone, Copy)]
 pub enum Act {
     March { x: i32, z: i32 },
+    Hunt { x: i32, z: i32 },
     Halt,
 }
 
@@ -61,6 +71,25 @@ pub struct Order {
     pub army: u8,
     pub units: Vec<u16>,
     pub act: Act,
+}
+
+#[derive(Clone, Copy)]
+pub enum Event {
+    Shot { from: u16, to: u16, hit: bool },
+    Fall { unit: u16, by: u16 },
+}
+
+#[derive(Clone, Copy)]
+pub struct Rules {
+    pub roam: [bool; 2],
+    pub fight: bool,
+}
+
+struct Hit {
+    due: u64,
+    to: u16,
+    from: u16,
+    harm: i32,
 }
 
 #[repr(C)]
@@ -112,6 +141,17 @@ pub struct World {
     rest: Vec<bool>,
     rest_next: Vec<bool>,
     rest_packed: Vec<bool>,
+    fight: bool,
+    alive: Vec<bool>,
+    health: Vec<i32>,
+    bold: Vec<bool>,
+    target: Vec<u16>,
+    reload: Vec<u8>,
+    kick: Vec<u8>,
+    hits: Vec<Hit>,
+    events: Vec<Event>,
+    camp_start: [Vec<u32>; 2],
+    camp_units: [Vec<u16>; 2],
     bins: Vec<u32>,
     sorted: Vec<u32>,
     packed: Vec<[i32; 2]>,
@@ -131,7 +171,7 @@ fn bin(p: [i32; 2]) -> (i32, i32) {
 }
 
 impl World {
-    pub fn new(count: usize, obstacles: &[Obstacle], seed: u64, roam: [bool; 2]) -> World {
+    pub fn new(count: usize, obstacles: &[Obstacle], seed: u64, rules: Rules) -> World {
         let count = count.min(MAX_UNITS);
         let mut world = World {
             tick: 0,
@@ -158,6 +198,17 @@ impl World {
             rest: vec![true; count],
             rest_next: vec![true; count],
             rest_packed: vec![true; count],
+            fight: rules.fight,
+            alive: vec![true; count],
+            health: vec![HEALTH; count],
+            bold: vec![false; count],
+            target: vec![ALONE; count],
+            reload: (0..count).map(|i| (i * 13 % 30) as u8).collect(),
+            kick: vec![0; count],
+            hits: Vec::new(),
+            events: Vec::new(),
+            camp_start: std::array::from_fn(|_| vec![0; (CAMPS_X * CAMPS_Z + 1) as usize]),
+            camp_units: std::array::from_fn(|_| vec![0; count]),
             bins: vec![0; (BINS_X * BINS_Z + 1) as usize],
             sorted: vec![0; count],
             packed: vec![[0; 2]; count],
@@ -189,7 +240,7 @@ impl World {
                 count: here,
                 members: here,
                 wait: 10 + (s as u32 * 7) % 60,
-                held: !roam[army as usize],
+                held: !rules.roam[army as usize],
             };
             for i in 0..here {
                 let slot = Self::slot(&squad, i);
@@ -199,11 +250,12 @@ impl World {
                 world.stride.push([(i * 397 % 2048) as i32; 2]);
                 world.squad_of.push(s as u16);
                 world.army_of.push(army);
+                world.bold[placed + i] = rules.roam[army as usize];
             }
             placed += here;
             world.squads.push(squad);
             world.muster(s);
-            if !roam[army as usize] {
+            if !rules.roam[army as usize] {
                 world.settle[placed - here..placed].fill(SETTLE);
             }
         }
@@ -222,6 +274,14 @@ impl World {
 
     pub fn positions(&self) -> &[[i32; 2]] {
         &self.position
+    }
+
+    pub fn alive(&self, i: usize) -> bool {
+        self.alive[i]
+    }
+
+    pub fn events(&self) -> &[Event] {
+        &self.events
     }
 
     pub fn gap(&self, i: usize) -> i64 {
@@ -300,12 +360,13 @@ impl World {
         let mut units = order.units.clone();
         units.sort_unstable();
         units.dedup();
-        units.retain(|&u| self.army_of.get(u as usize) == Some(&order.army));
+        units.retain(|&u| self.army_of.get(u as usize) == Some(&order.army) && self.alive[u as usize]);
         if units.is_empty() {
             return;
         }
         match order.act {
-            Act::March { x, z } => self.march(units, [x, z]),
+            Act::March { x, z } => self.march(units, [x, z], false),
+            Act::Hunt { x, z } => self.march(units, [x, z], true),
             Act::Halt => {
                 for u in units {
                     let i = u as usize;
@@ -313,6 +374,7 @@ impl World {
                     self.route[i] = 0;
                     self.users[0] += 1;
                     self.settle[i] = SETTLE;
+                    self.bold[i] = false;
                     self.front[i] = self.facing[i];
                     self.blind[i] = 0;
                 }
@@ -351,7 +413,7 @@ impl World {
         found
     }
 
-    fn march(&mut self, mut units: Vec<u16>, to: [i32; 2]) {
+    fn march(&mut self, mut units: Vec<u16>, to: [i32; 2], bold: bool) {
         let goal = self.open_spot(to, 0);
         let mut sum = [0i64; 2];
         for &u in &units {
@@ -396,9 +458,135 @@ impl World {
             self.route[i] = route as u16;
             self.aim[i] = place.2;
             self.settle[i] = 0;
+            self.bold[i] = bold;
             self.front[i] = facing;
             self.blind[i] = 0;
         }
+    }
+
+    fn hurt(&mut self) {
+        let mut k = 0;
+        while k < self.hits.len() {
+            if self.hits[k].due > self.tick {
+                k += 1;
+                continue;
+            }
+            let hit = self.hits.swap_remove(k);
+            let i = hit.to as usize;
+            if !self.alive[i] {
+                continue;
+            }
+            self.health[i] -= hit.harm;
+            self.kick[i] = KICK;
+            if self.health[i] <= 0 {
+                self.alive[i] = false;
+                self.release(i);
+                self.squad_of[i] = ALONE;
+                self.gait[i] = [0; 2];
+                self.events.push(Event::Fall { unit: hit.to, by: hit.from });
+            }
+        }
+    }
+
+    fn encamp(&mut self) {
+        let camp = |p: [i32; 2]| (((p[0] + HALF_X * ONE) / CAMP).clamp(0, CAMPS_X - 1) + ((p[1] + HALF_Z * ONE) / CAMP).clamp(0, CAMPS_Z - 1) * CAMPS_X) as usize;
+        for army in 0..2 {
+            let start = &mut self.camp_start[army];
+            start.fill(0);
+            let mine = |i: &usize| self.alive[*i] && self.army_of[*i] as usize == army;
+            for i in (0..self.position.len()).filter(mine) {
+                start[camp(self.position[i])] += 1;
+            }
+            let mut sum = 0;
+            for s in start.iter_mut() {
+                sum += *s;
+                *s = sum;
+            }
+            for i in (0..self.position.len()).rev().filter(mine) {
+                let s = &mut start[camp(self.position[i])];
+                *s -= 1;
+                self.camp_units[army][*s as usize] = i as u16;
+            }
+        }
+    }
+
+    fn spot(&self, i: usize) -> u16 {
+        let here = self.position[i];
+        let foe = 1 - self.army_of[i] as usize;
+        let (cx, cz) = ((here[0] + HALF_X * ONE) / CAMP, (here[1] + HALF_Z * ONE) / CAMP);
+        let mut best = ALONE;
+        let mut least = i64::MAX;
+        for z in (cz - 4).max(0)..=(cz + 4).min(CAMPS_Z - 1) {
+            let from = self.camp_start[foe][((cx - 4).max(0) + z * CAMPS_X) as usize] as usize;
+            let to = self.camp_start[foe][((cx + 4).min(CAMPS_X - 1) + z * CAMPS_X + 1) as usize] as usize;
+            for &u in &self.camp_units[foe][from..to] {
+                let p = self.position[u as usize];
+                let (dx, dz) = ((p[0] - here[0]) as i64, (p[1] - here[1]) as i64);
+                let square = dx * dx + dz * dz;
+                let score = square + (((i as i64 * 31) ^ (u as i64 * 17)) & 63) * (1 << 20);
+                if square < RANGE * RANGE && score < least && self.ground.sees(here, p) {
+                    least = score;
+                    best = u;
+                }
+            }
+        }
+        best
+    }
+
+    fn shoot(&mut self) {
+        self.encamp();
+        for i in 0..self.position.len() {
+            self.kick[i] = self.kick[i].saturating_sub(1);
+            self.reload[i] = self.reload[i].saturating_sub(1);
+            if !self.alive[i] {
+                continue;
+            }
+            let turn = self.tick + i as u64;
+            let mut target = self.target[i];
+            if target != ALONE {
+                let (a, b) = (self.position[i], self.position[target as usize]);
+                let away = length((a[0] - b[0]) as i64, (a[1] - b[1]) as i64);
+                if !self.alive[target as usize] || away > RANGE + 2 * ONE as i64 {
+                    target = ALONE;
+                }
+            }
+            if (target == ALONE && turn.is_multiple_of(5)) || turn.is_multiple_of(40) {
+                target = self.spot(i);
+            }
+            self.target[i] = target;
+            if target == ALONE || self.reload[i] > 0 {
+                continue;
+            }
+            let (a, b) = (self.position[i], self.position[target as usize]);
+            let (dx, dz) = ((b[0] - a[0]) as i64, (b[1] - a[1]) as i64);
+            let look = unit(dx, dz);
+            if look[0] * self.facing[i][0] + look[1] * self.facing[i][1] < 950 * ONE {
+                continue;
+            }
+            let away = length(dx, dz);
+            let walking = length(self.velocity[i][0] as i64, self.velocity[i][1] as i64) > 150;
+            let odds = (72 - away / ONE as i64) / if walking { 2 } else { 1 };
+            let hit = (self.chance(100) as i64) < odds;
+            self.reload[i] = 26 + self.chance(18) as u8;
+            self.kick[i] = KICK;
+            if hit {
+                let harm = 25 + self.chance(26) as i32;
+                self.hits.push(Hit { due: self.tick + 1 + (away / BULLET as i64) as u64, to: target, from: i as u16, harm });
+            }
+            self.events.push(Event::Shot { from: i as u16, to: target, hit });
+        }
+    }
+
+    fn quarry(&mut self, s: usize) -> Option<(usize, [i32; 2])> {
+        if !self.fight || self.chance(3) == 0 {
+            return None;
+        }
+        let foe = 1 - self.army_of[self.squads[s].first];
+        let from = self.chance(self.position.len() as u64);
+        let n = self.position.len();
+        let prey = (0..n).map(|k| (from + k) % n).find(|&u| self.alive[u] && self.army_of[u] == foe)?;
+        let goal = self.open_spot(self.position[prey], 2 * ONE);
+        Some((self.nearest(goal), goal))
     }
 
     fn wander(&mut self) {
@@ -411,13 +599,18 @@ impl World {
                 self.squads[s].wait -= 1;
                 continue;
             }
-            let lead = self.position[squad.first + squad.count / 2];
+            let centre = squad.first + squad.count / 2;
+            let Some(guide) = (centre..squad.first + squad.count).chain(squad.first..centre).find(|&i| self.squad_of[i] == s as u16) else { continue };
+            let lead = self.position[guide];
             let gap = length((squad.goal[0] - lead[0]) as i64, (squad.goal[1] - lead[1]) as i64);
             if gap > 14 * ONE as i64 && !self.tick.is_multiple_of(900) {
                 continue;
             }
-            let mut found = None;
+            let mut found = self.quarry(s);
             for _ in 0..8 {
+                if found.is_some() {
+                    break;
+                }
                 let pick = self.chance(WAYPOINTS as u64);
                 let shift = [self.chance(41) as i32 - 20, self.chance(31) as i32 - 15];
                 let base = self.fields[pick].goal;
@@ -459,16 +652,18 @@ impl World {
 
     fn sort(&mut self) {
         self.bins.fill(0);
-        for p in &self.position {
-            let (x, z) = bin(*p);
-            self.bins[(x + z * BINS_X) as usize] += 1;
+        for (p, alive) in self.position.iter().zip(&self.alive) {
+            if *alive {
+                let (x, z) = bin(*p);
+                self.bins[(x + z * BINS_X) as usize] += 1;
+            }
         }
         let mut sum = 0;
         for b in &mut self.bins {
             sum += *b;
             *b = sum;
         }
-        for i in (0..self.position.len()).rev() {
+        for i in (0..self.position.len()).rev().filter(|&i| self.alive[i]) {
             let (x, z) = bin(self.position[i]);
             let b = &mut self.bins[(x + z * BINS_X) as usize];
             *b -= 1;
@@ -483,13 +678,22 @@ impl World {
         for order in orders {
             self.command(order);
         }
+        self.events.clear();
+        self.hurt();
         self.wander();
+        if self.fight {
+            self.shoot();
+        }
         self.sort();
         std::mem::swap(&mut self.previous, &mut self.position);
         let mut resting = std::mem::take(&mut self.rest_next);
         let one = ONE as i64;
         for i in 0..self.previous.len() {
             let here = self.previous[i];
+            if !self.alive[i] {
+                self.position[i] = here;
+                continue;
+            }
             if self.settle[i] > 0 {
                 self.settle[i] -= 1;
                 self.aim[i] = here;
@@ -511,6 +715,11 @@ impl World {
             }
             if wish == [0, 0] && far > one / 3 {
                 wish = unit(ax, az);
+            }
+            let foe = self.target[i];
+            let stand = self.bold[i] && foe != ALONE;
+            if stand {
+                wish = [0, 0];
             }
             let pace = if far > NEAR { SPEED as i64 } else { (far / 4).min(SPEED as i64) };
             let pace = pace * (960 + (i as i64 * 37) % 128) / one;
@@ -584,11 +793,16 @@ impl World {
             }
             let moved = [there[0] - here[0], there[1] - here[1]];
             self.position[i] = there;
-            resting[i] = far < 3 * one / 2;
+            resting[i] = stand || far < 3 * one / 2;
             self.velocity[i] = keep.map(|k| k as i32);
 
             let travelled = length(moved[0] as i64, moved[1] as i64) as i32;
-            let look = if travelled > 90 && far > one { unit(moved[0] as i64, moved[1] as i64) } else { self.front[i] };
+            let look = if travelled > 90 && far > one && !stand { unit(moved[0] as i64, moved[1] as i64) } else if foe != ALONE {
+                let p = self.previous[foe as usize];
+                unit((p[0] - here[0]) as i64, (p[1] - here[1]) as i64)
+            } else {
+                self.front[i]
+            };
             let was = self.facing[i];
             self.facing_before[i] = was;
             let agree = (was[0] * look[0] + was[1] * look[1]) / ONE;
@@ -617,7 +831,7 @@ impl World {
             stride: self.stride[i].map(|v| v as u16),
             gait: self.gait[i].map(|v| v as u8),
             army: self.army_of[i],
-            figure: (i * 7 % 5 < 2) as u8,
+            figure: if self.alive[i] { (i * 7 % 5 < 2) as u8 | self.kick[i] << 4 } else { FALLEN },
         }));
     }
 
@@ -629,6 +843,9 @@ impl World {
                 add(p[0]);
                 add(p[1]);
             }
+        }
+        for v in &self.health {
+            add(*v);
         }
         h
     }

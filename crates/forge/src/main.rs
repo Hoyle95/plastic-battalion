@@ -56,6 +56,8 @@ fn shaders() {
         ("final_fs", "fragment", "fragment_main"),
         ("ring_vs", "vertex", "vertex_main"),
         ("ring_fs", "fragment", "fragment_main"),
+        ("spark_vs", "vertex", "vertex_main"),
+        ("spark_fs", "fragment", "fragment_main"),
         ("text_vs", "vertex", "vertex_main"),
         ("text_fs", "fragment", "fragment_main"),
     ];
@@ -98,6 +100,16 @@ fn main() {
         std::thread::scope(|s| {
             s.spawn(|| sculpt("rifleman", &soldier::Soldier::rifleman(), 0.025, &targets, Some(700), 0.9));
             s.spawn(|| sculpt("charger", &soldier::Soldier::charging(), 0.025, &targets, Some(700), 0.9));
+        });
+    }
+    if want("pieces") {
+        use soldier::{Broken, Part, Soldier};
+        std::thread::scope(|s| {
+            for (name, pose) in [("rifleman", Soldier::rifleman as fn() -> Soldier), ("charger", Soldier::charging)] {
+                for (piece, part) in [("legs", Part::Legs), ("chest", Part::Chest), ("head", Part::Head)] {
+                    s.spawn(move || sculpt(&format!("{name}_{piece}"), &Broken { whole: pose(), part }, 0.032, &[5000, 1500, 600], Some(260), 0.9));
+                }
+            }
         });
     }
     if want("props") {

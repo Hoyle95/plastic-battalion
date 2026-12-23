@@ -27,23 +27,23 @@ float2 spiral(uint i, float count, float turn)
     return sqrt((i + 0.5) / count) * float2(cos(a), sin(a));
 }
 
-float2 sun_shadow(float3 p, float3 n, float turn)
+float3 sun_shadow(float3 p, float3 n, float turn)
 {
     float texel = push.globals.sun_texel;
     float3 biased = p + n * (texel * 1.5 + 0.004);
     float4 s = mul(push.globals.sun_projection, float4(biased, 1.0));
     float2 uv = s.xy * 0.5 + 0.5;
     if (any(uv < 0.002) || any(uv > 0.998))
-        return float2(1.0, 0.0);
+        return float3(1.0, 0.0, 0.0);
     float world_to_uv = 1.0 / (texel * 2048.0);
     float range = push.globals.sun_range;
     float bias = 0.006 + max(texel - 0.012, 0.0) * 1.6;
     float search = 0.35 * world_to_uv;
     float sum = 0.0;
     float hits = 0.0;
-    for (uint i = 0; i < 8; i++)
+    for (uint i = 0; i < 12; i++)
     {
-        float d = textures[SHADOW].SampleLevel(point_clamp, uv + spiral(i, 8.0, turn) * search, 0).r;
+        float d = textures[SHADOW].SampleLevel(point_clamp, uv + spiral(i, 12.0, turn) * search, 0).r;
         if (d < s.z - (bias + 0.014) / range)
         {
             sum += d;
@@ -51,13 +51,13 @@ float2 sun_shadow(float3 p, float3 n, float turn)
         }
     }
     if (hits == 0.0)
-        return float2(1.0, 0.0);
+        return float3(1.0, 0.0, 0.0);
     float gap = (s.z - sum / hits) * range;
     float radius = clamp(gap * 0.05, texel * 1.2, 0.6) * world_to_uv;
     float lit = 0.0;
     for (uint i = 0; i < 16; i++)
         lit += textures[SHADOW].SampleCmpLevelZero(shadow_compare, uv + spiral(i, 16.0, turn) * radius, s.z - bias / range);
-    return float2(lit / 16.0, gap);
+    return float3(lit / 16.0, gap, hits / 12.0);
 }
 
 float screen_ao(float2 pixel, float depth)
@@ -183,7 +183,7 @@ float4 fragment_main(Varying v) : SV_Target
     float nl = dot(n, sun);
     float turn = grain(v.clip.xy) * 2.0 * PI;
     float pane = window_light(v.world);
-    float2 shade = pane > 0.001 ? sun_shadow(v.world, normalize(v.normal), turn) : float2(0.0, 1.0);
+    float3 shade = pane > 0.001 ? sun_shadow(v.world, normalize(v.normal), turn) : float3(0.0, 1.0, 1.0);
     float3 light = push.globals.sun_color * pane;
 
     float3 half_way = normalize(view + sun);
@@ -200,13 +200,13 @@ float4 fragment_main(Varying v) : SV_Target
 
     if (soft > 0.0)
     {
-        float path = min(shade.y > 0.0 ? shade.y : v.thickness, v.thickness * 1.6);
+        float path = min(shade.y, v.thickness * 1.6);
         float3 absorb = 1.0 / max(albedo * 1.35, 0.02);
-        float3 through = exp(-path * absorb * 0.85);
+        float open = saturate(1.6 - shade.y / max(v.thickness * 1.5, 0.05));
+        float3 through = lerp(exp(-v.thickness * absorb * 0.85), exp(-path * absorb * 0.85) * open, shade.z);
         float back = saturate(0.35 - nl * 0.75);
         float forward = 0.45 + 0.9 * pow(saturate(dot(-view, sun) * 0.5 + 0.5), 3.0);
-        float open = shade.y > 0.0 ? saturate(1.6 - shade.y / max(v.thickness * 1.5, 0.05)) : 1.0;
-        direct += sqrt(albedo) * through * back * forward * open * 0.2;
+        direct += sqrt(albedo) * through * back * forward * 0.2;
     }
 
     float near_ao = screen_ao(v.clip.xy, view_depth(v.clip.z));

@@ -25,7 +25,8 @@ struct Globals
     float shadow_reach;
     float2 marker;
     float marker_age;
-    float3 spare;
+    float marker_kind;
+    float2 spare;
 };
 
 struct Vertex
@@ -65,6 +66,16 @@ struct Glyph
 {
     float2 position;
     uint2 bits;
+};
+
+struct Spark
+{
+    float3 a;
+    float width;
+    float3 b;
+    float strength;
+    float3 color;
+    float spare;
 };
 
 struct Push

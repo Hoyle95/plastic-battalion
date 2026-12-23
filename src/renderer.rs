@@ -1,7 +1,8 @@
 use crate::camera::{Camera, FOV};
 use crate::gpu::{Arena, Buffer, Gpu, Image, ImageInfo, Result, vk_error};
 use crate::battle::Battle;
-use crate::scene::{FIGURES, FIRST_FIGURE, Instance, MESHES, Scene};
+use crate::effects::{Effects, MAX_PIECES, MAX_SPARKS, Spark};
+use crate::scene::{FIGURES, FIRST_FIGURE, Instance, MESHES, SOLDIERS, Scene};
 use crate::text::{MAX_GLYPHS, Text};
 use ash::vk::{self, Format, ImageLayout as Layout, ImageUsageFlags as Usage};
 use kit::math::{Mat4, Vec3, vec3};
@@ -11,7 +12,7 @@ const MAX_UNITS: usize = sim::MAX_UNITS;
 const MAX_PROPS: usize = 64;
 const LEVELS: usize = 4;
 const BUCKETS: usize = FIGURES * LEVELS * 2;
-const LISTS: u64 = 1024;
+const LISTS: u64 = 2048;
 const SHADOW_SIZE: u32 = 2048;
 const WOOD_SIZE: u32 = 2048;
 const WOOD_LEVELS: u32 = 12;
@@ -63,7 +64,8 @@ struct Globals {
     shadow_reach: f32,
     marker: [f32; 2],
     marker_age: f32,
-    spare: [f32; 3],
+    marker_kind: f32,
+    spare: [f32; 2],
 }
 
 #[repr(C)]
@@ -103,6 +105,9 @@ struct Frame {
     units: Buffer,
     counts: Buffer,
     version: u64,
+    pieces: Buffer,
+    pieces_version: u64,
+    sparks: Buffer,
     glyphs: Buffer,
 }
 
@@ -114,6 +119,7 @@ struct Pipelines {
     scene: vk::Pipeline,
     sky: vk::Pipeline,
     ring: vk::Pipeline,
+    spark: vk::Pipeline,
     last: vk::Pipeline,
     text: vk::Pipeline,
     wood: vk::Pipeline,
@@ -320,6 +326,7 @@ impl Pipelines {
             cull: vk::CullModeFlags::NONE,
             ..scene
         };
+        let spark = Raster { vertex: spirv!("spark_vs"), fragment: Some(spirv!("spark_fs")), ..ring };
         let last = Raster { fragment: Some(spirv!("final_fs")), color: Some(screen), depth: None, samples: vk::SampleCountFlags::TYPE_1, ..sky };
         let text = Raster { vertex: spirv!("text_vs"), fragment: Some(spirv!("text_fs")), blend: true, ..last };
         Ok(Pipelines {
@@ -330,6 +337,7 @@ impl Pipelines {
             scene: raster(gpu, layout, &scene)?,
             sky: raster(gpu, layout, &sky)?,
             ring: raster(gpu, layout, &ring)?,
+            spark: raster(gpu, layout, &spark)?,
             last: raster(gpu, layout, &last)?,
             text: raster(gpu, layout, &text)?,
             wood: compute(gpu, layout, spirv!("wood"))?,
@@ -342,9 +350,9 @@ impl Pipelines {
         })
     }
 
-    fn all(&self) -> [vk::Pipeline; 15] {
+    fn all(&self) -> [vk::Pipeline; 16] {
         [
-            self.cull, self.shadow, self.depth, self.scene, self.sky, self.ring, self.last, self.text, self.wood, self.ao, self.ao_blur,
+            self.cull, self.shadow, self.depth, self.scene, self.sky, self.ring, self.spark, self.last, self.text, self.wood, self.ao, self.ao_blur,
             self.lens_prepare, self.lens_blur, self.bloom_down, self.bloom_up,
         ]
     }
@@ -444,6 +452,9 @@ impl Renderer {
                     units: gpu.buffer(&mut fixed, (MAX_UNITS * size_of::<sim::UnitView>()) as u64, storage, true)?,
                     counts: gpu.buffer(&mut fixed, (BUCKETS * 20) as u64, vk::BufferUsageFlags::TRANSFER_DST, true)?,
                     version: u64::MAX,
+                    pieces: gpu.buffer(&mut fixed, (MAX_PIECES * size_of::<Instance>()) as u64, storage, true)?,
+                    pieces_version: 0,
+                    sparks: gpu.buffer(&mut fixed, (MAX_SPARKS * size_of::<Spark>()) as u64, storage, true)?,
                     glyphs: gpu.buffer(&mut fixed, (MAX_GLYPHS * 16) as u64, storage, true)?,
                 });
             }
@@ -495,7 +506,7 @@ impl Renderer {
             for lod in meshes.iter_mut().flat_map(|m| &mut m.lods) {
                 lod.vertices += geometry.address;
             }
-            let instances = gpu.buffer(&mut fixed, ((MAX_PROPS + MAX_UNITS) * size_of::<Instance>()) as u64, B::STORAGE_BUFFER | B::TRANSFER_DST, false)?;
+            let instances = gpu.buffer(&mut fixed, ((MAX_PROPS + MAX_UNITS + MAX_PIECES) * size_of::<Instance>()) as u64, B::STORAGE_BUFFER | B::TRANSFER_DST, false)?;
             let draws_use = B::STORAGE_BUFFER | B::INDIRECT_BUFFER | B::TRANSFER_DST | B::TRANSFER_SRC;
             let draws = gpu.buffer(&mut fixed, LISTS + (BUCKETS * MAX_UNITS * 4) as u64, draws_use, false)?;
             let template = (0..BUCKETS).map(|b| {
@@ -672,7 +683,7 @@ impl Renderer {
         }
     }
 
-    pub fn draw(&mut self, size: (u32, u32), scene: &Scene, battle: &Battle, camera: &Camera, marker: ([f32; 2], f32), text: &Text, time: f32, capture: Option<&str>) -> Result<bool> {
+    pub fn draw(&mut self, size: (u32, u32), scene: &Scene, battle: &Battle, effects: &Effects, camera: &Camera, marker: ([f32; 2], f32, bool), text: &Text, time: f32, capture: Option<&str>) -> Result<bool> {
         if self.stale || self.targets.as_ref().is_none_or(|t| (t.width, t.height) != size) {
             self.resize(size.0, size.1)?;
         }
@@ -743,17 +754,23 @@ impl Renderer {
                 shadow_reach: reach,
                 marker: marker.0,
                 marker_age: marker.1,
-                spare: [0.0; 3],
+                marker_kind: marker.2 as u32 as f32,
+                spare: [0.0; 2],
             };
             (frame.globals.mapped as *mut Globals).write(globals);
             if frame.version != battle.version {
                 std::ptr::copy_nonoverlapping(battle.units.as_ptr(), frame.units.mapped as *mut sim::UnitView, battle.units.len().min(MAX_UNITS));
                 frame.version = battle.version;
             }
+            if frame.pieces_version != effects.version {
+                std::ptr::copy_nonoverlapping(effects.pieces.as_ptr(), frame.pieces.mapped as *mut Instance, effects.pieces.len().min(MAX_PIECES));
+                frame.pieces_version = effects.version;
+            }
+            std::ptr::copy_nonoverlapping(effects.sparks.as_ptr(), frame.sparks.mapped as *mut Spark, effects.sparks.len().min(MAX_SPARKS));
             if frame.timed {
                 let counts = std::slice::from_raw_parts(frame.counts.mapped as *const vk::DrawIndexedIndirectCommand, BUCKETS);
                 let seen = &counts[..BUCKETS / 2];
-                self.stats.units = seen.iter().map(|c| c.instance_count as usize).sum();
+                self.stats.units = seen[..SOLDIERS * LEVELS].iter().map(|c| c.instance_count as usize).sum();
                 self.stats.triangles = seen.iter().map(|c| c.instance_count as u64 * c.index_count as u64 / 3).sum();
             }
             std::ptr::copy_nonoverlapping(text.glyphs.as_ptr() as *const u8, frame.glyphs.mapped, text.glyphs.len() * 16);
@@ -818,6 +835,11 @@ impl Renderer {
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipelines.cull);
                 send(&Push { vertices: frame.units.address, list: self.draws.address, ..base });
                 d.cmd_dispatch(cmd, (battle.units.len() as u32).div_ceil(64), 1, 1);
+                let pieces = effects.pieces.len().min(MAX_PIECES) as u32;
+                if pieces > 0 {
+                    send(&Push { vertices: frame.pieces.address, list: self.draws.address, source: 1, target: pieces, ..base });
+                    d.cmd_dispatch(cmd, pieces.div_ceil(64), 1, 1);
+                }
                 let uses = S::VERTEX_SHADER | S::FRAGMENT_SHADER | S::DRAW_INDIRECT | S::ALL_TRANSFER;
                 memory((S::COMPUTE_SHADER | S::ALL_TRANSFER, A::SHADER_WRITE | A::TRANSFER_WRITE), (uses, A::SHADER_READ | A::INDIRECT_COMMAND_READ | A::TRANSFER_READ));
                 let copy = vk::BufferCopy { src_offset: 0, dst_offset: 0, size: (BUCKETS * 20) as u64 };
@@ -872,6 +894,11 @@ impl Renderer {
             d.cmd_draw(cmd, 3, 1, 0, 0);
             bind(self.pipelines.ring);
             d.cmd_draw(cmd, 6, globals.unit_count + 1, 0, 0);
+            if !effects.sparks.is_empty() {
+                bind(self.pipelines.spark);
+                send(&Push { instances: frame.sparks.address, ..base });
+                d.cmd_draw(cmd, effects.sparks.len().min(MAX_SPARKS) as u32 * 6, 1, 0, 0);
+            }
             d.cmd_end_rendering(cmd);
             gpu.barrier(cmd, &[(t.color, color_out, ready), (t.lens_sharp, none, general), (t.bloom, none, general)]);
             stamp(5);

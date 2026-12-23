@@ -2,9 +2,8 @@ use crate::battle::Battle;
 use crate::camera::Camera;
 use crate::window::Input;
 use kit::math::vec3;
-use sim::{Act, ONE, Order};
+use sim::{Act, FALLEN, ONE, Order};
 
-pub const PLAYER: u8 = 0;
 const DRAG: f32 = 0.008;
 const REACH: f32 = 2.6;
 const MARKER: f32 = 0.7;
@@ -14,7 +13,7 @@ pub struct Command {
     press: Option<[f32; 2]>,
     mouse: [f32; 2],
     groups: [Vec<u16>; 9],
-    marker: Option<([f32; 2], f32)>,
+    marker: Option<([f32; 2], f32, bool)>,
 }
 
 impl Command {
@@ -28,12 +27,12 @@ impl Command {
         far.then_some(([a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])]))
     }
 
-    pub fn marker(&self) -> ([f32; 2], f32) {
-        self.marker.map_or(([0.0; 2], 1.0), |(at, age)| (at, age / MARKER))
+    pub fn marker(&self) -> ([f32; 2], f32, bool) {
+        self.marker.map_or(([0.0; 2], 1.0, false), |(at, age, hunt)| (at, age / MARKER, hunt))
     }
 
     pub fn update(&mut self, input: &Input, camera: &Camera, aspect: f32, battle: &mut Battle, dt: f32) {
-        if let Some((_, age)) = &mut self.marker {
+        if let Some((_, age, _)) = &mut self.marker {
             *age += dt;
             if *age >= MARKER {
                 self.marker = None;
@@ -58,7 +57,7 @@ impl Command {
                         let found = Self::seen(camera, aspect, battle, inside);
                         battle.choose(&found, input.shift);
                     }
-                    None => match self.under(at, camera, aspect, battle) {
+                    None => match self.under(battle.side, at, camera, aspect, battle) {
                         Some(u) if input.shift && battle.chosen(u) => battle.drop(u),
                         Some(u) => battle.choose(&[u], input.shift),
                         None if !input.shift => battle.choose(&[], false),
@@ -69,7 +68,7 @@ impl Command {
             self.press = None;
         }
         if input.everyone {
-            let all: Vec<u16> = (0..battle.units.len()).filter(|&i| battle.units[i].army & 127 == PLAYER).map(|i| i as u16).collect();
+            let all: Vec<u16> = (0..battle.units.len()).filter(|&i| battle.units[i].army & 127 == battle.side && battle.units[i].figure != FALLEN).map(|i| i as u16).collect();
             battle.choose(&all, false);
         }
         if let Some((n, save)) = input.group {
@@ -80,20 +79,23 @@ impl Command {
             }
         }
         if input.halt {
-            battle.order(Order { army: PLAYER, units: battle.picked(), act: Act::Halt });
+            battle.order(Order { army: battle.side, units: battle.picked(), act: Act::Halt });
         }
         if let Some(at) = input.send
             && battle.count() > 0
-            && let Some([x, z]) = camera.ground(at, aspect)
+            && let Some(ground) = camera.ground(at, aspect)
         {
+            let foe = self.under(1 - battle.side, at, camera, aspect, battle);
+            let [x, z] = foe.map_or(ground, |u| battle.place(u as usize));
+            let hunt = foe.is_some() || input.hunt;
             let fixed = |v: f32| (v * ONE as f32) as i32;
-            battle.order(Order { army: PLAYER, units: battle.picked(), act: Act::March { x: fixed(x), z: fixed(z) } });
-            self.marker = Some(([x, z], 0.0));
+            battle.order(Order { army: battle.side, units: battle.picked(), act: if hunt { Act::Hunt { x: fixed(x), z: fixed(z) } } else { Act::March { x: fixed(x), z: fixed(z) } } });
+            self.marker = Some(([x, z], 0.0, hunt));
         }
     }
 
     fn seen(camera: &Camera, aspect: f32, battle: &Battle, inside: impl Fn([f32; 3]) -> bool) -> Vec<u16> {
-        let mine = |i: &usize| battle.units[*i].army & 127 == PLAYER;
+        let mine = |i: &usize| battle.units[*i].army & 127 == battle.side && battle.units[*i].figure != FALLEN;
         let shown = |i: &usize| {
             let [x, z] = battle.place(*i);
             camera.project(vec3(x, 2.2, z), aspect).is_some_and(&inside)
@@ -101,11 +103,11 @@ impl Command {
         (0..battle.units.len()).filter(mine).filter(shown).map(|i| i as u16).collect()
     }
 
-    fn under(&self, at: [f32; 2], camera: &Camera, aspect: f32, battle: &Battle) -> Option<u16> {
+    fn under(&self, army: u8, at: [f32; 2], camera: &Camera, aspect: f32, battle: &Battle) -> Option<u16> {
         let mut best = None;
         let mut least = f32::MAX;
         for (i, u) in battle.units.iter().enumerate() {
-            if u.army & 127 != PLAYER {
+            if u.army & 127 != army || u.figure == FALLEN {
                 continue;
             }
             let [x, z] = battle.place(i);
@@ -122,10 +124,10 @@ impl Command {
     }
 
     fn alike(&self, at: [f32; 2], camera: &Camera, aspect: f32, battle: &mut Battle) {
-        let Some(u) = self.under(at, camera, aspect, battle) else { return };
-        let figure = battle.units[u as usize].figure;
+        let Some(u) = self.under(battle.side, at, camera, aspect, battle) else { return };
+        let figure = battle.units[u as usize].figure & 15;
         let mut found = Self::seen(camera, aspect, battle, |p| (0..2).all(|i| (0.0..=1.0).contains(&p[i])));
-        found.retain(|&i| battle.units[i as usize].figure == figure);
+        found.retain(|&i| battle.units[i as usize].figure & 15 == figure);
         battle.choose(&found, false);
     }
 }

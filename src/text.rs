@@ -53,6 +53,11 @@ impl Text {
         self.row += 1.0;
     }
 
+    pub fn top(&mut self, size: (u32, u32), row: f32, message: &str) {
+        let width = message.len() as f32 * 6.0 * self.scale;
+        self.put([(size.0 as f32 - width) * 0.5, (8.0 + row * 10.0) * self.scale], format_args!("{message}"));
+    }
+
     pub fn foot(&mut self, size: (u32, u32), message: std::fmt::Arguments) {
         self.put([8.0 * self.scale, size.1 as f32 - 25.0 * self.scale], message);
     }
