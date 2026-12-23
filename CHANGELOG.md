@@ -2,6 +2,20 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
+## 0.4.0-pre-alpha (not released yet)
+
+### Added
+
+- A new look for everything on the screen: smooth rounded lettering, moulded plastic buttons and a framed map.
+- Buttons light up under the mouse and sink when pressed.
+- The building you choose shows its name and health.
+- The size of the buttons and lettering follows the size of the window.
+
+### Changed
+
+- The screen is now drawn from a layout file and a style sheet, like a web page. This is the groundwork for making your own.
+- The stats are laid out in columns and update four times a second, so they can be read.
+
 ## 0.3.0-pre-alpha (2026-12-23)
 
 ### Added

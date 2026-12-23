@@ -1,4 +1,5 @@
 mod base;
+mod font;
 mod mesher;
 mod props;
 mod room;
@@ -63,8 +64,8 @@ fn shaders() {
         ("ring_fs", "fragment", "fragment_main"),
         ("spark_vs", "vertex", "vertex_main"),
         ("spark_fs", "fragment", "fragment_main"),
-        ("text_vs", "vertex", "vertex_main"),
-        ("text_fs", "fragment", "fragment_main"),
+        ("ui_vs", "vertex", "vertex_main"),
+        ("ui_fs", "fragment", "fragment_main"),
     ];
     let slangc = std::env::var("SLANGC").unwrap_or("slangc".into());
     std::thread::scope(|s| {
@@ -95,6 +96,10 @@ fn main() {
     let want = |n: &str| wanted.is_empty() || wanted.iter().any(|w| w == n);
     if want("shaders") {
         shaders();
+    }
+    if want("font") {
+        save("ui/font.bin", &font::bake());
+        println!("font");
     }
     if want("room") {
         save("room.bin", &room::bake());

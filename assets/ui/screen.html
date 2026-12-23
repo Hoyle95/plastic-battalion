@@ -1,0 +1,49 @@
+<div id="info">
+  <div id="stats" class="panel" show="stats">
+    <div repeat="stats" class="stat">
+      <span class="name">{name}</span>
+      <span>{value}</span>
+    </div>
+  </div>
+  <div id="notice" class="panel" show="notice">
+    <div repeat="notice">{text}</div>
+  </div>
+</div>
+
+<div id="top">
+  <div id="counts" class="panel">
+    <div repeat="counts" class="count {kind}"><b>{value}</b> {name}</div>
+  </div>
+  <div id="banner" class="panel" show="banner">
+    <div repeat="banner" class="line {kind}">{text}</div>
+  </div>
+</div>
+
+<div id="help">
+  <div repeat="help" class="hint">
+    <span>{name}</span>
+    <span class="key">{key}</span>
+  </div>
+  <div class="version">{version}</div>
+</div>
+
+<div id="bottom">
+  <div id="frame" show="match"><map/></div>
+  <div id="work">
+    <div id="chosen" class="panel" show="site">
+      <b>{site.name}</b>
+      <div class="meter"><div class="health {site.state}" width="{site.part}"></div></div>
+      <span class="small">{site.health} of {site.most}</span>
+    </div>
+    <div id="says" class="panel">{message}</div>
+    <div id="commands" show="match">
+      <button repeat="commands" class="{state}" action="{action}" enabled="able">
+        <span class="key">{key}</span>
+        <div>
+          <b>{name}</b>
+          <div class="small">{detail}</div>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>

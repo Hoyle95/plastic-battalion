@@ -1,9 +1,9 @@
 [workspace]
-members = ["crates/kit", "crates/sim", "crates/forge"]
+members = ["crates/kit", "crates/sim", "crates/ui", "crates/forge"]
 
 [package]
 name = "plastic-battalion"
-version = "0.3.0-pre-alpha"
+version = "0.4.0-pre-alpha"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
@@ -12,6 +12,7 @@ publish = false
 ash = { version = "0.38.0", default-features = false, features = ["std"] }
 kit = { path = "crates/kit" }
 sim = { path = "crates/sim" }
+ui = { path = "crates/ui" }
 
 [target.'cfg(windows)'.dependencies]
 sdl3-sys = { version = "0.7.4", default-features = false, features = ["build-from-source-static", "use-ash-v0-38", "no-sdl-gpu", "no-sdl-render", "no-sdl-camera"] }
