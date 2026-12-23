@@ -4,7 +4,7 @@ use crate::link::Said;
 use crate::mods::Mods;
 use crate::net::{Call, Found, Online};
 use crate::panel::Screen;
-use crate::table::{Ask, FRIEND, HOST, LONGEST_CHAT, NORMAL, PLACES, Table, tidy};
+use crate::table::{Ask, FRIEND, HOST, LOBBY, LONGEST_CHAT, NORMAL, PLACES, Table, tidy};
 use crate::window::{Input, copy};
 use sim::{ARMIES, Start};
 use ui::{Hit, Values};
@@ -185,7 +185,8 @@ impl Menu {
     }
 
     fn back(&mut self) {
-        if self.picking.take().is_some() {
+        let own = |n: usize| !self.guest || n == self.side;
+        if self.picking.take().is_some_and(own) {
             return;
         }
         match self.page {
@@ -442,7 +443,6 @@ impl Menu {
         }
         let (table, host) = (&self.table, !self.guest);
         let moving = self.moving.filter(|_| host).and_then(|id| table.place(id));
-        let spare = table.watchers.iter().any(|w| w.is_none());
         let yes = |v: bool| if v { "yes" } else { "" };
         values.rows("seats", ARMIES);
         for (n, seat) in table.seats.iter().enumerate() {
@@ -456,7 +456,7 @@ impl Menu {
                 Some(m) => format!("Put {} here", table.title(m)),
                 None => String::new(),
             }));
-            put("watch", format_args!("{}", yes(spare && (host || you))));
+            put("watch", format_args!("{}", yes(host || you)));
             put("open", format_args!("{}", yes(self.shared)));
             put("me", format_args!("{}", yes(!self.shared && self.watching())));
             put("n", format_args!("{n}"));
@@ -501,7 +501,7 @@ impl Menu {
             put("state", format_args!("{}", if self.moving == Some(id) { "on" } else { "" }));
             put("button", format_args!("{}", if self.moving == Some(id) { "Cancel" } else { "Play" }));
         }
-        values.set("people.count", format_args!("{}", people().count()));
+        values.set("people.count", format_args!("{} of {LOBBY}", people().count()));
         let picking = self.picking.filter(|n| page == Page::Lobby && (host || *n == self.side));
         values.flag("picking", picking.is_some());
         PALETTE.iter().for_each(|row| values.rows(row, COLORS / PALETTE.len()));

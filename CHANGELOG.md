@@ -8,7 +8,7 @@ What changed in each version of Plastic Battalion, newest first.
 
 - Play with friends over the internet, with no account and nothing to change on your router. Choose Host a game, name your lobby, and friends pick it under Join a game.
 - A lobby can have a password. It still shows in the list, marked as needing one.
-- Spectators: up to ten people can watch a battle. Everyone joins as a spectator, and the host gives them a place or swaps people around.
+- A lobby holds up to 16 people. The map sets how many can play, four on the table, and everyone else watches. Everyone joins as a spectator, and the host gives them a place or swaps people around.
 - The lobby lists everyone beside the chat. Players have a helmet and their army's colour, and spectators are white with an eye.
 - Eight more army colours: red, orange, yellow, purple, pink, teal, brown and black. Click a colour in the lobby to choose from all twelve.
 - Sliders for the starting plastic, from 0 to 10,000, and for the most units in an army, from 10 to 1,000. You can type a number too.
@@ -35,6 +35,7 @@ What changed in each version of Plastic Battalion, newest first.
 ### Fixed
 
 - If you were knocked out of a battle with friends while others fought on, pressing Enter threw you into a new battle against computers. If you were the host, it ended the battle for everyone.
+- In a short window, the lobby ran off the screen and Start couldn't be reached. Menus now shrink to fit.
 - If you watched your battle, left the lobby and made another, your place could be mixed up.
 - After you were knocked out, the game could say your friend was still fighting when only computers were left.
 - A new building was never started if your only truck on Build had been told to stop. Another truck now takes the job.

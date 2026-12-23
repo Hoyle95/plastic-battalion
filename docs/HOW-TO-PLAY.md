@@ -57,7 +57,9 @@ Each truck is set to **Collect** or **Build**, and starts on Collect.
 
 ## Playing with friends
 
-Up to four people can play and ten more can watch, on the same network or over the internet. Everyone needs exactly the same version of the game: compare the code after **Lot** on the main menu.
+A lobby holds up to 16 people, on the same network or over the internet. Everyone needs exactly the same version of the game: compare the code after **Lot** on the main menu.
+
+The map sets how many can play. The table has four places, and everyone else watches.
 
 1. One of you chooses **Host a game**, picks **Online** or **My network only**, then **Create lobby**. If Windows asks, let the game use private networks.
 2. The others choose **Join a game** and pick the lobby. If it isn't listed, they type its name, or the network address the host sees.

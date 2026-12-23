@@ -1,5 +1,5 @@
 use crate::net::{self, DIFFERS, Door, FULL, Line, REMOVED, STARTED};
-use crate::table::{Ask, HOST, LONGEST_CHAT, PLACES, Table};
+use crate::table::{Ask, HOST, LOBBY, LONGEST_CHAT, PLACES, Table};
 use crate::wire::{MOST_ORDERS, Message, Turn};
 use sim::{ARMIES, Act, Order};
 use std::collections::VecDeque;
@@ -131,7 +131,7 @@ impl Link {
 
     pub fn show(&self, server: &str, name: &str, password: &str, listed: bool) {
         if let Some(door) = &self.door {
-            door.show(server, self.version, name, password, listed, self.table.people(), self.table.places());
+            door.show(server, self.version, name, password, listed, self.table.people(), LOBBY);
         }
     }
 
@@ -234,7 +234,7 @@ impl Link {
         let Some(door) = &mut self.door else { return };
         let (name, playing) = (table.title(table.host()), self.play.is_some());
         if !playing {
-            door.answer(self.version, &name, table.people(), table.places());
+            door.answer(self.version, &name, table.people(), LOBBY);
         }
         if playing {
             door.hush();
@@ -446,7 +446,7 @@ impl Link {
             (play.paused, play.votes) = (false, [false; PLACES]);
         }
         play.moved = Instant::now();
-        let who = play.votes.iter().enumerate().fold(0, |all, (n, v)| all | (*v as u16) << n);
+        let who = play.votes.iter().enumerate().fold(0, |all, (n, v)| all | (*v as u32) << n);
         let message = Message::Votes(who, play.paused);
         self.tell(&message);
     }
@@ -552,7 +552,7 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::table::{FRIEND, NORMAL, WATCHERS};
+    use crate::table::{FRIEND, NORMAL};
 
     type Room = Vec<(Link, Table)>;
 
@@ -894,7 +894,7 @@ mod tests {
     #[test]
     fn a_full_lobby_turns_people_away() {
         let mut room = gather(0);
-        (0..WATCHERS).for_each(|_| come(&mut room, "Eve").unwrap());
+        (1..LOBBY).for_each(|_| come(&mut room, "Eve").unwrap());
         assert_eq!(come(&mut room, "Late").unwrap_err(), net::sorry(FULL));
         room[0].1.open(ARMIES);
         room[0].0.door.as_ref().unwrap().bar(std::net::Ipv4Addr::LOCALHOST);

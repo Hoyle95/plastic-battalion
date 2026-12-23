@@ -1,5 +1,5 @@
 use crate::colors::COLORS;
-use crate::table::{Ask, FRIEND, HOST, LONGEST_CHAT, LONGEST_NAME, MOST, PLACES, PLASTIC, Seat, Table, Watcher, tidy};
+use crate::table::{Ask, FRIEND, HOST, LOBBY, LONGEST_CHAT, LONGEST_NAME, MOST, PLACES, PLASTIC, Seat, Table, Watcher, tidy};
 use sim::{ARMIES, Act, Order};
 
 pub const MOST_ORDERS: usize = 64;
@@ -142,7 +142,7 @@ pub enum Message {
     Turn(u8, Turn),
     Gone(u8, u8),
     Vote(u8),
-    Votes(u16, bool),
+    Votes(u32, bool),
     Table(Table, u8),
     Start(u64, u8, Table),
     Ask(Ask),
@@ -205,7 +205,7 @@ fn table_in(r: &mut Reader) -> Option<Table> {
     }
     let (plastic, most) = (u16::from_le_bytes(r.take()?) as i32, u16::from_le_bytes(r.take()?) as usize);
     let fair = [seen, spots].map(u32::count_ones) == [ARMIES as u32; 2] && PLASTIC.contains(&plastic) && MOST.contains(&most);
-    (fair && table.place(HOST).is_some()).then_some(Table { plastic, most, ..table })
+    (fair && table.people() <= LOBBY && table.place(HOST).is_some()).then_some(Table { plastic, most, ..table })
 }
 
 pub fn encode(message: &Message) -> Vec<u8> {
@@ -278,7 +278,7 @@ pub fn decode(data: &[u8]) -> Option<Message> {
         2 => Message::Gone(place(&mut r)?, r.take::<1>()?[0]),
         3 => Message::Vote(r.take::<1>()?[0]),
         4 => {
-            let who = u16::from_le_bytes(r.take()?);
+            let who = u32::from_le_bytes(r.take()?);
             Message::Votes(who, r.take()? == [1])
         }
         5 => {

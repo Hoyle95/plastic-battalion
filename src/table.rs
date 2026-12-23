@@ -6,8 +6,8 @@ pub const NORMAL: u8 = 2;
 pub const FRIEND: u8 = 4;
 pub const PLASTIC: RangeInclusive<i32> = 0..=10000;
 pub const MOST: RangeInclusive<usize> = 10..=CAP;
-pub const WATCHERS: usize = 10;
-pub const PLACES: usize = ARMIES + WATCHERS;
+pub const LOBBY: usize = 16;
+pub const PLACES: usize = ARMIES + LOBBY;
 pub const HOST: u8 = 0;
 pub const LONGEST_NAME: usize = 16;
 pub const LONGEST_CHAT: usize = 100;
@@ -33,7 +33,7 @@ pub struct Watcher {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Table {
     pub seats: [Seat; ARMIES],
-    pub watchers: [Option<Watcher>; WATCHERS],
+    pub watchers: [Option<Watcher>; LOBBY],
     pub plastic: i32,
     pub most: usize,
 }
@@ -94,10 +94,6 @@ impl Table {
         self.players() + self.watchers.iter().flatten().count()
     }
 
-    pub fn places(&self) -> usize {
-        self.people() + self.watchers.iter().filter(|w| w.is_none()).count()
-    }
-
     pub fn name(&self, place: usize) -> &str {
         match place.checked_sub(ARMIES) {
             None => &self.seats[place].name,
@@ -150,7 +146,7 @@ impl Table {
     }
 
     pub fn welcome(&mut self, id: u8, name: &str) -> Option<usize> {
-        let n = self.spare()?;
+        let n = self.spare().filter(|_| self.people() < LOBBY)?;
         self.watchers[n] = Some(Watcher { id, name: tidy(name) });
         Some(ARMIES + n)
     }
@@ -328,12 +324,14 @@ mod tests {
     fn people_watch_until_they_are_put_in() {
         let mut table = Table::new("Al");
         table.seat(1, FRIEND);
-        let places: Vec<_> = (1..=WATCHERS as u8 + 1).map(|id| table.welcome(id, "Sam")).collect();
-        assert!(places[..WATCHERS].iter().enumerate().all(|(n, p)| *p == Some(ARMIES + n)) && places[WATCHERS].is_none());
-        assert_eq!((table.people(), table.places(), table.players()), (WATCHERS + 1, WATCHERS + 1, 1));
+        let places: Vec<_> = (1..=LOBBY as u8).map(|id| table.welcome(id, "Sam")).collect();
+        assert!(places[..LOBBY - 1].iter().enumerate().all(|(n, p)| *p == Some(ARMIES + n)) && places[LOBBY - 1].is_none());
+        assert_eq!((table.people(), table.players()), (LOBBY, 1));
         table.rename(5, "Kit");
         table.sit(1, 1);
-        assert_eq!((table.people(), table.places(), table.place(1)), (WATCHERS + 1, WATCHERS + 2, Some(1)));
+        assert_eq!((table.people(), table.place(1), table.welcome(99, "Late")), (LOBBY, Some(1), None));
+        let mut all = table.clone();
+        assert!(all.watch(0) && all.watch(1) && all.watchers.iter().all(|w| w.is_some()));
         table.ask(1, Ask::Ready(true));
         table.sit(2, 1);
         assert_eq!((table.place(2), table.place(1), table.title(1).as_str(), table.title(5).as_str()), (Some(1), Some(5), "Kit", "Sam"));

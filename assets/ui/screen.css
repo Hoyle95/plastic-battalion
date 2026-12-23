@@ -223,6 +223,7 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .spot.at2 { left: 8px; top: 8px; }
 .spot.at3 { right: 8px; bottom: 8px; }
 .spot:disabled { color: var(--ink); }
+#mates { max-height: 135px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 #crew { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 0 0; }
 .mate { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 4px 0 10px; background: var(--well); }
 .mate button { height: 24px; padding: 0 10px; }
