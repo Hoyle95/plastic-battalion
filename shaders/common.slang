@@ -254,7 +254,7 @@ float broken(Instance i, float2 at)
         float floor_at = tall * (0.82 - 0.18 * stage + 0.16 * own);
         top = min(top, floor_at + max(length(at - center) - reach, 0.0) * 3.2);
     }
-    float rough = (value_noise(float3(at * 1.6, seed * 40.0)) - 0.5) * 1.5 + (value_noise(float3(at * 4.6, seed * 90.0)) - 0.5) * 0.5;
+    float rough = (value_noise(float3(at * 1.1, seed * 40.0)) - 0.5) * 1.3 + (value_noise(float3(at * 2.7, seed * 90.0)) - 0.5) * 0.3;
     return max(top + rough, 0.5);
 }
 
