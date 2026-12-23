@@ -1,0 +1,67 @@
+<div id="menu" class="{menu.kind}" show="menu">
+  <div id="choices" class="window">
+    <div id="name">
+      <div class="stamp">Plastic</div>
+      <div class="stamp">Battalion</div>
+    </div>
+    <div class="stripes"></div>
+    <button repeat="menu" class="choice {state}" action="{action}"><span class="stamp">{name}</span></button>
+    <div class="version stamp">Lot {version}</div>
+  </div>
+</div>
+
+<div class="shade" show="mods">
+  <div id="mods" class="window">
+    <div class="title">
+      <span class="stamp">Mods</span>
+      <div class="stripes"></div>
+      <button action="menu:back">×</button>
+    </div>
+    <div id="list">
+      <button repeat="mods" class="mod {state}" action="mods:pick {n}">
+        <div class="lamp"></div>
+        <div class="does">
+          <div class="stamp">{name}</div>
+          <div class="small">{detail}</div>
+        </div>
+      </button>
+    </div>
+    <div id="faults">
+      <div repeat="mods.problems" class="message bad">{text}</div>
+    </div>
+    <div class="message">{mods.message}</div>
+    <div class="ends">
+      <button action="mods:more" show="mods.more">More, {mods.page}</button>
+      <button action="mods:new">Make a new one</button>
+      <button action="mods:folder">Open the folder</button>
+      <button action="menu:back">Done</button>
+    </div>
+  </div>
+</div>
+
+<div class="shade" show="keys">
+  <div id="keys" class="window">
+    <div class="title">
+      <span class="stamp">Keys</span>
+      <div class="stripes"></div>
+      <button action="keys:close">×</button>
+    </div>
+    <div class="pages">
+      <div class="page">
+        <div repeat="binds" class="bind">
+          <span class="does">{name}</span>
+          <button class="pick {one.state}" action="keys:set {n} 0">{one}</button>
+          <button class="pick {two.state}" action="keys:set {n} 1">{two}</button>
+        </div>
+      </div>
+      <div class="tabs">
+        <button repeat="tabs" class="tab {state}" action="keys:tab {n}">{name}</button>
+      </div>
+    </div>
+    <div class="message {keys.kind}">{keys.message}</div>
+    <div class="ends">
+      <button action="keys:reset">{keys.reset}</button>
+      <button action="keys:close">Done</button>
+    </div>
+  </div>
+</div>

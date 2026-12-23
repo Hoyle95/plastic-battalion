@@ -11,7 +11,7 @@
 </div>
 
 <div id="top">
-  <div id="counts" class="panel">
+  <div id="counts" class="panel" show="playing">
     <div repeat="counts" class="count {kind}"><b class="stamp">{value}</b> {name}</div>
   </div>
   <div id="banner" class="panel" show="banner">
@@ -20,7 +20,7 @@
   </div>
 </div>
 
-<div id="help">
+<div id="help" show="playing">
   <div repeat="help" class="hint">
     <span class="does">{name}</span>
     <span class="key" show="key">{key}</span>
@@ -32,7 +32,7 @@
   <div class="version stamp">Lot {version}</div>
 </div>
 
-<div id="bottom">
+<div id="bottom" show="playing">
   <div id="frame" show="match"><map/></div>
   <div id="work">
     <div id="chosen" class="panel" show="site">
@@ -49,33 +49,6 @@
           <div class="small">{detail}</div>
         </div>
       </button>
-    </div>
-  </div>
-</div>
-
-<div id="shade" show="keys">
-  <div id="keys">
-    <div class="title">
-      <span class="stamp">Keys</span>
-      <div class="stripes"></div>
-      <button action="keys:close">×</button>
-    </div>
-    <div class="pages">
-      <div class="page">
-        <div repeat="binds" class="bind">
-          <span class="does">{name}</span>
-          <button class="pick {one.state}" action="keys:set {n} 0">{one}</button>
-          <button class="pick {two.state}" action="keys:set {n} 1">{two}</button>
-        </div>
-      </div>
-      <div class="tabs">
-        <button repeat="tabs" class="tab {state}" action="keys:tab {n}">{name}</button>
-      </div>
-    </div>
-    <div class="message {keys.kind}">{keys.message}</div>
-    <div class="ends">
-      <button action="keys:reset">{keys.reset}</button>
-      <button action="keys:close">Done</button>
     </div>
   </div>
 </div>

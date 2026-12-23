@@ -4,11 +4,15 @@ pub const SITE: u16 = 0x8000;
 pub const CAP: usize = 500;
 pub const QUEUE: usize = 10;
 pub const LOAD: i32 = 24;
+pub const TANK: i32 = 50;
+pub const OPEN: usize = 8;
 pub const REACH: i32 = 48 * ONE;
 const START: i32 = 400;
 const HEAP: i32 = 4000;
-const SCRAP: i32 = 8;
+pub const SCRAP: i32 = 8;
+pub const MERGE: i32 = 9 * ONE;
 const LOADING: u16 = 36;
+const GULP: i32 = 2;
 const UNLOADING: u16 = 16;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -91,6 +95,7 @@ pub struct Site {
     pub at: [i32; 2],
     pub health: i32,
     pub built: i32,
+    pub paid: i32,
     pub queue: u8,
     pub progress: i32,
     pub rally: Option<[i32; 2]>,
@@ -112,12 +117,41 @@ impl Site {
         self.alive() && self.built >= self.make.plan().ticks
     }
 
+    pub fn unfinished(&self) -> bool {
+        self.alive() && self.built < self.make.plan().ticks
+    }
+
     pub fn edge(&self, from: [i32; 2], out: i32) -> [i32; 2] {
         let half = self.make.plan().half;
         let (dx, dz) = (from[0] - self.at[0], from[1] - self.at[1]);
         let (cx, cz) = (dx.clamp(-half[0], half[0]), dz.clamp(-half[1], half[1]));
         let away = unit((dx - cx) as i64, (dz - cz) as i64);
         [self.at[0] + cx + away[0] * (out / ONE), self.at[1] + cz + away[1] * (out / ONE)]
+    }
+
+    fn around(&self, from: [i32; 2], shift: i32) -> [i32; 2] {
+        let half = self.make.plan().half.map(|h| h + 4 * ONE);
+        let (dx, dz) = (from[0] - self.at[0], from[1] - self.at[1]);
+        let (cx, cz) = (dx.clamp(-half[0], half[0]), dz.clamp(-half[1], half[1]));
+        let (wide, deep) = (half[0] * 2, half[1] * 2);
+        let start = if dz.abs() - half[1] >= dx.abs() - half[0] {
+            if dz < 0 { cx + half[0] } else { wide + deep + half[0] - cx }
+        } else if dx > 0 {
+            wide + cz + half[1]
+        } else {
+            wide * 2 + deep + half[1] - cz
+        };
+        let s = (start + shift).rem_euclid(2 * (wide + deep));
+        let [x, z] = if s < wide {
+            [s - half[0], -half[1]]
+        } else if s < wide + deep {
+            [half[0], s - wide - half[1]]
+        } else if s < wide * 2 + deep {
+            [half[0] - (s - wide - deep), half[1]]
+        } else {
+            [-half[0], half[1] - (s - wide * 2 - deep)]
+        };
+        [self.at[0] + x, self.at[1] + z]
     }
 
     fn obstacle(&self) -> Obstacle {
@@ -132,6 +166,7 @@ pub struct Pile {
     pub amount: i32,
     pub full: i32,
     pub scrap: bool,
+    pub mix: [i32; 2],
 }
 
 impl Pile {
@@ -150,6 +185,26 @@ enum Job {
     Returning,
     Unloading(u16),
     Parked,
+    Fetching,
+    Filling,
+    Carrying,
+    Squirting,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Flow {
+    Pile(u16),
+    Fill(u16),
+    Build(u16),
+    Empty(u16),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Hose {
+    pub unit: u16,
+    pub flow: Option<Flow>,
+    pub load: i32,
+    pub work: Option<u16>,
 }
 
 pub(crate) struct Truck {
@@ -158,6 +213,9 @@ pub(crate) struct Truck {
     pile: Option<usize>,
     load: i32,
     since: u32,
+    work: Option<usize>,
+    store: Option<usize>,
+    flowing: bool,
 }
 
 #[derive(Clone, Default)]
@@ -165,6 +223,7 @@ pub struct Board {
     pub plastic: [i32; 2],
     pub sites: Vec<Site>,
     pub piles: Vec<Pile>,
+    pub hoses: Vec<Hose>,
     pub count: [usize; 2],
     pub over: Option<u8>,
 }
@@ -268,7 +327,7 @@ impl World {
         self.base.ai = ai;
         self.base.board.plastic = [START; 2];
         for p in piles {
-            self.base.board.piles.push(Pile { at: *p, amount: HEAP, full: HEAP, scrap: false });
+            self.base.board.piles.push(Pile { at: *p, amount: HEAP, full: HEAP, scrap: false, mix: [0; 2] });
         }
         for army in 0..2u8 {
             let side = if army == 0 { 1 } else { -1 };
@@ -280,6 +339,7 @@ impl World {
                 at,
                 health: make.plan().health,
                 built: make.plan().ticks,
+                paid: make.plan().cost,
                 queue: 0,
                 progress: 0,
                 rally: None,
@@ -347,7 +407,7 @@ impl World {
         self.kind.push(kind);
         self.base.board.count[army as usize] += 1;
         if kind == Kind::Truck {
-            self.base.trucks.push(Truck { unit: i as u16, job: Job::Look, pile: None, load: 0, since: 0 });
+            self.base.trucks.push(Truck { unit: i as u16, job: Job::Look, pile: None, load: 0, since: 0, work: None, store: None, flowing: false });
         }
         Some(i)
     }
@@ -372,13 +432,14 @@ impl World {
                 let cost = make.plan().cost;
                 let living = (0..self.position.len()).filter(|&i| self.alive[i] && self.army_of[i] != army).map(|i| self.position[i]);
                 let room = x.unsigned_abs() < (HALF_X * ONE) as u32 && z.unsigned_abs() < (HALF_Z * ONE) as u32;
-                if !room || self.base.board.plastic[purse] < cost || self.base.board.sites.len() >= 200 {
+                let crew = self.base.trucks.iter().any(|t| units.contains(&t.unit));
+                let open = self.base.board.sites.iter().filter(|s| s.army == army && s.unfinished()).count();
+                if !room || !crew || open >= OPEN || self.base.board.plastic[purse] < cost || self.base.board.sites.len() >= 200 {
                     return;
                 }
                 if !fits(&self.base.fixed, &self.base.board, living, army, make, [x, z]) {
                     return;
                 }
-                self.base.board.plastic[purse] -= cost;
                 let health = make.plan().health / 10;
                 self.base.board.sites.push(Site {
                     make,
@@ -386,6 +447,7 @@ impl World {
                     at: [x, z],
                     health,
                     built: 0,
+                    paid: 0,
                     queue: 0,
                     progress: 0,
                     rally: None,
@@ -401,6 +463,12 @@ impl World {
                         self.settle[i] = 0;
                     }
                 }
+                self.assign(units, self.base.board.sites.len() - 1);
+            }
+            Act::Work { site } => {
+                if let Some(n) = self.site(site, army).filter(|&n| self.base.board.sites[n].unfinished()) {
+                    self.assign(units, n);
+                }
             }
             Act::Train { site } => {
                 let Some(n) = self.site(site, army) else { return };
@@ -414,6 +482,12 @@ impl World {
             Act::Cancel { site } => {
                 let Some(n) = self.site(site, army) else { return };
                 let site = &mut self.base.board.sites[n];
+                if site.unfinished() {
+                    site.health = 0;
+                    self.base.board.plastic[purse] += site.paid;
+                    self.rebuild();
+                    return;
+                }
                 if site.queue > 0 {
                     site.queue -= 1;
                     if site.queue == 0 {
@@ -434,6 +508,7 @@ impl World {
                         t.pile = Some(pile as usize).filter(|&p| p < self.base.board.piles.len());
                         t.job = if t.load > 0 { Job::Returning } else { Job::Look };
                         t.since = 1000;
+                        t.work = None;
                     }
                 }
             }
@@ -441,6 +516,7 @@ impl World {
                 for t in &mut self.base.trucks {
                     if units.contains(&t.unit) {
                         t.job = Job::Parked;
+                        t.work = None;
                     }
                 }
             }
@@ -455,21 +531,27 @@ impl World {
         self.base.board.count[self.army_of[i] as usize] -= 1;
         let worth = match self.kind[i] {
             Kind::Soldier => SCRAP,
-            Kind::Truck => 30 + self.load_of(i),
+            Kind::Truck => 30 + self.load_of(i) / 2,
         };
         self.base.trucks.retain(|t| t.unit as usize != i);
-        self.litter(at, worth);
+        self.base.board.hoses.retain(|h| h.unit as usize != i);
+        self.litter(at, worth, self.army_of[i]);
     }
 
-    fn litter(&mut self, at: [i32; 2], worth: i32) {
+    fn litter(&mut self, at: [i32; 2], worth: i32, army: u8) {
+        if worth <= 0 {
+            return;
+        }
+        let own = [worth * (1 - army as i32), worth * army as i32];
         let piles = &mut self.base.board.piles;
-        let near = |p: &&mut Pile| p.scrap && p.amount > 0 && length((p.at[0] - at[0]) as i64, (p.at[1] - at[1]) as i64) < 9 * ONE as i64;
+        let near = |p: &&mut Pile| p.scrap && p.amount > 0 && length((p.at[0] - at[0]) as i64, (p.at[1] - at[1]) as i64) < MERGE as i64;
         if let Some(p) = piles.iter_mut().find(near) {
             p.amount += worth;
             p.full = p.full.max(p.amount);
+            p.mix = [p.mix[0] + own[0], p.mix[1] + own[1]];
             return;
         }
-        let new = Pile { at, amount: worth, full: worth, scrap: true };
+        let new = Pile { at, amount: worth, full: worth, scrap: true, mix: own };
         match piles.iter_mut().find(|p| p.scrap && p.amount == 0) {
             Some(p) => *p = new,
             None => piles.push(new),
@@ -485,9 +567,9 @@ impl World {
         if site.health <= 0 {
             site.health = 0;
             site.queue = 0;
-            let (at, worth) = (site.at, site.make.plan().cost / 3);
+            let (at, worth, army) = (site.at, site.paid / 3, site.army);
             self.events.push(Event::Crash { site: n as u16, by });
-            self.litter(at, worth);
+            self.litter(at, worth, army);
             self.rebuild();
         }
     }
@@ -563,13 +645,18 @@ impl World {
                     }
                     self.base.trucks[k].since = 0;
                     let wanted = self.base.trucks[k].pile.filter(|&p| self.base.board.piles[p].amount > 0);
+                    if wanted.is_none() && self.base.trucks[k].load > 0 {
+                        (self.base.trucks[k].job, self.base.trucks[k].since) = (Job::Returning, 1000);
+                        continue;
+                    }
                     let home = self.home(here, army).map_or(here, |n| self.base.board.sites[n].at);
                     let score = |p: &Pile| {
                         let far = |a: [i32; 2]| length((p.at[0] - a[0]) as i64, (p.at[1] - a[1]) as i64);
-                        far(home) * 2 + far(here)
+                        let small = if p.scrap { (LOAD - p.amount).max(0) as i64 * 3 * ONE as i64 } else { 0 };
+                        far(home) * 2 + far(here) + small
                     };
                     let piles = &self.base.board.piles;
-                    let least = |p: &Pile| p.amount >= if p.scrap { LOAD / 2 } else { 1 };
+                    let least = |p: &Pile| p.amount >= if p.scrap { SCRAP } else { 1 };
                     let pick = wanted.or_else(|| (0..piles.len()).filter(|&p| least(&piles[p])).min_by_key(|&p| (score(&piles[p]), p)));
                     let Some(p) = pick else { continue };
                     let pile = piles[p];
@@ -593,19 +680,34 @@ impl World {
                         _ => {}
                     }
                 }
-                Job::Loading(0) => {
+                Job::Loading(n) => {
                     let Some(p) = self.base.trucks[k].pile else { continue };
-                    let room = LOAD - self.base.trucks[k].load;
                     let pile = &mut self.base.board.piles[p];
-                    let took = room.min(pile.amount);
+                    let space = LOAD - self.base.trucks[k].load;
+                    let room = if pile.scrap && pile.amount < space + SCRAP { pile.amount } else { space.max(0) };
+                    let took = if n == 0 && pile.scrap { room } else if n % 3 == 0 { room.min(pile.amount).min(GULP) } else { 0 };
                     pile.amount -= took;
                     let (scrap, empty, at) = (pile.scrap, pile.amount == 0, pile.at);
                     self.base.trucks[k].load += took;
                     if scrap && took > 0 {
-                        self.events.push(Event::Swept { x: at[0], z: at[1], worth: took });
+                        self.events.push(Event::Swept { x: at[0], z: at[1], worth: took, by: u });
                     }
-                    if empty && !scrap {
+                    if empty && !scrap && took > 0 {
                         self.rebuild();
+                    }
+                    if n > 0 && !empty && room > took {
+                        self.base.trucks[k].job = Job::Loading(n - 1);
+                        continue;
+                    }
+                    if scrap && (1..LOAD - 4).contains(&self.base.trucks[k].load) {
+                        let away = |p: &Pile| length((p.at[0] - here[0]) as i64, (p.at[1] - here[1]) as i64);
+                        let piles = &self.base.board.piles;
+                        let more = (0..piles.len()).filter(|&p| piles[p].scrap && piles[p].amount > 0 && away(&piles[p]) < 30 * ONE as i64).min_by_key(|&p| (away(&piles[p]), p));
+                        if more.is_some() {
+                            let t = &mut self.base.trucks[k];
+                            (t.pile, t.job, t.since) = (more, Job::Look, 20);
+                            continue;
+                        }
                     }
                     if self.base.trucks[k].load == 0 {
                         self.base.trucks[k].job = Job::Look;
@@ -614,12 +716,12 @@ impl World {
                     self.base.trucks[k].job = Job::Returning;
                     self.base.trucks[k].since = 1000;
                 }
-                Job::Loading(n) => self.base.trucks[k].job = Job::Loading(n - 1),
                 Job::Returning => {
                     let Some(n) = self.home(here, army) else { continue };
                     let site = self.base.board.sites[n];
                     if close(site.edge(here, 0), 6 * ONE) {
                         self.base.trucks[k].job = Job::Unloading(UNLOADING);
+                        self.base.trucks[k].store = Some(n);
                     } else if since > 600 {
                         self.base.trucks[k].since = 0;
                         let slide = (u as i32 * 53 % 7 - 3) * ONE;
@@ -635,8 +737,143 @@ impl World {
                     self.base.trucks[k].since = 20;
                 }
                 Job::Unloading(n) => self.base.trucks[k].job = Job::Unloading(n - 1),
+                Job::Fetching | Job::Filling | Job::Carrying | Job::Squirting => self.build(k),
             }
         }
+        let board = &mut self.base.board;
+        board.hoses.clear();
+        for t in &self.base.trucks {
+            let work = t.work.map(|n| n as u16);
+            let store = t.store.map(|n| n as u16);
+            let flow = match t.job {
+                Job::Loading(_) => t.pile.map(|p| Flow::Pile(p as u16)),
+                Job::Unloading(_) => store.map(Flow::Empty),
+                Job::Filling if t.flowing => store.map(Flow::Fill),
+                Job::Squirting => work.map(Flow::Build),
+                _ => None,
+            };
+            board.hoses.push(Hose { unit: t.unit, flow, load: t.load, work });
+        }
+    }
+
+    fn assign(&mut self, units: &[u16], n: usize) {
+        for t in self.base.trucks.iter_mut().filter(|t| units.contains(&t.unit)) {
+            t.work = Some(n);
+            t.job = if t.load > 0 { Job::Carrying } else { Job::Fetching };
+            t.since = 1000;
+        }
+    }
+
+    fn short(&self, n: usize) -> i32 {
+        let site = &self.base.board.sites[n];
+        let coming: i32 = self.base.trucks.iter().filter(|t| t.work == Some(n)).map(|t| t.load).sum();
+        site.make.plan().cost - site.paid - coming
+    }
+
+    fn drive(&mut self, k: usize, n: usize) {
+        let t = &self.base.trucks[k];
+        let (u, work, here) = (t.unit, t.work, self.position[t.unit as usize]);
+        let mates = self.base.trucks.iter().filter(|t| t.work == work);
+        let (mut rank, mut count) = (0, 0);
+        for m in mates {
+            rank += (m.unit < u) as i32;
+            count += 1;
+        }
+        self.base.trucks[k].since = 0;
+        let site = self.base.board.sites[n];
+        let spot = site.around(here, (rank * 2 - count + 1) * BERTH * 3 / 4);
+        self.go(u, site.at, spot);
+    }
+
+    fn build(&mut self, k: usize) {
+        let t = &self.base.trucks[k];
+        let i = t.unit as usize;
+        let (job, since, load) = (t.job, t.since, t.load);
+        let (here, army) = (self.position[i], self.army_of[i]);
+        let Some(n) = t.work.filter(|&n| self.base.board.sites[n].unfinished()) else {
+            self.relieve(k);
+            return;
+        };
+        let beside = |s: &Site, reach: i32| {
+            let e = s.edge(here, 0);
+            length((e[0] - here[0]) as i64, (e[1] - here[1]) as i64) < reach as i64
+        };
+        match job {
+            Job::Fetching => {
+                let Some(store) = self.home(here, army).filter(|_| self.short(n) > 0) else { return };
+                if beside(&self.base.board.sites[store], 6 * ONE) {
+                    self.base.trucks[k].job = Job::Filling;
+                    self.base.trucks[k].store = Some(store);
+                } else if since > 300 {
+                    self.drive(k, store);
+                }
+            }
+            Job::Filling => {
+                let short = self.short(n);
+                let purse = &mut self.base.board.plastic[army as usize];
+                let took = GULP.min(TANK - load).min(*purse).min(short).max(0);
+                *purse -= took;
+                let t = &mut self.base.trucks[k];
+                t.load += took;
+                t.flowing = took > 0;
+                if t.load >= TANK || t.load > 0 && short <= took || t.load >= 10 && took == 0 {
+                    (t.job, t.since) = (Job::Carrying, 1000);
+                } else if short <= 0 {
+                    t.job = Job::Fetching;
+                }
+            }
+            Job::Carrying => {
+                if load == 0 {
+                    self.base.trucks[k].job = Job::Fetching;
+                } else if beside(&self.base.board.sites[n], 9 * ONE) {
+                    self.base.trucks[k].job = Job::Squirting;
+                } else if since > 300 {
+                    self.drive(k, n);
+                }
+            }
+            _ => {
+                let site = &mut self.base.board.sites[n];
+                let plan = site.make.plan();
+                let gave = 1.min(load).min(plan.cost - site.paid);
+                site.paid += gave;
+                let grown = |t: i32| plan.health * 9 / 10 * t / plan.ticks;
+                let before = site.built;
+                site.built = plan.ticks * site.paid / plan.cost;
+                site.health += grown(site.built) - grown(before);
+                let t = &mut self.base.trucks[k];
+                t.load -= gave;
+                if t.load == 0 {
+                    (t.job, t.since) = (Job::Fetching, 1000);
+                }
+            }
+        }
+    }
+
+    fn relieve(&mut self, k: usize) {
+        let i = self.base.trucks[k].unit as usize;
+        let (here, army) = (self.position[i], self.army_of[i]);
+        let sites = &self.base.board.sites;
+        let away = |n: &usize| (length((sites[*n].at[0] - here[0]) as i64, (sites[*n].at[1] - here[1]) as i64), *n);
+        let next = (0..sites.len()).filter(|&n| sites[n].army == army && sites[n].unfinished() && self.short(n) > 0).min_by_key(away);
+        let t = &mut self.base.trucks[k];
+        t.work = next;
+        t.since = 1000;
+        t.job = match next {
+            Some(_) if t.load > 0 => Job::Carrying,
+            Some(_) => Job::Fetching,
+            None if t.load > 0 => Job::Returning,
+            None => Job::Look,
+        };
+    }
+
+    fn crew(&self, army: u8, at: [i32; 2], count: usize) -> Vec<u16> {
+        let away = |t: &&Truck| {
+            let p = self.position[t.unit as usize];
+            (t.work.is_some(), length((p[0] - at[0]) as i64, (p[1] - at[1]) as i64), t.unit)
+        };
+        let mut own: Vec<&Truck> = self.base.trucks.iter().filter(|t| self.army_of[t.unit as usize] == army).collect();
+        own.sort_by_key(away);
+        own.iter().take(count).map(|t| t.unit).collect()
     }
 
     fn home(&self, from: [i32; 2], army: u8) -> Option<usize> {
@@ -659,9 +896,6 @@ impl World {
                 self.base.board.plastic[site.army as usize] += 1;
             }
             if site.built < plan.ticks {
-                site.built += 1;
-                let grown = |t: i32| plan.health * 9 / 10 * t / plan.ticks;
-                site.health += grown(site.built) - grown(site.built - 1);
                 continue;
             }
             let Some(kind) = site.make.trains().filter(|_| site.queue > 0) else { continue };
@@ -735,12 +969,20 @@ impl World {
         let trucks = self.base.trucks.iter().filter(|t| self.army_of[t.unit as usize] == army).count();
         let coming: usize = sites.iter().filter(|s| s.army == army && s.make == Make::Quarters).map(|s| s.queue as usize).sum();
         let barracks = mine(Make::Barracks);
+        let mut saving = 0;
+        for (n, s) in sites.iter().enumerate().filter(|(_, s)| s.army == army && s.unfinished()) {
+            saving += self.short(n).max(0);
+            if !self.base.trucks.iter().any(|t| t.work == Some(n)) {
+                let crew = self.crew(army, s.at, 2);
+                self.decree(army, Act::Work { site: n as u16 }, &crew);
+            }
+        }
         let minutes = self.tick / 1200;
         for (n, s) in sites.iter().enumerate().filter(|(_, s)| s.army == army && s.ready()) {
             let site = n as u16;
             match s.make {
                 Make::Quarters if trucks + coming < 4 + (minutes as usize).min(5) && s.queue < 2 => self.decree(army, Act::Train { site }, &[]),
-                Make::Barracks if s.queue < 2 && (trucks + coming >= 3 || purse(self) >= 120) => self.decree(army, Act::Train { site }, &[]),
+                Make::Barracks if s.queue < 2 && (trucks + coming >= 3 || purse(self) >= 120) && purse(self) >= saving.min(100) => self.decree(army, Act::Train { site }, &[]),
                 _ => {}
             }
         }
@@ -763,7 +1005,8 @@ impl World {
                 let x = home.at[0] + (self.chance(81) as i32 - 40) * ONE;
                 let z = home.at[1] + (self.chance(81) as i32 - 40) * ONE;
                 let before = self.base.board.sites.len();
-                self.decree(army, Act::Build { make: make as u8, x, z }, &[]);
+                let crew = self.crew(army, [x, z], 2 + (trucks > 5) as usize);
+                self.decree(army, Act::Build { make: make as u8, x, z }, &crew);
                 if self.base.board.sites.len() > before {
                     break;
                 }
@@ -829,6 +1072,7 @@ impl World {
         for s in &self.base.board.sites {
             add(s.health);
             add(s.built);
+            add(s.paid);
             add(s.queue as i32 * 1000 + s.progress);
         }
         for p in &self.base.board.piles {

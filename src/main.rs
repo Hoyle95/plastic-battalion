@@ -1,12 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod battle;
+mod bricks;
 mod benchmark;
 mod camera;
 mod command;
 mod effects;
 mod gpu;
+mod hoses;
 mod keys;
+mod menu;
+mod mods;
 mod net;
 mod pace;
 mod panel;
@@ -22,6 +26,7 @@ use camera::{Camera, Pose, START};
 use command::Command;
 use keys::{Deed, Keys};
 use kit::math::vec3;
+use menu::{Choice, Menu, Page};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -32,6 +37,8 @@ const HELP: [(&str, Deed, bool, bool); 8] = [
 
 const GAME: sim::Rules = sim::Rules { roam: [false, true], fight: true };
 const DUEL: sim::Rules = sim::Rules { roam: [false, false], fight: true };
+const BACKDROP: sim::Rules = sim::Rules { roam: [true, true], fight: true };
+const CROWD: usize = 500;
 const SHOW: sim::Rules = sim::Rules { roam: [true, true], fight: false };
 
 enum Lobby {
@@ -58,6 +65,9 @@ struct Options {
     host: Option<bool>,
     join: Option<String>,
     keys: Option<String>,
+    folder: Option<String>,
+    menu: Option<bool>,
+    mods: bool,
 }
 
 fn options() -> Options {
@@ -78,6 +88,9 @@ fn options() -> Options {
         host: None,
         join: None,
         keys: None,
+        folder: None,
+        menu: None,
+        mods: true,
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -99,6 +112,10 @@ fn options() -> Options {
             "--host" => o.host = Some(false),
             "--host-private" => o.host = Some(true),
             "--join" => o.join = Some(next()),
+            "--folder" => o.folder = Some(next()),
+            "--menu" => o.menu = Some(true),
+            "--skirmish" => o.menu = Some(false),
+            "--no-mods" => o.mods = false,
             "--keys" => o.keys = Some(next()),
             "--play" => {
                 for step in next().split(';') {
@@ -133,6 +150,10 @@ fn home(side: u8) -> Pose {
     Pose { focus: vec3(at[0] + k * 10.0, 1.0, at[1]), distance: 105.0, yaw: 0.0, pitch: 0.85 }
 }
 
+fn drift(seconds: f32) -> Pose {
+    Pose { focus: vec3(-14.0, 1.0, 4.0), distance: 92.0, yaw: 0.35 * (seconds * 0.05).sin(), pitch: 0.5 }
+}
+
 fn run() -> Result<(), String> {
     let o = options();
     let started = Instant::now();
@@ -143,11 +164,19 @@ fn run() -> Result<(), String> {
     let loaded = started.elapsed().as_secs_f32() * 1000.0;
     let scenes = [scene::Scene::arena(), scene::Scene::tabletop()];
     let mut scene = &scenes[(o.crowd > 0) as usize];
-    let mut battle = Battle::new(o.crowd, &scene.obstacles, 0, GAME, battle::SEED, None);
+    let direct = o.crowd > 0 || o.skip > 0 || o.benchmark || o.bench.is_some() || o.capture.is_some() || o.pose.is_some() || o.host.is_some() || o.join.is_some() || !o.play.is_empty();
+    let mut menu = Menu::new(o.menu.unwrap_or(!direct));
+    if menu.open() {
+        scene = &scenes[1];
+    }
+    let mut battle = if menu.open() { Battle::new(CROWD, &scene.obstacles, 0, BACKDROP, battle::SEED, None) } else { Battle::new(o.crowd, &scene.obstacles, 0, GAME, battle::SEED, None) };
     battle.skip(o.skip);
     let mut armies = o.crowd;
     let mut benchmark: Option<(Benchmark, Pose, bool, usize)> = None;
-    let (mut keys, problems) = Keys::load(o.keys.as_ref().map(std::path::PathBuf::from).or_else(keys::place));
+    let place = o.folder.as_ref().map(std::path::PathBuf::from).or_else(keys::place);
+    let (mut keys, mut problems) = Keys::load(o.keys.as_ref().map(std::path::PathBuf::from).or_else(|| place.as_ref().map(|p| p.join("keys.txt"))));
+    let mut mods = mods::Mods::load(place.filter(|_| o.mods && (o.capture.is_none() || o.folder.is_some())), &mut screen);
+    problems.extend(mods.news().filter(|n| !n.is_empty()));
     let mut settings = settings::Settings::default();
     let mut notice = (problems.iter().take(8).cloned().collect::<Vec<_>>().join("\n"), if problems.is_empty() { 0.0f32 } else { 20.0 });
     let mut lobby = Lobby::Idle;
@@ -186,8 +215,16 @@ fn run() -> Result<(), String> {
         }
         down = (down || input.press.is_some()) && input.release.is_none();
         settings.update(&mut input, &mut screen, window.pixels(), &mut keys, benchmark.is_none() && !busy);
-        if input.quit || (input.cancel && !busy && battle.link.is_none() && !command.escape()) {
+        if std::mem::take(&mut input.plain) && mods.worn() {
+            mods.pick(0, &mut screen);
+        }
+        let choice = if busy || settings.open || benchmark.is_some() { None } else { menu.update(&mut input, &mut screen, window.pixels(), &mut mods) };
+        if input.quit || choice == Some(Choice::Quit) {
             break;
+        }
+        let stop = benchmark.is_some() && input.cancel;
+        if input.cancel && !busy && !stop && !command.escape() {
+            menu.page = Page::Main;
         }
         stats ^= input.stats;
         if input.vsync {
@@ -206,6 +243,10 @@ fn run() -> Result<(), String> {
             battle.events.clear();
             continue;
         }
+        mods.watch(&mut screen, menu.page == Page::Mods, dt);
+        if let Some(news) = mods.news() {
+            notice = (news, if menu.page == Page::Mods { 0.0 } else { 20.0 });
+        }
         let mut found = None;
         if input.cancel && busy {
             lobby = Lobby::Idle;
@@ -219,6 +260,7 @@ fn run() -> Result<(), String> {
                 lobby = Lobby::Typing(address.clone());
             }
         }
+        let mut change: Option<(usize, sim::Rules, u64, Option<net::Link>)> = None;
         match &mut lobby {
             Lobby::Idle => {}
             Lobby::Host(host, _) => found = host.poll(VERSION),
@@ -246,12 +288,7 @@ fn run() -> Result<(), String> {
         }
         if let Some((link, game)) = found {
             lobby = Lobby::Idle;
-            scene = &scenes[(game.count > 0) as usize];
-            command.forget();
-            effects.clear(&scene.obstacles);
-            battle = Battle::new(game.count as usize, &scene.obstacles, battle.version + 1, DUEL, game.seed, Some(link));
-            camera.home = if battle.based { home(battle.side) } else { START };
-            camera.jump(camera.home);
+            change = Some((game.count as usize, DUEL, game.seed, Some(link)));
         }
         let over = battle.trouble().is_some() || battle.winner().is_some();
         if battle.based && !over {
@@ -261,7 +298,31 @@ fn run() -> Result<(), String> {
             input.benchmark = false;
             input.army = None;
             input.again &= over;
-            input.again |= input.cancel && (over || !command.escape());
+        }
+        let seed = battle::SEED ^ started.elapsed().as_nanos() as u64;
+        if change.is_none() && benchmark.is_none() {
+            if choice == Some(Choice::Skirmish) {
+                armies = 0;
+                change = Some((0, GAME, seed, None));
+            } else if input.army.is_some() || input.again {
+                armies = input.army.map_or(if battle.winner().is_none() { 0 } else { armies }, |n| ARMIES[n]);
+                change = Some((armies, GAME, seed, None));
+            } else if choice == Some(Choice::Leave) || (!menu.playing && battle.winner().is_some()) {
+                menu.playing = false;
+                armies = 0;
+                change = Some((CROWD, BACKDROP, seed, None));
+            }
+        }
+        if let Some((count, rules, seed, link)) = change {
+            if rules.roam != BACKDROP.roam {
+                (menu.playing, menu.page) = (true, Page::Shut);
+            }
+            scene = &scenes[(count > 0) as usize];
+            command.forget();
+            effects.clear(&scene.obstacles);
+            battle = Battle::new(count, &scene.obstacles, battle.version + 1, rules, seed, link);
+            camera.home = if battle.based { home(battle.side) } else { START };
+            camera.jump(camera.home);
         }
         if (input.benchmark || (o.benchmark && frames == 0)) && benchmark.is_none() && matches!(lobby, Lobby::Idle) {
             let title = format!(
@@ -284,23 +345,18 @@ fn run() -> Result<(), String> {
                 Step::Finished => finished = true,
             }
         } else {
-            if input.army.is_some() || input.again {
-                armies = input.army.map_or(if battle.winner().is_none() { 0 } else { armies }, |n| ARMIES[n]);
-                scene = &scenes[(armies > 0) as usize];
-                command.forget();
-                effects.clear(&scene.obstacles);
-                battle = Battle::new(armies, &scene.obstacles, battle.version + 1, GAME, battle::SEED ^ frames as u64, None);
-                camera.home = if battle.based { home(0) } else { START };
-                camera.jump(camera.home);
+            if menu.playing {
+                camera.update(&input, dt.min(0.1));
+                command.update(&mut input, &mut screen, &mut camera, size, &mut battle, &scene.obstacles, dt);
+            } else {
+                camera.jump(drift(started.elapsed().as_secs_f32()));
             }
-            camera.update(&input, dt.min(0.1));
-            command.update(&mut input, &mut screen, &mut camera, size, &mut battle, &scene.obstacles, dt);
         }
-        if finished && let Some((run, pose, vsync, count)) = benchmark.take() {
-            notice = match std::fs::write(benchmark::FILE, &run.report) {
+        if (finished || stop) && let Some((run, pose, vsync, count)) = benchmark.take() {
+            notice = if stop { Default::default() } else { match std::fs::write(benchmark::FILE, &run.report) {
                 Ok(()) => (format!("{}\nSaved as {}", run.report, benchmark::FILE), 30.0),
                 Err(e) => (format!("{}\nCould not be saved: {e}", run.report), 30.0),
-            };
+            } };
             renderer.set_vsync(vsync);
             camera.jump(pose);
             if o.benchmark {
@@ -311,7 +367,8 @@ fn run() -> Result<(), String> {
             effects.clear(&scene.obstacles);
             battle = Battle::new(armies, &scene.obstacles, battle.version + 1, GAME, battle::SEED, None);
         }
-        let flow = if settings.open && battle.link.is_none() { 0.0 } else { dt };
+        let covered = settings.open || menu.open();
+        let flow = if (settings.open || menu.open() && menu.playing) && battle.link.is_none() { 0.0 } else { dt };
         battle.update(flow);
         for event in std::mem::take(&mut battle.events) {
             effects.take(event, &battle);
@@ -373,6 +430,7 @@ fn run() -> Result<(), String> {
         }
         values.set("help.keys", format_args!("{}", keys.first(Deed::Keys)));
         settings.show(values, &keys);
+        menu.show(values, &mods, &keys, settings.open || benchmark.is_some() || !matches!(lobby, Lobby::Idle));
         banner.clear();
         if benchmark.is_none() {
             let won = battle.winner();
@@ -382,9 +440,10 @@ fn run() -> Result<(), String> {
             };
             let army = ["green", "tan"][battle.side as usize];
             match (&lobby, battle.trouble()) {
-                (Lobby::Host(_, own), _) => banner.extend([("", "Waiting for a friend. They press F10 and type:".into()), ("big", own.clone()), ("", "Esc to cancel".into())]),
+                (Lobby::Host(_, own), _) => banner.extend([("", "Waiting for a friend. They choose \"Join a friend\" and type:".into()), ("big", own.clone()), ("", "Esc to cancel".into())]),
                 (Lobby::Typing(to), _) => banner.extend([("", "Type your friend's address, then press Enter:".into()), ("big", format!("{to}_")), ("", "Esc to cancel".into())]),
                 (Lobby::Joining(_), _) => banner.push(("", "Joining...".into())),
+                _ if !menu.playing => {}
                 _ if won == Some(battle.side) => banner.extend([("big", "You won!".into()), ("", press("start a new battle"))]),
                 _ if won.is_some() => banner.extend([("big", "You lost".into()), ("", press("start a new battle"))]),
                 (_, Some(trouble)) => banner.extend([("", trouble.to_string()), ("", press("carry on alone"))]),
@@ -405,7 +464,7 @@ fn run() -> Result<(), String> {
         if benchmark.is_none() {
             if battle.based {
                 screen.bars(size, &battle, &command, &camera);
-                if !settings.open {
+                if !covered {
                     screen.map(&battle, &camera);
                 }
             }

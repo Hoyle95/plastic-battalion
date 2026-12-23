@@ -1,7 +1,7 @@
 mod base;
 mod field;
 
-pub use base::{Board, CAP, Kind, LOAD, Make, Pile, QUEUE, SITE, Site, fits, walk};
+pub use base::{Board, CAP, Flow, Hose, Kind, LOAD, MERGE, Make, OPEN, Pile, QUEUE, SCRAP, SITE, Site, TANK, fits, walk};
 use base::Base;
 use field::{Field, Ground};
 
@@ -74,6 +74,7 @@ pub enum Act {
     Cancel { site: u16 },
     Rally { site: u16, x: i32, z: i32 },
     Gather { pile: u16 },
+    Work { site: u16 },
 }
 
 #[derive(Clone)]
@@ -88,7 +89,7 @@ pub enum Event {
     Shot { from: u16, to: u16, hit: bool },
     Fall { unit: u16, by: u16, truck: bool },
     Crash { site: u16, by: u16 },
-    Swept { x: i32, z: i32, worth: i32 },
+    Swept { x: i32, z: i32, worth: i32, by: u16 },
 }
 
 #[derive(Clone, Copy)]
@@ -906,7 +907,7 @@ impl World {
             figure: match self.kind[i] {
                 _ if !self.alive[i] => FALLEN,
                 Kind::Soldier => (i * 7 % 5 < 2) as u8 | self.kick[i] << 4,
-                Kind::Truck => 8 + (self.load_of(i) > 0) as u8,
+                Kind::Truck => 8,
             },
         }));
     }

@@ -1,5 +1,7 @@
 # Plastic Battalion
 
+![Green plastic soldiers aiming across a wooden table, between toy blocks, books and a pencil](docs/header.jpg)
+
 A real-time strategy game about plastic toy soldiers, fought across bedrooms, kitchens and back gardens.
 
 Built from scratch for Windows and Linux, with its own engine.
@@ -29,8 +31,8 @@ Then [open an issue](https://github.com/Hoyle95/plastic-battalion/issues) with t
 
 You both need the same version of the game, on the same network.
 
-1. One of you presses **F9** to host. The game shows an address. If Windows asks, let the game use private networks.
-2. The other presses **F10**, types that address and presses Enter.
+1. One of you chooses **Host a friend** in the menu. The game shows an address. If Windows asks, let the game use private networks.
+2. The other chooses **Join a friend**, types that address and presses Enter.
 
 The host is the green army. To play over the internet, the host has to forward TCP port 24680 on their router, and the friend types the host's internet address.
 
@@ -48,7 +50,9 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 
 ## How to play
 
-- Trucks collect plastic from the piles of toy bricks by themselves, and from broken soldiers too
+- Choose **Skirmish** in the menu to play against the computer
+- Trucks collect plastic from the piles of toy bricks by themselves, and from the pools that broken soldiers melt into
+- Trucks build too: they fill up with plastic at your base, then squirt it onto the building until it is finished. More trucks are quicker
 - Build a barracks first, then make soldiers there. A depot near a pile makes the trucks' trip shorter. Towers guard your base
 - The first attack comes after about three minutes
 - You win when the enemy has no buildings left
@@ -63,7 +67,8 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 - Choose the whole army: Ctrl and A
 - Send them: right click. They keep marching, and shoot at what is in front of them
 - Attack: right click an enemy, or hold Ctrl and right click the table. They stop to fight whoever they meet on the way
-- Build: click a button at the bottom, or press Z, X, C or V, then click near your base. Hold Shift to place more than one
+- Build: choose one or more trucks, click a button at the bottom or press Z, X, C or V, then click near your base. Hold Shift to place more than one
+- Send more trucks to a building site: choose them, then right click it. Click the site and press G to cancel it and get the plastic back
 - Make soldiers or trucks: click the building, then press T. G cancels one. Hold Shift for five
 - Choose where new soldiers gather: click the barracks, then right click the table. A flag marks the place, and a trail shows the way
 - Send trucks to a pile: choose them, then right click it. Right click your headquarters to let them choose for themselves
@@ -73,9 +78,19 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3. On Windo
 - Save a group: Ctrl and 1 to 9. Choose it again: 1 to 9
 - Big battle without bases: F5 to F8 (500, 1,000, 2,500 or 5,000 soldiers). Enter goes back to a match with bases
 - Change the keys: press K, or click "change keys" on the right. These are the keys the game starts with
-- F1 stats, F2 vsync, F3 benchmark, F11 full screen, F12 screenshot, Home resets the view, Esc quits
+- F1 stats, F2 vsync, F3 benchmark, F11 full screen, F12 screenshot, Home resets the view, F4 goes back to the built-in look, Esc opens the menu
 
 Keys you change are saved in `keys.txt`, in `%APPDATA%\Plastic Battalion` on Windows and `~/.local/share/Plastic Battalion` on Linux. It is plain text, so you can edit it (then start the game again) or give it to a friend. Delete it to go back to the usual keys.
+
+## Mods
+
+A mod changes how the screen looks, how it is laid out, or both. In the menu, choose **Mods**, then **Make a new one**, then **Open the folder**. Each mod is a folder with:
+
+- `mod.txt`: its name, who made it and what it does
+- `screen.css`: your colours and style, put on top of the built-in ones
+- `screen.html`: your own layout, if you want one. The built-in one is in the `examples` folder to start from
+
+Save a file and the game follows straight away. Mistakes are shown with their line. To share a mod, give someone the folder. Mods can't change the battle, and can't run programs.
 
 ## Licence
 

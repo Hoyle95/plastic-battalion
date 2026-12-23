@@ -1,16 +1,21 @@
 use crate::battle::Battle;
-use crate::scene::{BUILDING, FIRST_FIGURE, FLAG, HEAP, Instance, MESHES, PARTS as PIECES, SHARD, TALL};
+use crate::bricks::Bricks;
+use crate::hoses::{Hoses, blend};
+use crate::scene::{BUILDING, FIRST_FIGURE, FLAG, Instance, MESHES, PARTS as PIECES, POOL, SHARD, TALL};
 use kit::math::{Quat, Vec3, vec3};
 use sim::{Event, HALF_X, HALF_Z, ONE, Obstacle, Pile, SITE};
 
 pub const MAX_PIECES: usize = 12288;
-pub const FIXTURES: usize = 512;
+pub const FIXTURES: usize = 6144;
 pub const MAX_SPARKS: usize = 4096;
 const PARTS: usize = 3;
 const GRAVITY: f32 = 620.0;
 const STEP: f32 = 1.0 / 120.0;
 const SPEED: f32 = 260.0;
 const FLASH: f32 = 0.07;
+const MELT: f32 = 1.7;
+const RUN: f32 = 1.3;
+const SPILLS: usize = 500;
 const TINTS: [Vec3; 2] = [vec3(0.075, 0.17, 0.04), vec3(0.56, 0.36, 0.165)];
 const MUZZLES: [Vec3; 2] = [vec3(-0.1, 4.01, 2.5), vec3(-0.25, 3.2, 2.42)];
 
@@ -38,7 +43,32 @@ struct Body {
     slot: usize,
     shape: usize,
     still: f32,
+    age: f32,
     size: f32,
+}
+
+struct Melt {
+    slot: usize,
+    from: Vec3,
+    heart: Vec3,
+    depth: f32,
+    size: f32,
+    age: f32,
+}
+
+#[derive(Default)]
+struct Pool {
+    at: [i32; 2],
+    size: f32,
+    wait: f32,
+}
+
+struct Drawn {
+    slot: usize,
+    from: Vec3,
+    size: f32,
+    age: f32,
+    unit: u16,
 }
 
 struct Shot {
@@ -63,6 +93,14 @@ pub struct Effects {
     scenery: Vec<Obstacle>,
     obstacles: Vec<Obstacle>,
     pub fixtures: Vec<Instance>,
+    hoses: Hoses,
+    bricks: Bricks,
+    drawn: Vec<Drawn>,
+    melts: Vec<Melt>,
+    pools: Vec<Pool>,
+    spills: Vec<Pile>,
+    spilt: usize,
+    pace: f32,
     trails: Vec<(u16, Vec<Vec3>)>,
     trails_key: Vec<(u16, [i32; 2])>,
     march: f32,
@@ -135,6 +173,14 @@ impl Effects {
             scenery: obstacles.to_vec(),
             obstacles: obstacles.to_vec(),
             fixtures: Vec::with_capacity(FIXTURES),
+            hoses: Hoses::default(),
+            bricks: Bricks::default(),
+            drawn: Vec::new(),
+            melts: Vec::new(),
+            pools: Vec::new(),
+            spills: Vec::new(),
+            spilt: 0,
+            pace: 0.0,
             trails: Vec::new(),
             trails_key: Vec::new(),
             march: 0.0,
@@ -152,6 +198,11 @@ impl Effects {
         self.scenery = obstacles.to_vec();
         self.obstacles = obstacles.to_vec();
         self.fixtures.clear();
+        self.hoses.clear();
+        self.drawn.clear();
+        self.melts.clear();
+        self.pools.clear();
+        self.spills.clear();
         self.trails.clear();
         self.trails_key.clear();
         self.bodies.clear();
@@ -165,7 +216,9 @@ impl Effects {
     pub fn stand(&mut self, battle: &Battle, picked: Option<u16>, ghost: Option<(sim::Make, [f32; 2], bool)>) {
         self.fixtures.clear();
         self.chosen = [0.0; 3];
+        let dt = std::mem::take(&mut self.pace);
         if !battle.based {
+            self.puddles(battle, dt);
             return;
         }
         let real = |v: i32| v as f32 / ONE as f32;
@@ -191,13 +244,8 @@ impl Effects {
         }
         for (n, p) in board.piles.iter().enumerate().filter(|(_, p)| !p.scrap && p.amount > 0) {
             self.obstacles.push(Obstacle::Circle { x: p.at[0], z: p.at[1], radius: Pile::RADIUS });
-            self.fixtures.push(Instance {
-                position: vec3(real(p.at[0]), 0.0, real(p.at[1])),
-                scale: 0.45 + 0.6 * (p.amount as f32 / p.full as f32).sqrt(),
-                rotation: Quat::axis_angle(Vec3::UP, n as f32 * 2.1),
-                tint: vec3(1.0, 1.0, 1.0),
-                kind: HEAP,
-            });
+            let at = vec3(real(p.at[0]), 0.0, real(p.at[1]));
+            self.bricks.draw(n, at, p.amount as f32 / p.full as f32, &mut self.fixtures);
         }
         self.point(battle);
         for (n, trail) in &self.trails {
@@ -228,7 +276,68 @@ impl Effects {
                 kind: BUILDING + make as u32 | 3 << 8,
             });
         }
+        self.hoses.draw(battle, TINTS, dt, &mut self.fixtures);
+        self.puddles(battle, dt);
         self.fixtures.truncate(FIXTURES);
+    }
+
+    fn puddles(&mut self, battle: &Battle, dt: f32) {
+        let piles = if battle.based { &battle.board.piles } else { &self.spills };
+        let real = |p: [i32; 2]| vec3(p[0] as f32 / ONE as f32, 0.0, p[1] as f32 / ONE as f32);
+        self.pools.resize_with(piles.len(), Pool::default);
+        for (n, (pool, pile)) in self.pools.iter_mut().zip(piles).enumerate().filter(|(_, (_, p))| p.scrap) {
+            if pool.at != pile.at || pile.amount == 0 {
+                *pool = Pool { at: pile.at, size: 0.0, wait: 1.8 };
+            }
+            pool.wait -= dt;
+            if pool.wait > 0.0 || pile.amount == 0 {
+                continue;
+            }
+            let goal = (0.6 * (pile.amount as f32).sqrt()).min(7.5);
+            pool.size += (goal - pool.size) * (1.0 - (-dt * 1.6).exp());
+            self.fixtures.push(Instance {
+                position: real(pile.at),
+                scale: pool.size,
+                rotation: Quat::axis_angle(Vec3::UP, n as f32 * 2.4),
+                tint: blend(pile.mix, TINTS) * 1.25,
+                kind: POOL,
+            });
+        }
+        for m in self.melts.iter().filter(|m| m.age > 0.0) {
+            let near = piles.iter().filter(|p| p.scrap && p.amount > 0).map(|p| real(p.at)).min_by(|a, b| (*a - m.heart).length().total_cmp(&(*b - m.heart).length()));
+            let goal = near.filter(|p| (*p - m.heart).length() < 45.0).unwrap_or(m.heart);
+            let run = ((m.age - MELT) / RUN).clamp(0.0, 1.0);
+            let run = run * run * (3.0 - 2.0 * run);
+            let grown = (m.age / MELT).min(1.0).sqrt();
+            let at = m.heart.lerp(goal, run);
+            self.fixtures.push(Instance {
+                position: vec3(at.x, 0.0, at.z),
+                scale: m.size * 1.35 * grown * (1.0 - 0.75 * run),
+                rotation: Quat::axis_angle(Vec3::UP, m.slot as f32),
+                tint: self.pieces[m.slot].tint * 1.25,
+                kind: POOL,
+            });
+        }
+        self.fixtures.truncate(FIXTURES);
+    }
+
+    fn spill(&mut self, at: [f32; 2], army: usize) {
+        let at = at.map(|v| (v * ONE as f32) as i32);
+        let near = |p: &&mut Pile| (p.at[0] - at[0]).abs().max((p.at[1] - at[1]).abs()) < sim::MERGE;
+        let worth = sim::SCRAP;
+        let mix = [worth * (1 - army as i32), worth * army as i32];
+        if let Some(p) = self.spills.iter_mut().find(near) {
+            p.amount = (p.amount + worth).min(70);
+            p.mix = [p.mix[0] + mix[0], p.mix[1] + mix[1]];
+            return;
+        }
+        let new = Pile { at, amount: worth, full: worth, scrap: true, mix };
+        if self.spills.len() < SPILLS {
+            self.spills.push(new);
+        } else {
+            self.spills[self.spilt % SPILLS] = new;
+            self.spilt += 1;
+        }
     }
 
     fn point(&mut self, battle: &Battle) {
@@ -333,6 +442,9 @@ impl Effects {
                     let spin = Vec3::UP.cross(push) * tumble + self.scatter(tumble * 0.6);
                     self.throw(at, turn, speed, spin, shape, 1.0, army.min(1));
                 }
+                if !battle.based {
+                    self.spill([at.x, at.z], army.min(1));
+                }
                 self.version += 1;
             }
             Event::Crash { site, by } => {
@@ -352,17 +464,18 @@ impl Effects {
                 }
                 self.version += 1;
             }
-            Event::Swept { x, z, worth } => {
+            Event::Swept { x, z, worth, by } => {
                 let at = vec3(x as f32 / ONE as f32, 0.0, z as f32 / ONE as f32);
                 let mut near: Vec<(f32, usize)> = (0..self.pieces.len())
-                    .filter(|&i| self.pieces[i].scale > 0.0)
+                    .filter(|&i| self.pieces[i].scale > 0.0 && self.drawn.iter().all(|d| d.slot != i))
                     .map(|i| ((self.pieces[i].position - at).length(), i))
                     .filter(|n| n.0 < 14.0)
                     .collect();
                 near.sort_by(|a, b| a.0.total_cmp(&b.0));
                 for &(_, i) in near.iter().take(worth as usize * PARTS / 8 + 1) {
-                    self.pieces[i].scale = 0.0;
+                    self.drawn.push(Drawn { slot: i, from: self.pieces[i].position, size: self.pieces[i].scale, age: 0.0, unit: by });
                     self.bodies.retain(|b| b.slot != i);
+                    self.melts.retain(|m| m.slot != i);
                 }
                 self.version += 1;
             }
@@ -377,11 +490,13 @@ impl Effects {
         self.next += 1;
         if slot < self.pieces.len() {
             self.bodies.retain(|b| b.slot != slot);
+            self.drawn.retain(|d| d.slot != slot);
+            self.melts.retain(|m| m.slot != slot);
             self.pieces[slot] = piece;
         } else {
             self.pieces.push(piece);
         }
-        self.bodies.push(Body { speed, spin, place, slot, shape, still: 0.0, size });
+        self.bodies.push(Body { speed, spin, place, slot, shape, still: 0.0, age: 0.0, size });
     }
 
     fn step(&mut self) {
@@ -435,12 +550,20 @@ impl Effects {
             }
             body.spin = body.spin * 0.996;
             let calm = deepest > 0.0 && body.speed.dot(body.speed) < 60.0 && body.spin.dot(body.spin) < 6.0;
-            body.still = if calm { body.still + STEP } else { 0.0 };
+            body.still = if calm { body.still + STEP } else { (body.still - STEP * 0.5).max(0.0) };
+            body.age += STEP;
+            let slow = body.speed.dot(body.speed) < 150.0 && body.place.y < 4.0;
+            let rested = over_table && (body.still > 0.3 || body.age > 6.0 || (body.age > 2.2 && slow));
             piece.position = body.place - piece.rotation.rotate(shape.center * size);
             if body.place.y < -80.0 {
                 piece.scale = 0.0;
             }
-            if body.still > 0.3 || body.place.y < -80.0 {
+            if rested {
+                let top = shape.points.iter().map(|p| piece.rotation.rotate(*p * size).y).fold(0.0, f32::max);
+                let wait = (body.slot * 37 % 100) as f32 * 0.012;
+                self.melts.push(Melt { slot: body.slot, from: piece.position, heart: body.place, depth: body.place.y + top + 0.15, size, age: -0.5 - wait });
+            }
+            if rested || body.place.y < -80.0 {
                 self.bodies.swap_remove(k);
             } else {
                 k += 1;
@@ -450,6 +573,32 @@ impl Effects {
 
     pub fn update(&mut self, dt: f32) {
         self.march = (self.march + dt) % 3000.0;
+        self.pace += dt;
+        self.version += !(self.drawn.is_empty() && self.melts.is_empty()) as u64;
+        self.melts.retain_mut(|m| {
+            m.age += dt;
+            let part = (m.age / MELT).clamp(0.0, 1.0);
+            let piece = &mut self.pieces[m.slot];
+            let sunk = part * part * (3.0 - 2.0 * part);
+            piece.position = m.from - vec3(0.0, m.depth * sunk, 0.0);
+            if part >= 1.0 {
+                piece.scale = 0.0;
+            }
+            m.age < MELT + RUN
+        });
+        self.drawn.retain_mut(|d| {
+            d.age += dt;
+            let part = (d.age / 0.45).min(1.0);
+            let piece = &mut self.pieces[d.slot];
+            let Some(tip) = self.hoses.tip(d.unit).filter(|_| part < 1.0) else {
+                piece.scale = 0.0;
+                return false;
+            };
+            piece.position = d.from.lerp(tip, part * part);
+            piece.scale = d.size * (1.0 - 0.8 * part * part);
+            piece.rotation = (Quat::axis_angle(vec3(0.3, 0.9, 0.2).normalize(), dt * 14.0) * piece.rotation).normalize();
+            true
+        });
         self.clock = (self.clock + dt).min(0.05);
         while self.clock >= STEP {
             self.clock -= STEP;

@@ -21,6 +21,7 @@ fn boxes(ui: &Ui) -> Vec<&Quad> {
 #[test]
 fn the_games_own_screen_has_no_mistakes() {
     new(LAYOUT, STYLE);
+    new(include_str!("../../../assets/ui/menu.html"), STYLE);
 }
 
 #[test]

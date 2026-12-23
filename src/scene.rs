@@ -20,16 +20,22 @@ pub enum Model {
     Mug,
 }
 
-pub const FIGURES: usize = 17;
-pub const FLAG: u32 = 16;
+pub const FIGURES: usize = 28;
+pub const FLAG: u32 = 14;
+pub const HOSE: u32 = 15;
+pub const NOZZLE: u32 = 16;
+pub const BLOB: u32 = 17;
+pub const POOL: u32 = 18;
+pub const GOO: u32 = 19;
+pub const MIXED: u32 = 20;
+pub const BRICK: u32 = 21;
 pub const PARTS: usize = 6;
-pub const SHARD: usize = 10;
-pub const BUILDING: u32 = 11;
-pub const HEAP: u32 = 15;
+pub const SHARD: usize = 9;
+pub const BUILDING: u32 = 10;
 pub const TALL: [f32; 4] = [12.9, 5.3, 6.9, 12.6];
 pub const SOLDIERS: usize = 2;
 pub const FIRST_FIGURE: usize = 5;
-pub const MESHES: [&[u8]; 22] = [
+pub const MESHES: [&[u8]; 33] = [
     include_bytes!("../assets/meshes/table.mesh"),
     include_bytes!("../assets/meshes/book.mesh"),
     include_bytes!("../assets/meshes/block.mesh"),
@@ -44,14 +50,25 @@ pub const MESHES: [&[u8]; 22] = [
     include_bytes!("../assets/meshes/charger_chest.mesh"),
     include_bytes!("../assets/meshes/charger_head.mesh"),
     include_bytes!("../assets/meshes/truck.mesh"),
-    include_bytes!("../assets/meshes/truck_full.mesh"),
     include_bytes!("../assets/meshes/shard.mesh"),
     include_bytes!("../assets/meshes/quarters.mesh"),
     include_bytes!("../assets/meshes/barracks.mesh"),
     include_bytes!("../assets/meshes/depot.mesh"),
     include_bytes!("../assets/meshes/tower.mesh"),
-    include_bytes!("../assets/meshes/heap.mesh"),
     include_bytes!("../assets/meshes/flag.mesh"),
+    include_bytes!("../assets/meshes/hose.mesh"),
+    include_bytes!("../assets/meshes/nozzle.mesh"),
+    include_bytes!("../assets/meshes/blob.mesh"),
+    include_bytes!("../assets/meshes/pool.mesh"),
+    include_bytes!("../assets/meshes/goo.mesh"),
+    include_bytes!("../assets/meshes/goo_mixed.mesh"),
+    include_bytes!("../assets/meshes/brick.mesh"),
+    include_bytes!("../assets/meshes/brick_single.mesh"),
+    include_bytes!("../assets/meshes/brick_square.mesh"),
+    include_bytes!("../assets/meshes/brick_long.mesh"),
+    include_bytes!("../assets/meshes/brick_flat.mesh"),
+    include_bytes!("../assets/meshes/brick_roof.mesh"),
+    include_bytes!("../assets/meshes/brick_round.mesh"),
 ];
 
 const WHITE: Vec3 = vec3(1.0, 1.0, 1.0);
