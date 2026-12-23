@@ -2,7 +2,7 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
-## 0.4.0-pre-alpha (not released yet)
+## 0.4.0-pre-alpha (2026-12-23)
 
 ### Added
 
@@ -14,7 +14,6 @@ What changed in each version of Plastic Battalion, newest first.
 - Choose your own keys: press K, or click "change keys". Every action can have two keys, and you are warned when a key is used twice. A match against the computer waits while you do it.
 - Your keys are kept in a plain text file, `keys.txt`, which you can edit or share.
 - The buttons, hints and messages show the keys you chose.
-
 - A main menu: Skirmish, Host a friend, Join a friend, Mods, Keys and Quit, with a battle going on behind it.
 - Trucks have a hose. They suck up plastic with it, and squirt it out to put up buildings.
 - Several trucks can work on one building, and more trucks finish it sooner. To send more, choose them and right click the building.
@@ -30,7 +29,7 @@ What changed in each version of Plastic Battalion, newest first.
 - To build, choose one or more trucks first. They fetch the plastic from your base, so a building is paid for bit by bit as it goes up, not all at once.
 - Esc opens a menu during a battle, and no longer quits the game. A battle against the computer waits meanwhile.
 - The screen is now drawn from a layout file and a style sheet, like a web page.
-- The background blur is gone, and F4 with it. Everything in view is always sharp.
+- The background blur is gone. F4 now brings back the built-in look. Everything in view is always sharp.
 - The stats are laid out in columns and update four times a second, so they can be read.
 
 ## 0.3.0-pre-alpha (2026-12-23)
