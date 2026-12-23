@@ -16,7 +16,7 @@
 
 A real-time strategy game about plastic toy soldiers. Collect toy bricks, melt them down, build a base and destroy every enemy building.
 
-Play against the computer, or with up to three friends on the same network. It runs on its own engine, written from scratch.
+Play against the computer, or with up to three friends, on your own network or over the internet. It runs on its own engine, written from scratch.
 
 **It's a pre-alpha:** playable, but unfinished.
 

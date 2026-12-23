@@ -1,9 +1,9 @@
 [workspace]
-members = ["crates/kit", "crates/sim", "crates/ui", "crates/forge"]
+members = ["crates/kit", "crates/meet", "crates/sim", "crates/ui", "crates/forge"]
 
 [package]
 name = "plastic-battalion"
-version = "0.7.0-pre-alpha"
+version = "0.8.0-pre-alpha"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 ash = { version = "0.38.0", default-features = false, features = ["std"] }
 kit = { path = "crates/kit" }
+meet = { path = "crates/meet" }
 sim = { path = "crates/sim" }
 ui = { path = "crates/ui" }
 

@@ -2,6 +2,19 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
+## 0.8.0-pre-alpha (not released yet)
+
+### Added
+
+- Play with friends over the internet, with no account and nothing to change on your router. Name your lobby, press Go online, and friends pick it under Join a friend or type its name.
+- A lobby can have a password, and can be hidden so that only people who know its name can join.
+- Offensive names are blocked, for players and lobbies. If someone gets round it, everyone else sees "Player 2" instead.
+
+### Changed
+
+- Everything you send is now repeated until it arrives, so a poor connection causes fewer and shorter pauses.
+- Battles on your network now use UDP port 24680 only. If you forwarded the TCP port on your router, you no longer need to.
+
 ## 0.7.0-pre-alpha (2026-12-23)
 
 ### Added
