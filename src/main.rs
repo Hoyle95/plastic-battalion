@@ -382,6 +382,8 @@ fn run() -> Result<(), String> {
             Some(Choice::Volume(steps)) => sound.change(*steps),
             Some(Choice::Mute) => sound.silence(),
             Some(Choice::Music) => sound.quieten(),
+            Some(Choice::Backdrop) => sound.quieten_backdrop(),
+            Some(Choice::Effects) => sound.quieten_effects(),
             Some(Choice::Quality(n)) => {
                 renderer.quality = *n;
                 if let Some(path) = &kept {
@@ -519,8 +521,8 @@ fn run() -> Result<(), String> {
                 notice = (link.news.join("\n"), 8.0);
                 link.news.clear();
             }
-            if input.again && battle.board.over.is_some() && link.shared() {
-                if link.hosting() {
+            if input.again && link.shared() && link.trouble.is_none() {
+                if link.hosting() && battle.board.over.is_some() {
                     link.regroup();
                 }
                 input.again = false;
@@ -627,6 +629,7 @@ fn run() -> Result<(), String> {
         effects.stand(&battle, command.picked_site(), ghost);
         sound.watch(&battle, begun, menu.playing && benchmark.is_none());
         sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
+        sound.stage(menu.playing);
         sound.accompany(covered && benchmark.is_none());
         sound.record(dt);
         let alive = [battle.living(0), battle.living(1)];
@@ -726,8 +729,11 @@ fn run() -> Result<(), String> {
         values.set("sound.state", format_args!("{}", if sound.off() { "off" } else { "" }));
         values.set("sound.button", format_args!("{}", if sound.off() { "Muted" } else { "Mute" }));
         values.flag("silent", sound.off());
-        values.set("music.state", format_args!("{}", if sound.music { "" } else { "off" }));
-        values.set("music.button", format_args!("{}", if sound.music { "Mute" } else { "Muted" }));
+        for (state, button, on) in [("music.state", "music.button", sound.music), ("backdrop.state", "backdrop.button", sound.backdrop), ("effects.state", "effects.button", sound.effects)] {
+            values.set(state, format_args!("{}", if on { "" } else { "off" }));
+            values.set(button, format_args!("{}", if on { "Mute" } else { "Muted" }));
+        }
+        values.set("backdrop.corner", format_args!("{}", if sound.backdrop { "Mute background" } else { "Background muted" }));
         values.rows("graphics", LOOKS.len());
         for (n, name) in LOOKS.iter().enumerate() {
             values.put("graphics", n, "n", format_args!("{n}"));

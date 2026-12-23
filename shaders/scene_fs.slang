@@ -159,6 +159,12 @@ float4 fragment_main(Varying v) : SV_Target
         float seam = p.x + 0.04 * sin(p.y * 2.3) + 0.05;
         float ridge = exp(-seam * seam * 5200.0) * step(0.24, p.y) * detail * ((item.kind & 16) != 0 || v.surface.a > 0.5 ? 0.0 : 1.0) * saturate(1.6 - fwidth(p.x) * 70.0);
         float3 own = float3(v.index % 61, v.index % 53, v.index % 47);
+        if (piped(item))
+        {
+            albedo = lerp(item.tint, push.instances[v.index + 1].tint, smoothstep(0.0, 1.0, p.y));
+            p.y += float(v.index % 61);
+            own = 0.0;
+        }
         float3 cell = p * 26.0 + own;
         float speckle = value_noise(cell);
         float smudge = value_noise(p * 2.1 + own * 3.0);

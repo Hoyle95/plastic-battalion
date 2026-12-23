@@ -24,5 +24,7 @@ Varying vertex_main(uint id : SV_VulkanVertexID, uint index : SV_VulkanInstanceI
     o.color.a = lerp(o.color.a, 1.0, o.torn);
     o.thickness = lerp(o.thickness, 0.35, o.torn);
     o.index = index;
+    if (piped(i))
+        o.normal = bent(index, i, v).normal;
     return o;
 }

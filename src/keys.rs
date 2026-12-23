@@ -18,6 +18,7 @@ pub enum Deed {
     Home,
     Everyone,
     Halt,
+    Assault,
     Group(usize),
     Build(usize),
     Train(usize),
@@ -53,7 +54,7 @@ const fn entry(deed: Deed, name: &'static str, label: &'static str, tab: usize, 
     Entry { deed, name, label, tab, usual }
 }
 
-pub const COUNT: usize = 50;
+pub const COUNT: usize = 51;
 pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Up, "camera:up", "Move up", 0, "W, Up"),
     entry(Deed::Down, "camera:down", "Move down", 0, "S, Down"),
@@ -66,6 +67,7 @@ pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Home, "camera:home", "Back to the start", 0, "Home"),
     entry(Deed::Everyone, "army:everyone", "Choose the whole army", 1, "Ctrl+A"),
     entry(Deed::Halt, "army:stop", "Stop", 1, "H"),
+    entry(Deed::Assault, "army:attack-move", "Attack move", 1, "Tab"),
     entry(Deed::Group(0), "group:1", "Group 1", 1, "1"),
     entry(Deed::Group(1), "group:2", "Group 2", 1, "2"),
     entry(Deed::Group(2), "group:3", "Group 3", 1, "3"),

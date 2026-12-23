@@ -278,8 +278,54 @@ float3 place(Instance i, float3 local)
     return i.position + rotate(i.rotation, local * i.scale);
 }
 
+static const uint PIPE = 64;
+static const uint LAST = 128;
+static const uint FIRST = 256;
+
+bool piped(Instance i)
+{
+    return (i.kind & PIPE) != 0;
+}
+
+struct Bent
+{
+    float3 at;
+    float3 normal;
+};
+
+Bent bent(uint index, Instance a, Vertex v)
+{
+    Instance b = push.instances[index + 1];
+    float3 p = vertex_local(v);
+    float3 n = vertex_normal(v);
+    precise float t = saturate(p.y);
+    precise float t2 = t * t;
+    precise float t3 = t2 * t;
+    precise float span = length(b.position - a.position);
+    precise float3 from = rotate(a.rotation, float3(0, 1, 0));
+    precise float3 to = rotate(b.rotation, float3(0, 1, 0));
+    precise float3 middle = a.position * (2.0 * t3 - 3.0 * t2 + 1.0) + b.position * (3.0 * t2 - 2.0 * t3) + (from * (t3 - 2.0 * t2 + t) + to * (t3 - t2)) * span;
+    precise float3 along = normalize((a.position - b.position) * (6.0 * t2 - 6.0 * t) + (from * (3.0 * t2 - 4.0 * t + 1.0) + to * (3.0 * t2 - 2.0 * t)) * span);
+    precise float3 x = lerp(rotate(a.rotation, float3(1, 0, 0)), rotate(b.rotation, float3(1, 0, 0)), t);
+    x = normalize(x - along * dot(x, along));
+    precise float3 z = cross(x, along);
+    float before = (a.kind & FIRST) != 0 ? a.scale : push.instances[index - 1].scale;
+    float after = (b.kind & LAST) != 0 ? b.scale : push.instances[index + 2].scale;
+    precise float2 lean = float2(b.scale - before, after - a.scale) * 0.5;
+    precise float wide = a.scale * (2.0 * t3 - 3.0 * t2 + 1.0) + b.scale * (3.0 * t2 - 2.0 * t3) + lean.x * (t3 - 2.0 * t2 + t) + lean.y * (t3 - t2);
+    float swell = (a.scale - b.scale) * (6.0 * t2 - 6.0 * t) + lean.x * (3.0 * t2 - 4.0 * t + 1.0) + lean.y * (3.0 * t2 - 2.0 * t);
+    float slope = swell * length(p.xz) / max(span, 0.01);
+    Bent o;
+    o.at = middle + (x * p.x + z * p.z) * wide;
+    float3 side = x * n.x + z * n.z;
+    o.normal = normalize(side + along * (n.y - slope * length(n.xz)));
+    return o;
+}
+
 float3 stand(uint index, Instance i, Vertex v)
 {
+    if (piped(i))
+        return bent(index, i, v).at;
     precise float3 local = vertex_local(v);
     if (posed(i))
         local = pull(index, v, local, false);

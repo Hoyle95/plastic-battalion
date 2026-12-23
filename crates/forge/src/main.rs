@@ -13,6 +13,7 @@ mod music;
 mod sound;
 
 use kit::math::{Vec3, vec3};
+use std::f32::consts::TAU;
 use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
@@ -46,7 +47,7 @@ fn save(path: &str, data: &[u8]) {
 
 const ARMY: [&str; 7] = ["rifleman", "charger", "grenadier", "bazooka", "gunner", "sniper", "mortar"];
 
-const POSTS: [(&str, f32, [usize; 3]); 23] = [
+const POSTS: [(&str, f32, [usize; 3]); 22] = [
     ("tower", 0.036, [16000, 6000, 2000]),
     ("tower_roof", 0.036, [26000, 9000, 3000]),
     ("tower_gun", 0.036, [30000, 10000, 3200]),
@@ -55,7 +56,6 @@ const POSTS: [(&str, f32, [usize; 3]); 23] = [
     ("turret", 0.022, [16000, 4500, 1300]),
     ("track", 0.024, [9000, 2400, 700]),
     ("truck", 0.022, [34000, 9000, 2600]),
-    ("hose", 0.018, [1400, 500, 160]),
     ("arm", 0.012, [3000, 900, 280]),
     ("torch", 0.012, [3600, 1100, 320]),
     ("hatch", 0.014, [2200, 700, 220]),
@@ -77,7 +77,12 @@ fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
     let model = solid::Figure::load(&format!("{folder}/{name}.obj")).solid(None, None);
     let raw = mesher::surface_nets(&model, cell);
     let mut lods: Vec<_> = mesher::simplify(&model, &raw, &targets[..2]).iter().map(|l| mesher::finish(&model, l, cell * 0.35, 0.9)).collect();
-    for (target, coarse) in [(targets[2], 2.4), (targets[2] / 3, 4.2)] {
+    let mut rough = vec![(targets[2], 2.4), (targets[2] / 3, 4.2)];
+    if lods[1].1.len() / 3 > targets[1] * 11 / 10 {
+        lods.truncate(1);
+        rough.insert(0, (targets[1], 1.4));
+    }
+    for (target, coarse) in rough {
         let bold = mesher::Bold { model: &model, grow: cell * coarse * 0.45 };
         let raw = mesher::surface_nets(&bold, cell * coarse);
         lods.push(mesher::finish(&bold, &mesher::simplify(&bold, &raw, &[target])[0], cell * coarse, 0.9));
@@ -137,6 +142,36 @@ fn drill(folder: &str) {
     out.extend(rigs.iter().flatten());
     save("poses.bin", &out.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
     println!("poses: {} KB", out.len() * 4 / 1024);
+}
+
+fn pipe() {
+    let lods = [(24, 22, 0.014), (12, 14, 0.014), (5, 10, 0.0), (3, 6, 0.0)].map(|(rows, sides, rib): (usize, usize, f32)| {
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        for row in 0..=rows {
+            let y = row as f32 / rows as f32;
+            let (wave, slope) = ((y * 3.0 * TAU).cos(), -(y * 3.0 * TAU).sin() * 3.0 * TAU / 0.34);
+            for side in 0..=sides {
+                let (s, c) = (side as f32 / sides as f32 * TAU).sin_cos();
+                let r = 0.2 + rib * wave;
+                let q = vec3(c * r, y - 0.5, s * r) * (32767.0 / 0.5);
+                vertices.push(kit::mesh::Vertex {
+                    position: [q.x, q.y, q.z].map(|v| v.round().clamp(-32767.0, 32767.0) as i16),
+                    thickness: 8000,
+                    normal: kit::mesh::encode_normal(vec3(c, -rib * slope, s).normalize()),
+                    color: [255, 255, 255, if rib > 0.0 { (225.0 + 30.0 * wave) as u8 } else { 235 }],
+                    surface: [91, 0, 255, 255],
+                });
+                if row < rows && side < sides {
+                    let (a, b) = ((row * (sides + 1) + side) as u16, ((row + 1) * (sides + 1) + side) as u16);
+                    indices.extend([a, b, a + 1, a + 1, b, b + 1]);
+                }
+            }
+        }
+        (vertices, indices)
+    });
+    save("meshes/hose.mesh", &kit::mesh::write(vec3(0.0, 0.5, 0.0), 0.5, &lods));
+    println!("hose: {:?}", lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>());
 }
 
 fn slab(name: &str, half: Vec3, bevel: f32, color: [u8; 3], rough: f32) {
@@ -239,6 +274,9 @@ fn main() {
         }
         save("sounds/march.tape", &music::bake());
         println!("sounds");
+    }
+    if want("hose") {
+        pipe();
     }
     if want("room") {
         save("room.bin", &room::bake());

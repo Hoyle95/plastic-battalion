@@ -349,6 +349,25 @@ pub fn simplify(m: &dyn Model, raw: &Raw, targets: &[usize]) -> Vec<Raw> {
                 }
             }
             around[a].retain(|t| alive[*t as usize]);
+            let mut faces: Vec<([u32; 3], u32)> = around[a].iter().map(|&t| {
+                let mut corners = tris[t as usize];
+                corners.sort_unstable();
+                (corners, t)
+            }).collect();
+            faces.sort_unstable();
+            let mut k = 1;
+            while k < faces.len() {
+                if faces[k - 1].0 != faces[k].0 {
+                    k += 1;
+                    continue;
+                }
+                for f in [faces[k - 1], faces[k]] {
+                    alive[f.1 as usize] = false;
+                    count -= 1;
+                    f.0.iter().for_each(|&v| around[v as usize].retain(|t| *t != f.1));
+                }
+                k += 2;
+            }
             stamp[a] += 1;
             stamp[b] += 1;
             ring.clear();

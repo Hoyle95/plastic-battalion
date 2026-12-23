@@ -153,8 +153,11 @@ impl Server {
         if notice.key == 0 || name.is_empty() || tidy(&notice.name, crate::LONGEST_LOBBY) != notice.name || !decent(&notice.name) {
             return RUDE;
         }
-        if self.names.get(&name).is_some_and(|key| *key != notice.key) {
-            return TAKEN;
+        if let Some(key) = self.names.get(&name).copied().filter(|key| *key != notice.key) {
+            if self.lobbies.get(&key).is_some_and(|l| l.at != from) {
+                return TAKEN;
+            }
+            self.close(key);
         }
         notice.near = notice.near.filter(|n| n.ip().is_private() || n.ip().is_loopback());
         let key = notice.key;
@@ -406,7 +409,9 @@ mod tests {
         }
         assert_eq!(w.open(at(1, 10), notice(5, "Bob")), UP);
         assert_eq!(w.open(at(2, 10), notice(6, "B.O.B")), TAKEN);
-        assert_eq!(w.open(at(1, 10), notice(5, "Bill")), UP);
+        assert_eq!(w.open(at(1, 10), notice(9, "Bob")), UP);
+        assert_eq!((w.server.lobbies.len(), w.open(at(1, 10), notice(5, "Bill"))), (1, UP));
+        w.ask(at(1, 10), Ask::Close(9));
         assert_eq!(w.open(at(2, 10), notice(6, "Bob")), UP);
         assert_eq!((w.open(at(2, 11), notice(7, "C")), w.open(at(2, 12), notice(8, "D"))), (UP, BUSY));
     }

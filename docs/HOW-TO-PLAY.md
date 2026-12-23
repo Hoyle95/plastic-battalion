@@ -108,8 +108,8 @@ These are the keys the game starts with. Press **K** to change them.
 | Order | With |
 |---|---|
 | Move | Right click. They stop to shoot at soldiers and vehicles in their way, but keep running if you send them away from the enemy |
-| Attack | Right click an enemy |
-| Attack anyone on the way | Ctrl + right click the table |
+| Attack one enemy | Right click them, or their building. Your soldiers go past everyone else, and follow if they move |
+| Attack move | Tab, then right click where to go. They stop to fight whoever they meet first. Ctrl + right click does the same |
 | Stop | H |
 
 ### Building

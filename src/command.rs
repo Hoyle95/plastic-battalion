@@ -19,6 +19,7 @@ pub struct Command {
     site: Option<u16>,
     placing: Option<Make>,
     mapping: bool,
+    assault: bool,
 }
 
 fn fixed(v: f32) -> i32 {
@@ -52,6 +53,14 @@ impl Command {
         self.placing
     }
 
+    pub fn assault(&self) -> bool {
+        self.assault
+    }
+
+    pub fn fighters(battle: &Battle) -> usize {
+        battle.picked().iter().filter(|&&u| !battle.truck(u as usize)).count()
+    }
+
     fn trucks(battle: &Battle) -> Vec<u16> {
         battle.picked().into_iter().filter(|&u| battle.truck(u as usize)).collect()
     }
@@ -63,7 +72,7 @@ impl Command {
     }
 
     pub fn escape(&mut self) -> bool {
-        self.placing.take().is_some() || self.site.take().is_some()
+        std::mem::take(&mut self.assault) || self.placing.take().is_some() || self.site.take().is_some()
     }
 
     pub fn ghost(&self, camera: &Camera, aspect: f32, battle: &Battle, scenery: &[Obstacle]) -> Option<(Make, [f32; 2], bool)> {
@@ -252,9 +261,15 @@ impl Command {
             if save {
                 self.groups[n] = battle.picked();
             } else if !self.groups[n].is_empty() {
+                self.site = None;
                 battle.choose(&self.groups[n], input.shift);
             }
         }
+        if input.assault {
+            self.assault = !self.assault;
+            self.placing = None;
+        }
+        self.assault &= self.placing.is_none() && !input.halt && Self::fighters(battle) > 0;
         if input.halt {
             battle.order(Order { army: battle.side, units: battle.picked(), act: Act::Halt });
         }
@@ -273,11 +288,13 @@ impl Command {
                 (_, Some(n)) => battle.board.sites[n as usize].at.map(|v| v as f32 / ONE as f32),
                 _ => ground,
             };
-            let hunt = foe.is_some() || fort.is_some() || input.hunt;
+            let hunt = foe.is_some() || fort.is_some() || input.hunt || self.assault;
+            self.assault = false;
+            let mark = foe.or(fort.map(|n| n | SITE));
             let (mut trucks, mut soldiers): (Vec<u16>, Vec<u16>) = battle.picked().into_iter().partition(|&u| battle.truck(u as usize));
             let army = battle.side;
             let own = self.building(at, camera, aspect, battle).filter(|&n| table && input.hunt && battle.board.meltable(n as usize, army));
-            if let Some(target) = foe.or(fort.or(own).map(|n| n | SITE)).filter(|_| !trucks.is_empty()) {
+            if let Some(target) = mark.or(own.map(|n| n | SITE)).filter(|_| !trucks.is_empty()) {
                 battle.order(Order { army, units: std::mem::take(&mut trucks), act: Act::Burn { target } });
             }
             let half = self.building(at, camera, aspect, battle).filter(|&n| {
@@ -296,7 +313,12 @@ impl Command {
                 battle.order(Order { army, units: soldiers, act: Act::Enter { site } });
             } else if !soldiers.is_empty() {
                 let (x, z) = (fixed(x), fixed(z));
-                battle.order(Order { army, units: soldiers, act: if hunt { Act::Hunt { x, z } } else { Act::March { x, z } } });
+                let act = match mark {
+                    Some(target) => Act::Strike { target },
+                    None if hunt => Act::Hunt { x, z },
+                    None => Act::March { x, z },
+                };
+                battle.order(Order { army, units: soldiers, act });
             }
             self.marker = Some(([x, z], 0.0, hunt));
         }
@@ -337,5 +359,50 @@ impl Command {
         let mut found = Self::seen(camera, aspect, battle, |p| (0..2).all(|i| (0.0..=1.0).contains(&p[i])));
         found.retain(|&i| battle.units[i as usize].figure & 15 == figure);
         battle.choose(&found, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::battle::Setup;
+    use crate::scene::Scene;
+
+    #[test]
+    fn choosing_a_group_lets_go_of_the_building() {
+        let scene = Scene::corners();
+        let mut battle = Battle::new(Setup::new(0, sim::Rules { roam: [false; 2], fight: true }), &scene, 0, None);
+        battle.skip(1);
+        let own = battle.units.iter().position(|u| u.army & 127 == battle.side).unwrap() as u16;
+        let mut command = Command { site: Some(0), ..Default::default() };
+        command.groups[2] = vec![own];
+        let (mut screen, mut camera) = (Screen::new().unwrap(), Camera::new(crate::camera::START));
+        let mut input = Input { group: Some((2, false)), ..Default::default() };
+        command.update(&mut input, &mut screen, &mut camera, (1600, 900), &mut battle, &scene.obstacles, 0.02);
+        assert_eq!((battle.picked(), command.picked_site()), (vec![own], None));
+    }
+
+    #[test]
+    fn attack_move_is_for_one_order() {
+        let scene = Scene::corners();
+        let mut battle = Battle::new(Setup::new(0, sim::Rules { roam: [false; 2], fight: true }), &scene, 0, None);
+        battle.skip(1);
+        let own = battle.units.iter().position(|u| u.army & 127 == battle.side).unwrap() as u16;
+        let (mut screen, mut camera) = (Screen::new().unwrap(), Camera::new(crate::camera::START));
+        let mut command = Command::default();
+        let mut go = |command: &mut Command, battle: &mut Battle, mut input: Input| command.update(&mut input, &mut screen, &mut camera, (1600, 900), battle, &scene.obstacles, 0.02);
+        let press = || Input { assault: true, ..Default::default() };
+        go(&mut command, &mut battle, press());
+        assert!(!command.assault());
+        battle.choose(&[own], false);
+        go(&mut command, &mut battle, press());
+        assert!(command.assault());
+        go(&mut command, &mut battle, press());
+        assert!(!command.assault());
+        go(&mut command, &mut battle, press());
+        assert!(command.escape() && !command.assault());
+        go(&mut command, &mut battle, press());
+        go(&mut command, &mut battle, Input { send: Some([0.5, 0.5]), ..Default::default() });
+        assert!(!command.assault() && command.marker().2);
     }
 }

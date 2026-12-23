@@ -38,6 +38,14 @@
       <button class="mute {sound.state}" action="sound:mute">{sound.button}</button>
     </div>
     <div class="row">
+      <span class="does small">Background battle in the menus</span>
+      <button class="mute {backdrop.state}" action="sound:backdrop">{backdrop.button}</button>
+    </div>
+    <div class="row">
+      <span class="does small">Sounds in the game</span>
+      <button class="mute {effects.state}" action="sound:effects">{effects.button}</button>
+    </div>
+    <div class="row">
       <span class="does small">Music in the menus</span>
       <button class="mute {music.state}" action="sound:music">{music.button}</button>
     </div>
@@ -49,3 +57,4 @@
     <div class="ends"><button action="menu:back">Done</button></div>
   </div>
 </div>
+<button id="backdrop" class="mute {backdrop.state}" show="backdrop" action="sound:backdrop">{backdrop.corner}</button>

@@ -78,6 +78,15 @@ void piece(uint id)
     uint figure = item.kind & 255;
     item.kind = (item.kind >> 8 & 3) | (figure > SHARD ? item.kind & 0xfffffc00 : 0) | (figure > SHARD ? 24 : 8);
     uint slot = push.globals.prop_count + BUCKET + id;
+    if (figure == HOSE)
+    {
+        bool last = (item.kind & 0x400) != 0;
+        item.kind = 24 | (last ? LAST : PIPE) | ((item.kind & 0x800) != 0 ? FIRST : 0);
+        push.instances[slot] = item;
+        if (!last)
+            sort(slot, figure, item.position, 1.8);
+        return;
+    }
     push.instances[slot] = item;
     if (figure >= HOSE && figure < TOWER)
         sort(slot, figure, item.position, figure == POOL ? item.scale * 1.2 : figure >= BRICK ? item.scale * 2.1 : 1.8);

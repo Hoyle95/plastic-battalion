@@ -660,6 +660,7 @@ impl World {
         self.health.push(kind.health());
         self.bold.push(false);
         self.target.push(ALONE);
+        self.prey.push(ALONE);
         self.reload.push((rank * 13 % 30) as u8);
         self.kick.push(0);
         self.wary.push(0);
@@ -834,7 +835,7 @@ impl World {
                     }
                 }
             }
-            Act::March { .. } | Act::Hunt { .. } | Act::Halt => {
+            Act::March { .. } | Act::Hunt { .. } | Act::Strike { .. } | Act::Halt => {
                 let since = if matches!(act, Act::Halt) { STAY } else { 0 };
                 for t in &mut self.base.trucks {
                     if units.contains(&t.unit) {
@@ -1128,7 +1129,7 @@ impl World {
 
     pub(crate) fn appoint(&mut self, army: u8, at: [i32; 2]) {
         let own = |t: &&mut Truck| self.army_of[t.unit as usize] == army;
-        if self.base.trucks.iter_mut().filter(own).any(|t| t.duty == Duty::Build) {
+        if self.base.trucks.iter_mut().filter(own).any(|t| t.duty == Duty::Build && !(t.job == Job::Parked && t.since >= STAY)) {
             return;
         }
         let far = |t: &&mut Truck| {
