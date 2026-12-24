@@ -461,7 +461,7 @@ fn picture(value: &str, line: usize, links: &mut Vec<Link>) -> Option<Setting> {
     (n < 1000).then_some(Setting::Picture(n as u16 + 1))
 }
 
-fn face(settings: &[(usize, &str)], problems: &mut Vec<Problem>, line: impl Fn(usize) -> usize, start: usize) -> Option<Face> {
+fn face(settings: &[(usize, &str)], problems: &mut Vec<Problem>, line: &impl Fn(usize) -> usize, start: usize) -> Option<Face> {
     let mut out = Face { line: line(start), ..Default::default() };
     for (at, part) in settings {
         let (name, value) = part.split_once(':').unwrap_or((part, ""));
@@ -776,7 +776,8 @@ fn tidy(text: &str) -> String {
 pub fn parse(text: &str, problems: &mut Vec<Problem>) -> Sheet {
     let clean = tidy(text);
 
-    let line = |at: usize| clean[..at].matches('\n').count() + 1;
+    let ends: Vec<usize> = clean.match_indices('\n').map(|(at, _)| at).collect();
+    let line = |at: usize| ends.partition_point(|end| *end < at) + 1;
     let first = |from: usize| from + clean[from..].len() - clean[from..].trim_start().len();
     let mut blocks = Vec::new();
     let mut at = 0;
@@ -818,7 +819,7 @@ pub fn parse(text: &str, problems: &mut Vec<Problem>) -> Sheet {
             problems.push(Problem { line: line(first(start)), says: "there are too many fonts. The most is 32".into() });
             break;
         }
-        sheet.faces.extend(face(&pairs(open, close), problems, line, first(start)));
+        sheet.faces.extend(face(&pairs(open, close), problems, &line, first(start)));
     }
     let mut links = Vec::new();
     for (order, &(start, open, close)) in blocks.iter().enumerate() {

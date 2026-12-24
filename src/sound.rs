@@ -246,7 +246,7 @@ pub struct Sound {
 
 impl Sound {
     pub fn new(on: bool, tape: Option<String>, place: Option<PathBuf>) -> Sound {
-        let saved = place.as_ref().and_then(|p| std::fs::read_to_string(p.join("settings.txt")).ok()).unwrap_or_default();
+        let saved = place.as_ref().and_then(|p| crate::mods::small(&p.join("settings.txt")).ok().flatten()).unwrap_or_default();
         let volume = setting(&saved, "volume").and_then(|v| v.parse().ok()).unwrap_or(USUAL).clamp(0, 100);
         let mute = setting(&saved, "sound") == Some("off");
         let [music, backdrop, effects] = ["music", "background", "effects"].map(|n| setting(&saved, n) != Some("off"));

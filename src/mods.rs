@@ -100,7 +100,7 @@ pub fn remember(path: &Path, name: &str, value: &str) -> std::io::Result<()> {
     keep(path, &(lines.join("\n") + "\n"))
 }
 
-fn small(path: &Path) -> std::io::Result<Option<String>> {
+pub fn small(path: &Path) -> std::io::Result<Option<String>> {
     match std::fs::metadata(path) {
         Ok(about) if about.len() > BIGGEST => Err(std::io::Error::other("it is over 512 KB")),
         Ok(_) => std::fs::read(path).map(|b| Some(String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').to_string())),
@@ -154,7 +154,7 @@ impl Mods {
         self.list.sort_by_key(|m| m.name.to_lowercase());
     }
 
-    fn wear(&mut self, screen: &mut Screen) {
+    pub fn wear(&mut self, screen: &mut Screen) {
         self.problems.clear();
         self.fresh = true;
         let folder = self.folder().filter(|_| !self.chosen.is_empty()).map(|f| f.join(&self.chosen));

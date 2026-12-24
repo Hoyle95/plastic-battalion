@@ -3,7 +3,7 @@ use crate::camera::{Camera, FOV};
 use crate::gpu::{Arena, Buffer, Gpu, Image, ImageInfo, Result, vk_error};
 use crate::battle::Battle;
 use crate::effects::{Effects, FIXTURES, MAX_PIECES, MAX_SPARKS, Spark};
-use crate::scene::{FIGURES, FIRST_FIGURE, Instance, MESHES, SOLDIERS, Scene};
+use crate::scene::{BUILDING, FIGURES, FIRST_FIGURE, FLAG, HOSE, Instance, MESHES, SOLDIERS, Scene};
 use crate::panel::{MAX_QUADS, Screen};
 use ui::Quad;
 use ash::vk::{self, Format, ImageLayout as Layout, ImageUsageFlags as Usage};
@@ -17,9 +17,11 @@ const LEVELS: usize = 4;
 const BUCKETS: usize = FIGURES * LEVELS * 2;
 const LISTS: u64 = 16384;
 const SHADOW_SIZE: u32 = 2048;
+const FAMILIES: usize = 5;
 const STEP: f32 = 1.2;
 const WOOD_SIZE: u32 = 2048;
 const WOOD_LEVELS: u32 = 12;
+const PATIENCE: u64 = 100_000_000;
 const NEAR: f32 = 0.5;
 const HDR_FORMAT: Format = Format::A2B10G10R10_UNORM_PACK32;
 const DEPTH_FORMAT: Format = Format::D32_SFLOAT;
@@ -125,9 +127,9 @@ struct Frame {
 struct Pipelines {
     layout: vk::PipelineLayout,
     cull: vk::Pipeline,
-    shadow: vk::Pipeline,
-    depth: vk::Pipeline,
-    scene: vk::Pipeline,
+    shadow: [vk::Pipeline; FAMILIES],
+    depth: [vk::Pipeline; FAMILIES],
+    scene: [vk::Pipeline; FAMILIES],
     sky: vk::Pipeline,
     ring: vk::Pipeline,
     spark: vk::Pipeline,
@@ -189,6 +191,9 @@ pub struct Renderer {
     samples: vk::SampleCountFlags,
     reach: f32,
     stale: bool,
+    asked: (u32, u32),
+    failed: Option<String>,
+    pub unsaved: Option<String>,
     instances: Buffer,
     bones: Buffer,
     poses: u64,
@@ -215,6 +220,7 @@ macro_rules! spirv {
 }
 
 struct Raster<'a> {
+    family: u32,
     vertex: &'a [u8],
     fragment: Option<&'a [u8]>,
     color: Option<Format>,
@@ -232,9 +238,12 @@ fn raster(gpu: &Gpu, layout: vk::PipelineLayout, name: &str, r: &Raster) -> Resu
         log::note(&format!("Making {name}"));
         let vertex = gpu.shader(r.vertex)?;
         let fragment = r.fragment.map(|f| gpu.shader(f)).transpose()?;
-        let mut stages = vec![vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vertex).name(c"main")];
+        let entry = [vk::SpecializationMapEntry { constant_id: 0, offset: 0, size: 4 }];
+        let family = r.family.to_le_bytes();
+        let fixed = vk::SpecializationInfo::default().map_entries(&entry).data(&family);
+        let mut stages = vec![vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vertex).name(c"main").specialization_info(&fixed)];
         if let Some(f) = fragment {
-            stages.push(vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(f).name(c"main"));
+            stages.push(vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(f).name(c"main").specialization_info(&fixed));
         }
         let input = vk::PipelineVertexInputStateCreateInfo::default();
         let assembly = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
@@ -287,6 +296,25 @@ fn raster(gpu: &Gpu, layout: vk::PipelineLayout, name: &str, r: &Raster) -> Resu
     }
 }
 
+fn families(gpu: &Gpu, layout: vk::PipelineLayout, name: &str, r: &Raster) -> Result<[vk::Pipeline; FAMILIES]> {
+    let mut made = [vk::Pipeline::null(); FAMILIES];
+    for (family, slot) in made.iter_mut().enumerate() {
+        *slot = raster(gpu, layout, name, &Raster { family: family as u32, ..*r })?;
+    }
+    Ok(made)
+}
+
+fn family(figure: usize) -> usize {
+    let figure = figure as u32;
+    if figure < 7 {
+        3
+    } else if (BUILDING..FLAG).contains(&figure) || figure == HOSE || figure >= 60 {
+        0
+    } else {
+        4
+    }
+}
+
 fn compute(gpu: &Gpu, layout: vk::PipelineLayout, name: &str, code: &[u8]) -> Result<vk::Pipeline> {
     unsafe {
         log::note(&format!("Making {name}"));
@@ -306,6 +334,7 @@ impl Pipelines {
         let info = vk::PipelineLayoutCreateInfo::default().set_layouts(&sets).push_constant_ranges(&ranges);
         let layout = unsafe { gpu.device.create_pipeline_layout(&info, None) }.map_err(vk_error)?;
         let shadow = Raster {
+            family: 0,
             vertex: spirv!("shadow"),
             fragment: None,
             color: None,
@@ -349,9 +378,9 @@ impl Pipelines {
         Ok(Pipelines {
             layout,
             cull: compute(gpu, layout, "cull", spirv!("cull"))?,
-            shadow: raster(gpu, layout, "shadow", &shadow)?,
-            depth: raster(gpu, layout, "depth", &depth)?,
-            scene: raster(gpu, layout, "scene", &scene)?,
+            shadow: families(gpu, layout, "shadow", &shadow)?,
+            depth: families(gpu, layout, "depth", &depth)?,
+            scene: families(gpu, layout, "scene", &scene)?,
             sky: raster(gpu, layout, "sky", &sky)?,
             ring: raster(gpu, layout, "ring", &ring)?,
             spark: raster(gpu, layout, "spark", &spark)?,
@@ -366,11 +395,9 @@ impl Pipelines {
         })
     }
 
-    fn all(&self) -> [vk::Pipeline; 15] {
-        [
-            self.cull, self.shadow, self.depth, self.scene, self.sky, self.ring, self.spark, self.last, self.ui, self.wood, self.ao, self.ao_blur,
-            self.halve, self.bloom_down, self.bloom_up,
-        ]
+    fn all(&self) -> impl Iterator<Item = vk::Pipeline> {
+        let single = [self.cull, self.sky, self.ring, self.spark, self.last, self.ui, self.wood, self.ao, self.ao_blur, self.halve, self.bloom_down, self.bloom_up];
+        single.into_iter().chain(self.shadow).chain(self.depth).chain(self.scene)
     }
 }
 
@@ -386,7 +413,7 @@ fn target(width: u32, height: u32, format: Format, usage: Usage, samples: vk::Sa
 }
 
 impl Renderer {
-    pub fn new(gpu: Gpu, font: &ui::font::Font, vsync: bool) -> Result<Renderer> {
+    pub fn new(gpu: Gpu, font: &ui::font::Font, vsync: bool, quality: u32) -> Result<Renderer> {
         unsafe {
             let mut fixed = Arena::default();
             let one = vk::SampleCountFlags::TYPE_1;
@@ -486,7 +513,7 @@ impl Renderer {
 
             let letters = gpu.image(&mut fixed, &target(font.size[0], font.size[1], Format::R8_UNORM, sampled, one))?;
 
-            let samples = gpu.fine;
+            let samples = fineness(&gpu, quality);
             let pipelines = Pipelines::new(&gpu, set_layout, screen_format(&gpu)?.format, samples)?;
             let ready = Layout::SHADER_READ_ONLY_OPTIMAL;
             write_slot(&gpu, set, 0, slot::SHADOW, shadow.view, ready);
@@ -602,10 +629,13 @@ impl Renderer {
                 targets: None,
                 swapchain: None,
                 vsync,
-                quality: 2,
+                quality,
                 samples,
                 reach: 0.0,
                 stale: true,
+                asked: (0, 0),
+                failed: None,
+                unsaved: None,
                 instances,
                 bones,
                 poses: geometry.address + poses_at,
@@ -663,10 +693,6 @@ impl Renderer {
         Ok(image.view)
     }
 
-    pub fn weak(&self) -> bool {
-        self.gpu.weak
-    }
-
     pub fn name(&self) -> &str {
         &self.gpu.name
     }
@@ -680,7 +706,7 @@ impl Renderer {
         self.stale = true;
     }
 
-    fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+    fn resize(&mut self, width: u32, height: u32) -> Result<bool> {
         log::note(&format!("Picture size {width}x{height}"));
         unsafe {
             let gpu = &self.gpu;
@@ -696,7 +722,7 @@ impl Renderer {
                 }
             };
             if extent.width == 0 || extent.height == 0 {
-                return Ok(());
+                return Ok(false);
             }
             let most = if caps.max_image_count == 0 { u32::MAX } else { caps.max_image_count };
             let format = screen_format(gpu)?;
@@ -714,20 +740,20 @@ impl Renderer {
                 .present_mode(mode)
                 .clipped(true)
                 .old_swapchain(old.as_ref().map_or(vk::SwapchainKHR::null(), |s| s.raw));
-            let raw = gpu.swapchains.create_swapchain(&info, None).map_err(vk_error)?;
+            let made = gpu.swapchains.create_swapchain(&info, None);
             if let Some(old) = old {
                 drop_swapchain(gpu, &old);
             }
+            self.targets = None;
             self.sized.free(gpu);
-            let mut images = Vec::new();
-            let mut done = Vec::new();
+            let raw = made.map_err(vk_error)?;
+            let chain = self.swapchain.insert(Swapchain { raw, images: Vec::new(), done: Vec::new() });
             for image in gpu.swapchains.get_swapchain_images(raw).map_err(vk_error)? {
                 let mut image = Image { raw: image, view: vk::ImageView::null(), aspect: vk::ImageAspectFlags::COLOR };
                 image.view = gpu.view(&mut self.sized, &image, format.format, false, 0, 1)?;
-                images.push(image);
-                done.push(gpu.device.create_semaphore(&Default::default(), None).map_err(vk_error)?);
+                chain.images.push(image);
+                chain.done.push(gpu.device.create_semaphore(&Default::default(), None).map_err(vk_error)?);
             }
-            self.swapchain = Some(Swapchain { raw, images, done });
 
             let (w, h) = (extent.width, extent.height);
             let (hw, hh) = (half(w), half(h));
@@ -765,13 +791,29 @@ impl Renderer {
             }
             self.targets = Some(targets);
             self.stale = false;
+            self.asked = (width, height);
             self.stats.video_memory = self.fixed.total() + self.sized.total() + self.pictures.0.total();
-            Ok(())
+            Ok(true)
         }
     }
 
+    pub fn fail(&mut self, trouble: String) {
+        self.failed = Some(trouble);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, size: (u32, u32), scene: &Scene, battle: &Battle, effects: &Effects, camera: &Camera, marker: ([f32; 2], f32, bool), screen: &Screen, time: f32, capture: Option<&str>) -> Result<bool> {
-        let samples = if self.quality > 1 { self.gpu.fine } else { vk::SampleCountFlags::TYPE_4 };
+        if let Some(trouble) = &self.failed {
+            return Err(trouble.clone());
+        }
+        let drawn = self.paint(size, scene, battle, effects, camera, marker, screen, time, capture);
+        self.failed = drawn.as_ref().err().cloned();
+        drawn
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint(&mut self, size: (u32, u32), scene: &Scene, battle: &Battle, effects: &Effects, camera: &Camera, marker: ([f32; 2], f32, bool), screen: &Screen, time: f32, capture: Option<&str>) -> Result<bool> {
+        let samples = fineness(&self.gpu, self.quality);
         if samples != self.samples {
             let fresh = Pipelines::new(&self.gpu, self.set_layout, screen_format(&self.gpu)?.format, samples)?;
             unsafe {
@@ -785,8 +827,8 @@ impl Renderer {
             self.samples = samples;
             self.stale = true;
         }
-        if self.stale || self.targets.as_ref().is_none_or(|t| (t.width, t.height) != size) {
-            self.resize(size.0, size.1)?;
+        if (self.stale || self.targets.is_none() || self.asked != size) && !self.resize(size.0, size.1)? {
+            return Ok(false);
         }
         let (Some(t), Some(chain)) = (&self.targets, &self.swapchain) else { return Ok(false) };
         let gpu = &self.gpu;
@@ -804,12 +846,13 @@ impl Renderer {
                     self.stats.gpu += (ms(ticks[0], ticks[PASSES.len()]) - self.stats.gpu) * 0.08;
                 }
             }
-            let index = match gpu.swapchains.acquire_next_image(chain.raw, u64::MAX, frame.acquired, vk::Fence::null()) {
+            let index = match gpu.swapchains.acquire_next_image(chain.raw, PATIENCE, frame.acquired, vk::Fence::null()) {
                 Ok((i, _)) => i as usize,
                 Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                     self.stale = true;
                     return Ok(false);
                 }
+                Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => return Ok(false),
                 Err(e) => return Err(vk_error(e)),
             };
             d.reset_fences(&[frame.fence]).map_err(vk_error)?;
@@ -906,17 +949,26 @@ impl Renderer {
             let base = Push { globals: frame.globals.address, instances: self.instances.address, ..Default::default() };
             let send = |p: &Push| d.cmd_push_constants(cmd, self.pipelines.layout, vk::ShaderStageFlags::ALL, 0, bytes(p));
             let bind = |p: vk::Pipeline| d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, p);
-            let props = |skip: usize| {
+            let props = |skip: usize, set: &[vk::Pipeline; FAMILIES]| {
                 for (i, (model, _)) in scene.props.iter().enumerate().skip(skip) {
+                    if i < 2 {
+                        bind(set[if i == 0 { 1 } else { 2 }]);
+                    }
                     let mesh = &self.meshes[*model as usize];
                     let lod = &mesh.lods[0];
                     send(&Push { vertices: lod.vertices, center: mesh.center, extent: mesh.extent, ..base });
                     d.cmd_draw_indexed(cmd, lod.index_count, 1, (lod.index_offset / 2) as u32, 0, i as u32);
                 }
             };
-            let units = |shadow: bool| {
+            let units = |shadow: bool, set: &[vk::Pipeline; FAMILIES]| {
                 let start = if shadow { BUCKETS / 2 } else { 0 };
+                let mut bound = FAMILIES;
                 for b in start..start + BUCKETS / 2 {
+                    let own = family(b / LEVELS % FIGURES);
+                    if own != bound {
+                        bind(set[own]);
+                        bound = own;
+                    }
                     let mesh = &self.meshes[FIRST_FIGURE + b / LEVELS % FIGURES];
                     let list = self.draws.address + LISTS + (b * MAX_UNITS * 4) as u64;
                     send(&Push { vertices: mesh.lods[b % LEVELS].vertices, center: mesh.center, extent: mesh.extent, source: 1, list, ..base });
@@ -954,7 +1006,7 @@ impl Renderer {
                 memory((S::ALL_TRANSFER, A::TRANSFER_WRITE), (S::COMPUTE_SHADER, A::SHADER_READ | A::SHADER_WRITE));
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipelines.cull);
                 send(&Push { vertices: frame.units.address, list: self.draws.address, ..base });
-                d.cmd_dispatch(cmd, (battle.units.len() as u32).div_ceil(64), 1, 1);
+                d.cmd_dispatch(cmd, globals.unit_count.div_ceil(64), 1, 1);
                 let pieces = (FIXTURES + effects.pieces.len().min(MAX_PIECES)) as u32;
                 if pieces > FIXTURES as u32 || !effects.fixtures.is_empty() {
                     send(&Push { vertices: frame.pieces.address, list: self.draws.address, source: 1, target: pieces, ..base });
@@ -971,9 +1023,8 @@ impl Renderer {
             let shadow = attach(self.shadow.view, depth_out, vk::AttachmentLoadOp::CLEAR, vk::AttachmentStoreOp::STORE).clear_value(depth_clear(1.0));
             begin(gpu, cmd, side, side, None, Some(shadow));
             area(side, side);
-            bind(self.pipelines.shadow);
-            props(1);
-            units(true);
+            props(1, &self.pipelines.shadow);
+            units(true, &self.pipelines.shadow);
             d.cmd_end_rendering(cmd);
             gpu.barrier(cmd, &[(self.shadow, depth_out, ready)]);
             stamp(2);
@@ -986,9 +1037,8 @@ impl Renderer {
                 .resolve_image_layout(depth_out);
             begin(gpu, cmd, t.width, t.height, None, Some(depth));
             area(t.width, t.height);
-            bind(self.pipelines.depth);
-            props(0);
-            units(false);
+            props(0, &self.pipelines.depth);
+            units(false, &self.pipelines.depth);
             d.cmd_end_rendering(cmd);
             gpu.barrier(cmd, &[(t.depth, depth_out, ready), (t.ao_raw, none, general), (t.depth_ms, depth_out, depth_out)]);
             stamp(3);
@@ -1011,9 +1061,8 @@ impl Renderer {
                 .resolve_image_layout(color_out);
             let depth = attach(t.depth_ms.view, depth_out, vk::AttachmentLoadOp::LOAD, vk::AttachmentStoreOp::DONT_CARE);
             begin(gpu, cmd, t.width, t.height, Some(color), Some(depth));
-            bind(self.pipelines.scene);
-            props(0);
-            units(false);
+            props(0, &self.pipelines.scene);
+            units(false, &self.pipelines.scene);
             bind(self.pipelines.sky);
             send(&base);
             d.cmd_draw(cmd, 3, 1, 0, 0);
@@ -1097,7 +1146,7 @@ impl Renderer {
             if let (Some((buffer, size)), Some(path)) = (picture, capture) {
                 d.device_wait_idle().map_err(vk_error)?;
                 let pixels = std::slice::from_raw_parts(buffer.mapped, size as usize).to_vec();
-                crate::png::save(path, t.width, t.height, &pixels).map_err(|e| e.to_string())?;
+                self.unsaved = crate::png::save(path, t.width, t.height, &pixels).err().map(|e| e.to_string());
                 shot.free(gpu);
             }
             Ok(true)
@@ -1159,6 +1208,14 @@ fn shrink(gpu: &Gpu, cmd: vk::CommandBuffer, image: &Image, size: u32, levels: u
         shift(level, to, from);
     }
     gpu.barrier(cmd, &[(*image, from, Layout::SHADER_READ_ONLY_OPTIMAL)]);
+}
+
+fn fineness(gpu: &Gpu, quality: u32) -> vk::SampleCountFlags {
+    match quality {
+        0 => gpu.light,
+        1 => vk::SampleCountFlags::TYPE_4,
+        _ => gpu.fine,
+    }
 }
 
 fn screen_format(gpu: &Gpu) -> Result<vk::SurfaceFormatKHR> {

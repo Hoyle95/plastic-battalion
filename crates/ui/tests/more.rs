@@ -473,3 +473,34 @@ fn a_huge_scrolling_panel_is_safe() {
     let mut ui = new("<div><b>hello</b></div>", "div { width: 90000%; min-width: 999999%; height: 20px; overflow: scroll; }");
     show(&mut ui);
 }
+
+#[test]
+fn huge_mistaken_files_stay_quick() {
+    let start = std::time::Instant::now();
+    let fill = |part: &str| part.repeat((500 << 10) / part.len());
+    let styles = [
+        format!("a {{ {} }}", fill("b:c;\n")),
+        format!("a {{ {} }}", fill("width:1px;\n")),
+        fill("a{}\n"),
+        fill("a,"),
+        fill("@font-face{}\n"),
+        format!("x {} {{ color: red; }}", "* ".repeat(20)),
+        format!("{{ {}", fill("(")),
+        fill("/*"),
+        fill("'\n"),
+    ];
+    let layouts = [fill("<br a='1'/>\n"), fill("<b>x</b>\n"), fill("<!---->"), fill("{a}"), "<div>".repeat(38) + &"</div>".repeat(38)];
+    for (n, style) in styles.iter().enumerate() {
+        let mut ui = bare();
+        let _ = ui.load(&layouts[4], style);
+        show(&mut ui);
+        println!("style {n} {:?}", start.elapsed());
+    }
+    for (n, layout) in layouts.iter().enumerate() {
+        let mut ui = bare();
+        let _ = ui.load(layout, "div { color: red; }");
+        show(&mut ui);
+        println!("layout {n} {:?}", start.elapsed());
+    }
+    assert!(start.elapsed().as_secs_f32() < 20.0, "{:?}", start.elapsed());
+}

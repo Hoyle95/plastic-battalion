@@ -49,6 +49,7 @@ const HELP: [(&str, Deed); 3] = [("stats", Deed::Stats), ("screenshot", Deed::Sc
 const GAME: sim::Rules = sim::Rules { roam: [false, true], fight: true };
 const BACKDROP: sim::Rules = sim::Rules { roam: [true, true], fight: true };
 const LOOKS: [&str; 3] = ["Low", "Medium", "High"];
+const RESCUES: u32 = 3;
 const SHOW: sim::Rules = sim::Rules { roam: [true, true], fight: false };
 
 enum Lobby {
@@ -117,7 +118,7 @@ fn options() -> Options {
         sound: None,
         record: None,
     };
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
     while let Some(a) = args.next() {
         let mut next = || args.next().unwrap_or_default();
         match a.as_str() {
@@ -193,16 +194,34 @@ fn drift(seconds: f32) -> Pose {
     Pose { focus: vec3(-14.0, 1.0, 4.0), distance: 92.0, yaw: 0.35 * (seconds * 0.05).sin(), pitch: 0.5 }
 }
 
+fn rescue(window: &window::Window, font: &ui::font::Font, vsync: bool, quality: u32) -> Result<renderer::Renderer, String> {
+    let mut trouble = String::new();
+    for _ in 0..10 {
+        match gpu::Gpu::new(window, false).and_then(|gpu| renderer::Renderer::new(gpu, font, vsync, quality)) {
+            Ok(renderer) => return Ok(renderer),
+            Err(e) => trouble = e,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    Err(trouble)
+}
+
 fn run() -> Result<(), String> {
     let o = options();
     let started = Instant::now();
     let folder = o.folder.as_ref().map(std::path::PathBuf::from);
     let hushed = o.capture.is_some();
-    let broke = (!hushed || folder.is_some()) && log::start(folder, keys::place, hushed, BUILD);
+    log::hush(hushed);
+    let broke = (!hushed || folder.is_some()) && log::start(folder, keys::place, BUILD);
     let mut window = window::Window::new(o.size.0, o.size.1, o.capture.is_some())?;
     let gpu = gpu::Gpu::new(&window, o.validate)?;
     let mut screen = panel::Screen::new()?;
-    let mut renderer = renderer::Renderer::new(gpu, screen.ui.font(), o.vsync)?;
+    let place = o.folder.as_ref().map(std::path::PathBuf::from).or_else(keys::place);
+    let kept = place.clone().filter(|_| o.capture.is_none() || o.folder.is_some());
+    let known = kept.as_ref().and_then(|p| mods::small(&p.join("settings.txt")).ok().flatten()).unwrap_or_default();
+    let wanted = o.graphics.as_deref().or_else(|| mods::setting(&known, "graphics"));
+    let quality = wanted.and_then(|w| LOOKS.iter().position(|l| l.eq_ignore_ascii_case(w))).map_or(if gpu.weak { 1 } else { 2 }, |n| n as u32);
+    let mut renderer = renderer::Renderer::new(gpu, screen.ui.font(), o.vsync, quality)?;
     let loaded = started.elapsed().as_secs_f32() * 1000.0;
     log::note("Graphics ready");
     let scenes = [scene::Scene::arena(), scene::Scene::tabletop(), scene::Scene::corners()];
@@ -219,18 +238,11 @@ fn run() -> Result<(), String> {
     let mut battle = Battle::new(first, scene, 0, None);
     battle.skip(o.skip);
     let mut benchmark: Option<(Benchmark, bool)> = None;
-    let place = o.folder.as_ref().map(std::path::PathBuf::from).or_else(keys::place);
     let (mut keys, mut problems) = Keys::load(o.keys.as_ref().map(std::path::PathBuf::from).or_else(|| place.as_ref().map(|p| p.join("keys.txt"))));
-    let kept = place.clone().filter(|_| o.capture.is_none() || o.folder.is_some());
     let mut mods = mods::Mods::load(place.filter(|_| o.mods && (o.capture.is_none() || o.folder.is_some())), &mut screen);
     problems.extend(mods.news().filter(|n| !n.is_empty()));
     let loud = o.sound.unwrap_or(o.capture.is_none() && o.bench.is_none() && !o.benchmark && o.record.is_none());
     let mut sound = Sound::new(loud, o.record.clone(), kept.clone());
-    let wanted = o.graphics.clone().or_else(|| {
-        let text = std::fs::read_to_string(kept.as_ref()?.join("settings.txt")).ok()?;
-        mods::setting(&text, "graphics").map(str::to_string)
-    });
-    renderer.quality = wanted.and_then(|w| LOOKS.iter().position(|l| l.eq_ignore_ascii_case(&w))).map_or(if renderer.weak() { 1 } else { 2 }, |n| n as u32);
     log::note(&format!("Shadows {}, sound {}, {} mods, {} problems in the keys or mods", LOOKS[renderer.quality as usize], if loud { "on" } else { "off" }, mods.count(), problems.len()));
     let mut begun = 1u64;
     let mut settings = settings::Settings::default();
@@ -241,9 +253,8 @@ fn run() -> Result<(), String> {
     let mut lobby = Lobby::Idle;
     let mut search: Option<net::Search> = None;
     let mut newest = String::new();
-    let known = kept.as_ref().and_then(|p| std::fs::read_to_string(p.join("settings.txt")).ok());
-    menu.rename(known.as_ref().and_then(|t| mods::setting(t, "name")).unwrap_or_default());
-    menu.server = o.server.clone().or_else(|| known.as_ref().and_then(|t| mods::setting(t, "server").map(str::to_string))).unwrap_or(net::SERVER.into());
+    menu.rename(mods::setting(&known, "name").unwrap_or_default());
+    menu.server = o.server.clone().or_else(|| mods::setting(&known, "server").map(str::to_string)).unwrap_or(net::SERVER.into());
     let mut news = menu.open().then(|| net::newest(&menu.server));
     if let Some(private) = o.host {
         menu.invite();
@@ -281,9 +292,14 @@ fn run() -> Result<(), String> {
     let mut early = None;
     let mut missed: Option<String> = None;
     let mut times: Vec<f32> = Vec::new();
+    let (mut rescues, mut rescued) = (0, Instant::now());
     loop {
         if benchmark.is_some() { free.wait() } else { pace.wait() }
         for (_, act, x, y) in o.play.iter().filter(|p| p.0 == frames) {
+            if act == "lose-graphics" {
+                renderer.fail("Pretend trouble".into());
+                continue;
+            }
             window.pretend(act, *x, *y);
         }
         let still = settings.open || menu.open() && menu.playing;
@@ -878,12 +894,36 @@ fn run() -> Result<(), String> {
             screen.ui.undress();
             notice = (format!("The pictures could not be used: {e}"), 10.0);
         }
-        if small {
-            missed = capture;
-        } else if !renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), capture.as_deref())? {
-            missed = capture;
-        } else if frames < 9 {
-            log::note("First picture drawn");
+        let drawn = if small { Ok(false) } else { renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), capture.as_deref()) };
+        match drawn {
+            Ok(true) if frames < 9 => log::note("First picture drawn"),
+            Ok(true) => {}
+            Ok(false) => missed = capture,
+            Err(trouble) => {
+                missed = capture;
+                if rescued.elapsed().as_secs() > 20 {
+                    rescues = 0;
+                }
+                rescues += 1;
+                log::note(&format!("Graphics trouble {rescues}: {trouble}"));
+                if rescues > RESCUES {
+                    return Err(trouble);
+                }
+                let quality = if rescues > 1 { 0 } else { renderer.quality };
+                let vsync = renderer.vsync();
+                drop(renderer);
+                renderer = rescue(&window, screen.ui.font(), vsync, quality)?;
+                rescued = Instant::now();
+                mods.wear(&mut screen);
+                mods.news();
+                notice = ("The graphics driver had a problem, so the graphics were started again".into(), 10.0);
+            }
+        }
+        if let Some(e) = renderer.unsaved.take() {
+            if o.capture.is_some() && frames >= o.frames {
+                return Err(e);
+            }
+            notice = (format!("The screenshot could not be saved: {e}"), 6.0);
         }
         if o.capture.is_some() && frames >= o.frames && missed.is_none() {
             break;
@@ -917,7 +957,7 @@ fn main() {
     if let Err(message) = run() {
         eprintln!("{message}");
         log::note(&format!("STOPPED: {message}"));
-        window::alert(&format!("{message}{}", log::hint()));
+        log::alert(&message);
         std::process::exit(1);
     }
     log::end();

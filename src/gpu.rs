@@ -6,12 +6,19 @@ use std::ffi::CStr;
 pub type Result<T> = std::result::Result<T, String>;
 
 pub fn vk_error(e: vk::Result) -> String {
-    format!("Vulkan: {e:?}")
+    let says = match e {
+        vk::Result::ERROR_DEVICE_LOST => "The graphics driver stopped working",
+        vk::Result::ERROR_OUT_OF_DEVICE_MEMORY => "The graphics card has run out of memory",
+        vk::Result::ERROR_OUT_OF_HOST_MEMORY => "The computer has run out of memory",
+        _ => "The graphics driver reported a problem",
+    };
+    format!("{says} ({e:?})")
 }
 
 pub struct Gpu {
     pub weak: bool,
     pub fine: vk::SampleCountFlags,
+    pub light: vk::SampleCountFlags,
     _entry: ash::Entry,
     pub instance: ash::Instance,
     pub surfaces: khr::surface::Instance,
@@ -67,6 +74,11 @@ pub struct ImageInfo {
     pub cube: bool,
 }
 
+fn samples(properties: &vk::PhysicalDeviceProperties, wanted: vk::SampleCountFlags) -> vk::SampleCountFlags {
+    let able = properties.limits.framebuffer_color_sample_counts & properties.limits.framebuffer_depth_sample_counts;
+    if able.contains(wanted) { wanted } else { vk::SampleCountFlags::TYPE_4 }
+}
+
 impl Gpu {
     pub fn new(window: &Window, validate: bool) -> Result<Gpu> {
         unsafe {
@@ -82,7 +94,7 @@ impl Gpu {
             let surfaces = khr::surface::Instance::new(&entry, &instance);
             let surface = window.surface(instance.handle())?;
 
-            let mut best = None;
+            let mut found = Vec::new();
             for physical in instance.enumerate_physical_devices().map_err(vk_error)? {
                 let properties = instance.get_physical_device_properties(physical);
                 let name = CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy();
@@ -108,14 +120,10 @@ impl Gpu {
                     vk::PhysicalDeviceType::INTEGRATED_GPU => 2,
                     _ => 1,
                 };
-                if best.as_ref().is_none_or(|b: &(i32, _, u32, _)| score > b.0) {
-                    best = Some((score, physical, family as u32, properties));
-                }
+                found.push((score, physical, family as u32, properties));
             }
-            let (_, physical, family, properties) = best.ok_or("No graphics card with Vulkan 1.3 was found. Try updating the graphics driver.")?;
-            log::note(&format!("Using {}", CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy()));
+            found.sort_by_key(|f| -f.0);
             let priorities = [1.0];
-            let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
             let names = [khr::swapchain::NAME.as_ptr()];
             let core = vk::PhysicalDeviceFeatures::default()
                 .sampler_anisotropy(true)
@@ -123,6 +131,8 @@ impl Gpu {
                 .shader_image_gather_extended(true)
                 .shader_storage_image_read_without_format(true)
                 .shader_storage_image_write_without_format(true);
+            let open = |physical, family| {
+            let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
             let mut v11 = vk::PhysicalDeviceVulkan11Features::default().shader_draw_parameters(true);
             let mut v12 = vk::PhysicalDeviceVulkan12Features::default()
                 .buffer_device_address(true)
@@ -137,18 +147,30 @@ impl Gpu {
                 .push_next(&mut v11)
                 .push_next(&mut v12)
                 .push_next(&mut v13);
-            let device = instance.create_device(physical, &info, None).map_err(|e| {
+            instance.create_device(physical, &info, None)
+            };
+            let mut trouble = "No graphics card with Vulkan 1.3 was found. Try updating the graphics driver.".to_string();
+            let chosen = found.into_iter().find_map(|(_, physical, family, properties)| {
                 let name = CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy();
-                format!("{name} is missing something this game needs. Try updating your graphics driver.\n\n{}", vk_error(e))
-            })?;
+                match open(physical, family) {
+                    Ok(device) => {
+                        log::note(&format!("Using {name}"));
+                        Some((physical, family, properties, device))
+                    }
+                    Err(e) => {
+                        trouble = format!("{name} is missing something this game needs. Try updating your graphics driver.\n\n{}", vk_error(e));
+                        log::note(&trouble);
+                        None
+                    }
+                }
+            });
+            let (physical, family, properties, device) = chosen.ok_or(trouble)?;
+            let weak = properties.device_type != vk::PhysicalDeviceType::DISCRETE_GPU;
             Ok(Gpu {
                 name: CStr::from_ptr(properties.device_name.as_ptr()).to_string_lossy().into_owned(),
-                weak: properties.device_type != vk::PhysicalDeviceType::DISCRETE_GPU,
-                fine: if (properties.limits.framebuffer_color_sample_counts & properties.limits.framebuffer_depth_sample_counts).contains(vk::SampleCountFlags::TYPE_8) {
-                    vk::SampleCountFlags::TYPE_8
-                } else {
-                    vk::SampleCountFlags::TYPE_4
-                },
+                weak,
+                fine: samples(&properties, if weak { vk::SampleCountFlags::TYPE_4 } else { vk::SampleCountFlags::TYPE_8 }),
+                light: samples(&properties, vk::SampleCountFlags::TYPE_2),
                 tick: properties.limits.timestamp_period,
                 granularity: properties.limits.buffer_image_granularity.max(256),
                 memory: instance.get_physical_device_memory_properties(physical),

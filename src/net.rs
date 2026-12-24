@@ -38,6 +38,8 @@ const HURRY: Duration = Duration::from_millis(400);
 const RETRY: Duration = Duration::from_secs(5);
 const KEEP: Duration = Duration::from_secs(10);
 const MISSES: u32 = 4;
+const BURST: f32 = 20.0;
+const CALM: f32 = 5.0;
 
 const KNOCK: u8 = 0xD1;
 const WELCOME: u8 = 0xD2;
@@ -462,12 +464,13 @@ pub struct Line {
     pub heard: Instant,
     beat: Option<Instant>,
     trips: VecDeque<u32>,
+    spare: (f32, Instant),
 }
 
 impl Line {
     fn new(hub: Arc<Hub>, own: u64) -> Line {
         let begun = hub.state().peers.iter().find(|p| p.own == own).map_or(Instant::now(), |p| p.begun);
-        Line { hub, own, begun, heard: Instant::now(), beat: None, trips: VecDeque::new() }
+        Line { hub, own, begun, heard: Instant::now(), beat: None, trips: VecDeque::new(), spare: (BURST, begun) }
     }
 
     pub fn send(&self, message: &Message) {
@@ -516,6 +519,13 @@ impl Line {
                 None => return Err(()),
             }
         }
+    }
+
+    pub fn welcome(&mut self) -> bool {
+        let left = (self.spare.0 + self.spare.1.elapsed().as_secs_f32() * CALM).min(BURST);
+        let fine = left >= 1.0;
+        self.spare = (left - fine as u32 as f32, Instant::now());
+        fine
     }
 
     pub fn trip(&self) -> u32 {

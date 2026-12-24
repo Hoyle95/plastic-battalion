@@ -209,6 +209,13 @@ fn truth(v: &str) -> bool {
     !matches!(v, "" | "0" | "no")
 }
 
+#[derive(PartialEq)]
+enum Climb {
+    Found,
+    Higher,
+    Never,
+}
+
 impl Ui {
     pub fn new(font: Font) -> Ui {
         Ui {
@@ -567,24 +574,26 @@ impl Ui {
     }
 
     fn matches(&self, doc: &Document, n: usize, parts: &[(bool, Simple)]) -> bool {
-        let Some(((direct, last), rest)) = parts.split_last() else { return true };
+        self.climb(doc, n, parts) == Climb::Found
+    }
+
+    fn climb(&self, doc: &Document, n: usize, parts: &[(bool, Simple)]) -> Climb {
+        let Some(((direct, last), rest)) = parts.split_last() else { return Climb::Found };
         if !self.suits(doc, n, last) {
-            return false;
+            return Climb::Higher;
         }
         if rest.is_empty() {
-            return true;
+            return Climb::Found;
         }
         let mut up = self.nodes[n].parent;
         while let Some(p) = up {
-            if self.matches(doc, p, rest) {
-                return true;
+            match self.climb(doc, p, rest) {
+                Climb::Higher if *direct => return Climb::Higher,
+                Climb::Higher => up = self.nodes[p].parent,
+                sure => return sure,
             }
-            if *direct {
-                return false;
-            }
-            up = self.nodes[p].parent;
         }
-        false
+        Climb::Never
     }
 
     fn ask(&mut self, what: &str, row: Row, line: usize) -> bool {

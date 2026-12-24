@@ -2,6 +2,27 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
+## Next version (not released yet)
+
+### Changed
+
+- Much faster on computers without a gaming graphics card. On built-in graphics, big battles run nearly three times as fast as before on Low, twice as fast on Medium, and over one and a half times as fast on High. Gaming graphics cards gain about a fifth in big battles.
+- Low and Medium use lighter models for soldiers sooner, and Low smooths edges less. Buildings, vehicles and bricks keep their detail.
+- Screenshots save about four times faster.
+
+### Fixed
+
+- Soldiers seen from further away had pale, broken shards around their legs and bases. They have new models for that distance.
+- Zoomed in close, a click could pick a building behind the camera.
+- If the graphics driver stops for a moment, the game starts its graphics again and your battle carries on, instead of closing. If it keeps happening, it switches to Low.
+- A screenshot that couldn't be saved, on a full disk for example, closed the game. It now just says so.
+- A mod with a very large, broken style file could freeze the game for most of a minute.
+- One person flooding a lobby or a battle could get everyone else disconnected. The host's game now ignores the flood.
+- With two graphics cards, the game tries the other one if the better one can't run it.
+- Error messages about the graphics are in plain words.
+- The log leaves out any text quoted in a crash message, in case it was something you typed.
+- On Linux, the log now says when the game was stopped by a fault in the graphics driver or the system.
+
 ## 0.8.0-pre-alpha (2026-12-24)
 
 ### Added

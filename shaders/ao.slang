@@ -1,14 +1,19 @@
 #include "common.slang"
 
-float3 view_position(int2 pixel)
+struct Lens
 {
-    Globals* g = push.globals;
-    pixel = clamp(pixel, 0, int2(g.resolution) - 1);
-    float z = view_depth(textures[DEPTH].Load(int3(pixel, 0)).r);
-    float2 uv = (float2(pixel) + 0.5) / g.resolution;
-    float2 ndc = uv * 2.0 - 1.0;
-    return float3(ndc.x * length(g.right), -ndc.y * length(g.up), 1.0) * z;
-}
+    int2 edge;
+    float2 from;
+    float2 step;
+    float near;
+
+    float3 look(int2 pixel)
+    {
+        pixel = clamp(pixel, 0, edge);
+        float z = near / max(textures[DEPTH].Load(int3(pixel, 0)).r, 1e-6);
+        return float3(from + float2(pixel) * step, 1.0) * z;
+    }
+};
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -17,17 +22,24 @@ void main(uint2 id : SV_DispatchThreadID)
     Globals* g = push.globals;
     if (any(id >= uint2(g.half_resolution)))
         return;
+    Lens lens;
+    float tall = length(g.up);
+    float2 wide = float2(length(g.right), -tall);
+    lens.edge = int2(g.resolution) - 1;
+    lens.step = 2.0 * wide / g.resolution;
+    lens.from = lens.step * 0.5 - wide;
+    lens.near = g.near;
     int2 pixel = int2(id) * 2;
-    float3 p = view_position(pixel);
+    float3 p = lens.look(pixel);
     if (p.z > 1000.0)
     {
         images[push.target][id] = float4(1.0, min(p.z, 65504.0), 0.0, 0.0);
         return;
     }
-    float3 l = p - view_position(pixel - int2(1, 0));
-    float3 r = view_position(pixel + int2(1, 0)) - p;
-    float3 u = p - view_position(pixel - int2(0, 1));
-    float3 d = view_position(pixel + int2(0, 1)) - p;
+    float3 l = p - lens.look(pixel - int2(1, 0));
+    float3 r = lens.look(pixel + int2(1, 0)) - p;
+    float3 u = p - lens.look(pixel - int2(0, 1));
+    float3 d = lens.look(pixel + int2(0, 1)) - p;
     float3 dx = pixel.x > 0 && (pixel.x + 1 >= g.resolution.x || abs(l.z) < abs(r.z)) ? l : r;
     float3 dy = pixel.y > 0 && (pixel.y + 1 >= g.resolution.y || abs(u.z) < abs(d.z)) ? u : d;
     float3 n = cross(dx, dy);
@@ -36,7 +48,7 @@ void main(uint2 id : SV_DispatchThreadID)
         n = -n;
     float3 v = -normalize(p);
 
-    float footprint = 2.0 * p.z * length(g.up) / g.resolution.y;
+    float footprint = 2.0 * p.z * tall / g.resolution.y;
     float reach = clamp(3.8 + footprint * 12.0, 3.8, 8.0);
     float pixels = min(reach / footprint, 120.0);
     float turn = (((id.x + id.y & 3) << 2) + (id.x & 3)) / 16.0;
@@ -63,7 +75,7 @@ void main(uint2 id : SV_DispatchThreadID)
             {
                 float t = (s + jitter + 0.1) / steps;
                 int2 offset = int2(round(way * (t * t * pixels + 1.0)));
-                float3 q = view_position(pixel + (side == 0 ? offset : -offset)) - p;
+                float3 q = lens.look(pixel + (side == 0 ? offset : -offset)) - p;
                 float span = max(length(q), 1e-5);
                 float weight = saturate((dot(n, q) / span - 0.025) * 8.0);
                 weight *= saturate(1.0 - span * span / (reach * reach));

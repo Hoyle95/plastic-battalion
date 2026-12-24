@@ -2,6 +2,7 @@ mod base;
 mod brick;
 mod font;
 mod mesher;
+mod order;
 mod pixels;
 mod props;
 mod rig;
@@ -37,12 +38,26 @@ fn sculpt(name: &str, model: &dyn mesher::Model, cell: f32, targets: &[usize], f
     }
     let (center, extent) = mesher::frame_of(model);
     let sizes: Vec<_> = lods.iter().map(|l| l.1.len() / 3).collect();
-    save(&format!("meshes/{name}.mesh"), &kit::mesh::write(center, extent, &lods));
+    save(&format!("meshes/{name}.mesh"), &order::write(center, extent, &lods));
     println!("{name}: {} triangles to {sizes:?} in {:.1?}", raw.triangles.len(), start.elapsed());
 }
 
+fn write(path: &Path, data: &[u8]) {
+    let mut half = path.as_os_str().to_owned();
+    half.push(".part");
+    let done = std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).and_then(|_| std::fs::write(&half, data)).and_then(|_| std::fs::rename(&half, path));
+    if let Err(e) = done {
+        stop(&format!("Can't write {}: {e}", path.display()));
+    }
+}
+
+fn stop(why: &str) -> ! {
+    eprintln!("{why}");
+    std::process::exit(1)
+}
+
 fn save(path: &str, data: &[u8]) {
-    std::fs::write(Path::new("assets").join(path), data).unwrap();
+    write(&Path::new("assets").join(path), data);
 }
 
 const ARMY: [&str; 7] = ["rifleman", "charger", "grenadier", "bazooka", "gunner", "sniper", "mortar"];
@@ -93,32 +108,59 @@ fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
         lods = lods.into_iter().map(mesher::crisp).collect();
     }
     let (center, extent) = mesher::frame_of(&model);
-    save(&format!("meshes/{name}.mesh"), &kit::mesh::write(center, extent, &lods));
+    save(&format!("meshes/{name}.mesh"), &order::write(center, extent, &lods));
     println!("{name}: {:?} in {:.1?}", lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>(), start.elapsed());
+}
+
+const SHARES: [(&str, f32, f32); 5] = [("body", 0.011, 0.52), ("head", 0.008, 0.2), ("right", 0.0075, 0.06), ("left", 0.0075, 0.06), ("weapon", 0.0085, 0.16)];
+
+type Shape = (Vec<kit::mesh::Vertex>, Vec<u16>);
+
+fn join(whole: &mut Shape, (vertices, indices): Shape) {
+    assert!(whole.0.len() + vertices.len() <= 65536, "too many points for one mesh");
+    let first = whole.0.len() as u16;
+    whole.0.extend(vertices);
+    whole.1.extend(indices.iter().map(|i| i + first));
+}
+
+fn recast(solid: &solid::Solid, frame: (Vec3, f32), [grow, cell, detail, target]: [f32; 4]) -> Shape {
+    let bold = mesher::Bold { model: solid, grow };
+    let raw = mesher::surface_nets(&bold, cell);
+    mesher::finish_in(&bold, &mesher::simplify(&bold, &raw, &[target as usize])[0], detail, 0.9, frame, &|p| Some(solid.pull(p)))
+}
+
+fn middling(solid: &solid::Solid, helmet: bool, share: f32, frame: (Vec3, f32)) -> Shape {
+    let [grow, cell, detail] = if helmet { [0.0, 0.012, 0.003] } else { [0.004, 0.022, 0.018] };
+    recast(solid, frame, [grow, cell, detail, 2600.0 * share])
+}
+
+fn relieve(name: &str, folder: &str) {
+    let figure = solid::Figure::load(&format!("{folder}/{name}.obj"));
+    let frame = mesher::frame_of(&figure.solid(None, None));
+    let mut whole = Shape::default();
+    for (group, _, share) in SHARES {
+        join(&mut whole, middling(&figure.solid(Some(group), None), group == "head" && name != "sniper", share, frame));
+    }
+    println!("{name}: {}", whole.1.len() / 3);
+    order::swap(&format!("assets/meshes/{name}.mesh"), 2, whole);
 }
 
 fn enlist(name: &str, folder: &str) {
     let start = Instant::now();
     let figure = solid::Figure::load(&format!("{folder}/{name}.obj"));
     let frame = mesher::frame_of(&figure.solid(None, None));
-    let shares = [("body", 0.011, 0.52), ("head", 0.008, 0.2), ("right", 0.0075, 0.06), ("left", 0.0075, 0.06), ("weapon", 0.0085, 0.16)];
-    let mut lods: Vec<(Vec<kit::mesh::Vertex>, Vec<u16>)> = vec![Default::default(); 4];
-    for (group, cell, share) in shares {
+    let mut lods: Vec<Shape> = vec![Default::default(); 4];
+    for (group, cell, share) in SHARES {
         let solid = figure.solid(Some(group), None);
         let raw = mesher::surface_nets(&solid, cell);
-        let targets = [64000.0, 6000.0, 1700.0].map(|n| (n * share) as usize);
+        let targets = [64000.0, 6000.0].map(|n| (n * share) as usize);
         let pull = |p: Vec3| Some(solid.pull(p));
         let mut done: Vec<_> = mesher::simplify(&solid, &raw, &targets).iter().map(|l| mesher::finish_in(&solid, l, cell * 0.35, 0.9, frame, &pull)).collect();
-        let bold = mesher::Bold { model: &solid, grow: 0.014 };
-        let raw = mesher::surface_nets(&bold, 0.04);
-        done.push(mesher::finish_in(&bold, &mesher::simplify(&bold, &raw, &[(760.0 * share) as usize])[0], 0.03, 0.9, frame, &pull));
-        for (lod, (vertices, indices)) in lods.iter_mut().zip(done) {
-            let first = lod.0.len() as u16;
-            lod.0.extend(vertices);
-            lod.1.extend(indices.iter().map(|i| i + first));
-        }
+        done.push(middling(&solid, group == "head" && name != "sniper", share, frame));
+        done.push(recast(&solid, frame, [0.014, 0.04, 0.03, 760.0 * share]));
+        lods.iter_mut().zip(done).for_each(|(lod, new)| join(lod, new));
     }
-    save(&format!("meshes/{name}.mesh"), &kit::mesh::write(frame.0, frame.1, &lods));
+    save(&format!("meshes/{name}.mesh"), &order::write(frame.0, frame.1, &lods));
     println!("{name}: {:?} in {:.1?}", lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>(), start.elapsed());
 }
 
@@ -175,13 +217,13 @@ fn pipe() {
         }
         (vertices, indices)
     });
-    save("meshes/hose.mesh", &kit::mesh::write(vec3(0.0, 0.5, 0.0), 0.5, &lods));
+    save("meshes/hose.mesh", &order::write(vec3(0.0, 0.5, 0.0), 0.5, &lods));
     println!("hose: {:?}", lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>());
 }
 
 fn slab(name: &str, half: Vec3, bevel: f32, color: [u8; 3], rough: f32) {
     let mesh = mesher::bevel_box(half, bevel, color, rough);
-    save(&format!("meshes/{name}.mesh"), &kit::mesh::write(Vec3::ZERO, half.max_element(), &[mesh]));
+    save(&format!("meshes/{name}.mesh"), &order::write(Vec3::ZERO, half.max_element(), &[mesh]));
 }
 
 fn shaders() {
@@ -217,7 +259,7 @@ fn shaders() {
                     .args(["-entry", entry, "-stage", stage, "-O3", "-warnings-disable", "41012", "-matrix-layout-column-major"])
                     .args(["-fvk-use-scalar-layout", "-o", &format!("assets/shaders/{name}.spv")])
                     .output()
-                    .expect("slangc not found: install Slang or set SLANGC");
+                    .unwrap_or_else(|_| stop("slangc not found: install Slang or set SLANGC"));
                 let log = String::from_utf8_lossy(&out.stderr);
                 if !log.trim().is_empty() {
                     eprintln!("{name}: {log}");
@@ -231,14 +273,27 @@ fn shaders() {
     println!("{} shaders", stages.len());
 }
 
+const JOBS: [&str; 10] = ["shaders", "font", "pixels", "sounds", "hose", "room", "soldier", "pieces", "base", "bricks"];
+
 fn main() {
     let wanted: Vec<String> = std::env::args().skip(1).collect();
+    let known = |w: &String| JOBS.contains(&w.as_str()) || w == "props";
+    let special = wanted.first().is_some_and(|w| w == "army" || w == "post") || wanted == ["order"];
+    if special && wanted[0] != "order" && !wanted.get(1).is_some_and(|f| Path::new(f).is_dir()) {
+        stop(&format!("forge {} needs the folder with the models", wanted[0]));
+    }
+    if let Some(w) = wanted.iter().take_while(|w| *w != "only").find(|w| !special && !known(w)) {
+        stop(&format!("forge doesn't know {w}. It knows: army <folder>, post <folder>, order, props, {}", JOBS.join(", ")));
+    }
     let want = |n: &str| wanted.is_empty() || wanted.iter().any(|w| w == n);
     if let Some(i) = wanted.iter().position(|w| w == "army") {
         let folder = &wanted[i + 1];
         let names = &wanted[i + 2..];
         if names.is_empty() || names.iter().any(|n| n == "poses") {
             drill(folder);
+        }
+        if names == ["far"] {
+            return std::thread::scope(|s| ARMY.iter().for_each(|name| _ = s.spawn(move || relieve(name, folder))));
         }
         for name in ARMY.iter().filter(|n| names.is_empty() || names.iter().any(|w| w == *n) || names == ["broken"]) {
             if names.iter().any(|n| n == "broken") {
@@ -260,6 +315,9 @@ fn main() {
             }
         });
         return;
+    }
+    if wanted == ["order"] {
+        return order::again("assets/meshes");
     }
     if want("shaders") {
         shaders();
@@ -329,7 +387,7 @@ fn main() {
                     let model = Brick { long, wide, half, cut };
                     let lods = brick::build(&model);
                     let (center, extent) = mesher::frame_of(&model);
-                    save(&format!("meshes/{name}.mesh"), &kit::mesh::write(center, extent, &lods));
+                    save(&format!("meshes/{name}.mesh"), &order::write(center, extent, &lods));
                     println!("{name}: {:?}", lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>());
                 });
             }

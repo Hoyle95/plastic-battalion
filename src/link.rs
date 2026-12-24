@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 const CALM: Duration = Duration::from_millis(100);
 const DELAYS: RangeInclusive<u32> = 2..=8;
 const SLACK: u32 = 35;
+const CROWD: usize = 8000;
 const EACH: usize = 64;
 const AHEAD: usize = 64;
 const LINES: usize = 60;
@@ -93,6 +94,10 @@ pub struct Link {
     play: Option<Play>,
     ready: Option<u64>,
     sent: Instant,
+}
+
+fn crowd(orders: &[Order]) -> usize {
+    orders.iter().map(|o| o.units.len()).sum()
 }
 
 fn delay(there_and_back: u32) -> u32 {
@@ -372,6 +377,10 @@ impl Link {
 
     fn serve(&mut self, id: u8, message: Message, table: &mut Table) {
         let Some(place) = table.place(id) else { return };
+        let turn = matches!(message, Message::Turn(..));
+        if !turn && !self.lines.iter_mut().find(|l| l.0 == id).is_some_and(|l| l.1.welcome()) {
+            return;
+        }
         match message {
             Message::Ask(ask) if self.play.is_none() => table.ask(place, ask),
             Message::Chat(_, text) => {
@@ -382,7 +391,7 @@ impl Link {
             Message::Turn(_, mut turn) if place < ARMIES => {
                 let Some(play) = &mut self.play else { return };
                 turn.orders.iter_mut().for_each(|o| o.army = place as u8);
-                if !play.take(place as u8, turn.clone(), true) {
+                if crowd(&turn.orders) > CROWD || !play.take(place as u8, turn.clone(), true) {
                     return self.lost(id, LEFT, table);
                 }
                 turn.check = None;
@@ -499,6 +508,9 @@ impl Link {
     pub fn plan(&mut self, tick: u32, mut orders: Vec<Order>, check: Option<(u32, u64)>) {
         let Some(play) = &mut self.play else { return };
         orders.truncate(MOST_ORDERS);
+        while crowd(&orders) > CROWD {
+            orders.pop();
+        }
         if let Some(sum) = check {
             play.sums.push_back(sum);
             if play.sums.len() > AHEAD {
@@ -761,6 +773,33 @@ mod tests {
         room.remove(1);
         step(&mut room, 60..90, None);
         assert!(!room[0].0.shared() && room[0].0.trouble.is_none());
+    }
+
+    #[test]
+    fn a_flood_from_one_friend_does_not_reach_the_others() {
+        let mut room = gather(2);
+        for _ in 0..500 {
+            room[1].0.say("hello");
+            let ready = !room[1].0.table.seats[1].ready;
+            room[1].0.ask(Ask::Ready(ready));
+        }
+        (0..5).for_each(|_| pump(&mut room));
+        assert!((5..60).contains(&room[2].0.heard), "{}", room[2].0.heard);
+        assert!(room.iter().all(|r| r.0.trouble.is_none()));
+    }
+
+    #[test]
+    fn a_turn_that_is_far_too_big_is_refused() {
+        let mut room = fight(2);
+        let units = || Order { army: 1, units: (0..3000).collect(), act: Act::Halt };
+        let own = room[1].0.play.as_ref().unwrap().delay;
+        room[1].0.plan(0, (0..5).map(|_| units()).collect(), None);
+        assert_eq!(room[1].0.play.as_ref().unwrap().queues[1].as_ref().unwrap().turns.back().unwrap().orders.len(), 2);
+        pump(&mut room);
+        assert!(room[0].0.table.person(1));
+        room[1].0.tell(&Message::Turn(1, Turn { tick: own + 1, check: None, orders: (0..5).map(|_| units()).collect() }));
+        pump(&mut room);
+        assert!(!room[0].0.table.person(1) && room[0].0.table.person(2) && room[2].0.trouble.is_none());
     }
 
     #[test]
