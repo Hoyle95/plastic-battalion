@@ -65,16 +65,24 @@ The map sets how many can play. The table has four places, and everyone else wat
 
 1. One of you chooses **Host**, picks **Online** or **LAN** (your own network), then **Create lobby**. If Windows asks, let the game use private networks.
 2. The others choose **Join** and pick the lobby. The list shows every online lobby, and says why if one can't be joined: it's full, already in battle, or on a different version of the game. A padlock means it needs a password, and the game asks for it.
-3. Everyone joins as a spectator, shown in white with an eye in the list beside the chat. The host presses **Move** beside a name, then picks a place, or the spectators for someone who is playing. Picking a place someone already has swaps the two.
+3. Everyone joins as a spectator, shown in white with an eye in the list beside the chat. The host presses the four arrows (**move**) beside a name, then picks a place, or the spectators for someone who is playing. Picking a place someone already has swaps the two.
 4. Players click the square of their colour to choose another, pick a team, then press **Ready**, which puts a green tick by their name. Changing colour or team takes the tick away. The host starts the battle.
 
-**The host** can change anyone's colour or team, sets the starting plastic and army size, sets each place to **Open** or **AI** (easy, normal or hard), and can remove anyone, in the lobby or from the pause menu (**Esc**) in a battle. Open places can stay empty: the battle needs only two armies. Someone who is removed can't come back to that lobby. If a player leaves, a computer takes over their army.
+**The host** can change anyone's colour or team, sets the starting plastic and army size (remembered for next time), sets each place to **Open** or **AI** (easy, normal or hard), and can remove anyone, with the door beside their name in the lobby or from the pause menu (**Esc**) in a battle. Open places can stay empty: the battle needs only two armies. Someone who is removed can't come back to that lobby for 10 minutes. If a player leaves, a computer takes over their army.
 
-**Teams:** pick one from the list beside each army, Alpha to Zulu. Armies on the same team fight together. **None** means you are on your own.
+**Ping:** the bars and number beside each name, in the lobby and in the pause menu (**Esc**), show how long messages take to reach the host and come back. Lower is better.
+
+**Chat:** in a battle with friends, press **Enter** to type, and **Enter** again to send. **Tab** switches between **Team**, which only the people in your team see, and **Global**, which everyone sees. Without another person in your team there is only Global. Spectators read Global, but what they write goes only to other spectators.
+
+**Losing:** once your whole team has no buildings, you are out. If the battle goes on, you can spectate or quit. If the host quits, the battle ends for everyone.
+
+**Teams:** pick one from the list beside each army, Alfa to Zulu. Armies on the same team fight together. **None** means you are on your own.
 
 **Where you start:** the host clicks a place on the little map and picks who starts there. They swap with whoever had it, or move there if it's empty. All four places are always there, however few armies play. The map is chosen just below, with the most armies it can hold after its name, like Table (4). There is only one so far.
 
-**Watching:** spectators see the whole battle and give no orders. The host can watch too: press **Move** beside your name, then **Move to spectators**. It also works in **Play Offline**, so you can watch computers fight each other. Nobody can join once a battle has started.
+**Watching:** spectators see the whole battle and give no orders. The host can watch too: press the four arrows beside your name, then **Move to spectators**. It also works in **Play Offline**, so you can watch computers fight each other. Nobody can join once a battle has started.
+
+**Your IP address:** games connect straight to each other, so everyone who joins your lobby can see your IP address, and the host can see yours when you join. We recommend only playing with friends, or using a VPN for public lobbies.
 
 **Keeping it private:** give your lobby a password when you create it. It stays in the list, but people online need the password to join. The names of online lobbies, and how many people are in them, also show on the public page at https://play.plasticbattalion.com. Players' names don't. The page also counts how many online battles were finished each day, and nothing about who played. Games on your own network don't show or count.
 
@@ -184,7 +192,9 @@ Choose the trucks first.
 | Vsync | Ctrl + F2 |
 | Benchmark, from the menu | Ctrl + F3 |
 | Ask friends for a pause | Pause |
-| Play again after a battle | Enter |
+| Chat | Enter |
+| Switch between team and global chat, while typing | Tab |
+| Play again after a battle | F5 |
 
 **Running slowly?** Turn **Shadows** down in Settings.
 

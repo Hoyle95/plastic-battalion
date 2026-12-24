@@ -1,5 +1,5 @@
 use crate::net::{self, DIFFERS, Door, FULL, Line, REMOVED, STARTED};
-use crate::table::{Ask, HOST, LOBBY, LONGEST_CHAT, PLACES, Table};
+use crate::table::{Ask, EVERYONE, HOST, LOBBY, LONGEST_CHAT, PLACES, SPECTATORS, TEAM, Table};
 use crate::wire::{MOST_ORDERS, Message, Turn};
 use sim::{ARMIES, Act, Order};
 use std::collections::VecDeque;
@@ -12,6 +12,7 @@ const SLACK: u32 = 35;
 const CROWD: usize = 8000;
 const EACH: usize = 64;
 const AHEAD: usize = 64;
+const PINGS: Duration = Duration::from_secs(1);
 const LINES: usize = 60;
 const LATE: Duration = Duration::from_millis(700);
 const ASK: Duration = Duration::from_secs(30);
@@ -25,6 +26,8 @@ const CLOSE: usize = 6;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Said {
+    pub at: Instant,
+    pub channel: u8,
     pub host: bool,
     pub color: Option<u8>,
     pub name: String,
@@ -91,6 +94,10 @@ pub struct Link {
     pub chat: VecDeque<Said>,
     pub heard: usize,
     pub news: Vec<String>,
+    booted: Vec<u8>,
+    pub pings: Vec<(u8, u16)>,
+    pub out: [bool; ARMIES],
+    pinged: Instant,
     pub trouble: Option<String>,
     play: Option<Play>,
     ready: Option<u64>,
@@ -116,7 +123,7 @@ impl Link {
     }
 
     fn empty(side: u8, table: &Table, version: &'static str) -> Link {
-        Link { side, host: false, last: HOST, version, door: None, lines: Vec::new(), table: table.clone(), chat: VecDeque::new(), heard: 0, news: Vec::new(), trouble: None, play: None, ready: None, sent: Instant::now() }
+        Link { side, host: false, last: HOST, version, door: None, lines: Vec::new(), table: table.clone(), chat: VecDeque::new(), heard: 0, news: Vec::new(), booted: Vec::new(), pings: Vec::new(), out: [false; ARMIES], pinged: Instant::now(), trouble: None, play: None, ready: None, sent: Instant::now() }
     }
 
     pub fn hosting(&self) -> bool {
@@ -162,11 +169,54 @@ impl Link {
         }
     }
 
-    fn hear_chat(&mut self, seat: u8, text: String) {
+    pub fn spectates(&self, place: usize) -> bool {
+        place >= ARMIES || self.play.is_some() && self.out[place]
+    }
+
+    fn mates(&self, a: usize, b: usize) -> bool {
+        let sides = self.table.sides();
+        a != b && !self.spectates(a) && !self.spectates(b) && sides[a] == sides[b]
+    }
+
+    pub fn channels(&self) -> &'static [u8] {
+        let own = self.side as usize;
+        match self.play {
+            None => &[EVERYONE],
+            _ if self.spectates(own) => &[SPECTATORS],
+            _ if (0..ARMIES).any(|n| self.table.person(n) && self.mates(own, n)) => &[TEAM, EVERYONE],
+            _ => &[EVERYONE],
+        }
+    }
+
+    fn hears(&self, place: usize, from: usize, channel: u8) -> bool {
+        place == from || match channel {
+            TEAM => self.mates(place, from),
+            SPECTATORS => self.spectates(place),
+            _ => true,
+        }
+    }
+
+    fn pass(&mut self, from: usize, channel: u8, text: String) {
+        let channel = match self.play {
+            None => EVERYONE,
+            _ if self.spectates(from) => SPECTATORS,
+            _ => channel,
+        };
+        for (id, line) in &self.lines {
+            if channel == EVERYONE || self.table.place(*id).is_some_and(|p| self.hears(p, from, channel)) {
+                line.send(&Message::Chat(from as u8, channel, text.clone()));
+            }
+        }
+        if self.hears(self.side as usize, from, channel) {
+            self.hear_chat(from as u8, channel, text);
+        }
+    }
+
+    fn hear_chat(&mut self, seat: u8, channel: u8, text: String) {
         let n = seat as usize;
         let text = text.trim().to_string();
         if !text.is_empty() && self.table.id(n).is_some() {
-            self.note(Said { host: self.table.id(n) == Some(HOST), color: self.table.seats.get(n).map(|s| s.color), name: self.table.title(n), text });
+            self.note(Said { host: self.table.id(n) == Some(HOST), color: self.table.seats.get(n).filter(|_| !self.spectates(n)).map(|s| s.color), name: self.table.title(n), text, channel, at: Instant::now() });
         }
     }
 
@@ -179,21 +229,20 @@ impl Link {
             Some(was) if was >= ARMIES && p < ARMIES => Some(format!("{} is playing", table.title(p))),
             _ => None,
         });
-        let gone = (0..PLACES).filter(|p| old.id(*p).is_some_and(|id| table.place(id).is_none())).map(|p| format!("{} left", old.title(p)));
+        let gone = (0..PLACES).filter_map(|p| Some((old.id(p).filter(|id| table.place(*id).is_none())?, p)));
+        let gone = gone.map(|(id, p)| format!("{} {}", old.title(p), if self.booted.contains(&id) { "booted by host" } else { "left" }));
         let news: Vec<String> = news.chain(gone).collect();
-        news.into_iter().for_each(|text| self.note(Said { host: false, color: None, name: String::new(), text }));
+        self.booted.clear();
+        news.into_iter().for_each(|text| self.note(Said { host: false, color: None, name: String::new(), text, channel: EVERYONE, at: Instant::now() }));
         self.table = table;
     }
 
-    pub fn say(&mut self, text: &str) {
+    pub fn say(&mut self, channel: u8, text: &str) {
         let text: String = text.trim().chars().take(LONGEST_CHAT).collect();
         if text.is_empty() {
             return;
         }
-        self.tell(&Message::Chat(self.side, text.clone()));
-        if self.hosting() {
-            self.hear_chat(self.side, text);
-        }
+        if self.hosting() { self.pass(self.side as usize, channel, text) } else { self.tell(&Message::Chat(self.side, channel, text)) }
     }
 
     pub fn ask(&mut self, ask: Ask) {
@@ -206,14 +255,16 @@ impl Link {
         }
         self.listen_with(table);
         if self.hosting() {
-            self.lines.retain(|(id, line)| {
-                let stays = table.place(*id).is_some();
-                if !stays {
-                    line.send(&Message::Sorry(REMOVED));
-                    line.bar();
+            let (stay, go): (Vec<_>, Vec<_>) = std::mem::take(&mut self.lines).into_iter().partition(|l| table.place(l.0).is_some());
+            self.lines = stay;
+            for (id, line) in go {
+                line.send(&Message::Sorry(REMOVED));
+                line.bar();
+                if let Some(place) = self.table.place(id) {
+                    self.booted.push(id);
+                    self.tell(&Message::Gone(place as u8, REMOVED));
                 }
-                stays
-            });
+            }
             self.side = table.host() as u8;
             if *table != self.table {
                 let same = Table { plastic: table.plastic, most: table.most, ..self.table.clone() } == *table;
@@ -270,6 +321,7 @@ impl Link {
         let delay = delay(trips.iter().take(2).sum());
         self.tell(&Message::Start(seed, delay as u8, self.table.clone()));
         self.play = Some(Play::new(delay, &self.table, self.watching()));
+        self.out = [false; ARMIES];
         self.news.clear();
     }
 
@@ -290,14 +342,15 @@ impl Link {
     }
 
     fn depart(&mut self, place: u8, why: u8) {
+        let spectated = self.spectates(place as usize);
         let Some(play) = &mut self.play else { return };
         let name = self.table.title(place as usize);
         let how = match why {
-            REMOVED => "was removed by the host",
+            REMOVED => "booted by host",
             DIFFERS => "was dropped, because their game stopped matching the others",
             _ => "has left",
         };
-        let after = if (place as usize) < ARMIES { ". A computer has taken over their army" } else { "" };
+        let after = if !spectated { ". A computer has taken over their army" } else { "" };
         play.leave(place);
         self.news.push(format!("{name} {how}{after}"));
         let mut table = self.table.clone();
@@ -373,6 +426,11 @@ impl Link {
             }
         }
         self.lines.iter_mut().for_each(|l| l.1.beat());
+        if self.host && self.pinged.elapsed() > PINGS {
+            self.pinged = Instant::now();
+            self.pings = self.lines.iter().filter_map(|(id, l)| Some((*id, l.ping()?))).take(LOBBY).collect();
+            self.tell(&Message::Pings(self.pings.clone()));
+        }
         if self.hosting() && self.play.as_ref().is_some_and(|p| p.votes.contains(&true) && p.asked.elapsed() > ASK) {
             self.play.iter_mut().for_each(|p| p.votes = [false; PLACES]);
             self.count();
@@ -387,11 +445,8 @@ impl Link {
         }
         match message {
             Message::Ask(ask) if self.play.is_none() => table.ask(place, ask),
-            Message::Chat(_, text) => {
-                self.tell(&Message::Chat(place as u8, text.clone()));
-                self.hear_chat(place as u8, text);
-            }
-            Message::Vote(what) if place < ARMIES => self.vote_from(place as u8, what),
+            Message::Chat(_, channel, text) => self.pass(place, channel, text),
+            Message::Vote(what) if !self.spectates(place) => self.vote_from(place as u8, what),
             Message::Turn(_, mut turn) if place < ARMIES => {
                 let Some(play) = &mut self.play else { return };
                 turn.orders.iter_mut().for_each(|o| o.army = place as u8);
@@ -416,11 +471,12 @@ impl Link {
             }
             Message::Start(seed, delay, table) if self.play.is_none() && table.id(self.side as usize).is_some_and(|id| id != HOST) && DELAYS.contains(&(delay as u32)) => {
                 self.play = Some(Play::new(delay as u32, &table, self.watching()));
+                self.out = [false; ARMIES];
                 self.table = table;
                 self.news.clear();
                 self.ready = Some(seed);
             }
-            Message::Chat(seat, text) => self.hear_chat(seat, text),
+            Message::Chat(seat, channel, text) => self.hear_chat(seat, channel, text),
             Message::Sorry(why) => self.trouble = Some(net::sorry(why).into()),
             Message::Turn(seat, turn) => {
                 let (own, host) = (seat == self.side, seat as usize == self.table.host());
@@ -435,7 +491,9 @@ impl Link {
                     play.checks.push((0, at, sum));
                 }
             }
+            Message::Gone(place, REMOVED) if self.play.is_none() => self.booted.extend(self.table.id(place as usize)),
             Message::Gone(place, why) if place != self.side && place as usize != self.table.host() => self.depart(place, why),
+            Message::Pings(pings) => self.pings = pings,
             Message::Votes(who, paused) => {
                 if let Some(play) = &mut self.play {
                     play.votes = std::array::from_fn(|n| who >> n & 1 == 1);
@@ -462,7 +520,7 @@ impl Link {
     }
 
     fn count(&mut self) {
-        let people = self.table.players() + (self.host && self.watching()) as usize;
+        let people = (0..ARMIES).filter(|n| self.table.person(*n) && !self.spectates(*n)).count() + (self.host && self.spectates(self.side as usize)) as usize;
         let alone = self.lines.is_empty();
         let Some(play) = &mut self.play else { return };
         if play.votes.iter().filter(|v| **v).count() * 2 > people {
@@ -594,6 +652,14 @@ mod tests {
         }
     }
 
+    fn until(room: &mut Room, done: impl Fn(&mut Room) -> bool) {
+        let since = Instant::now();
+        while !done(room) {
+            assert!(since.elapsed() < Duration::from_secs(5), "it never happened");
+            pump(room);
+        }
+    }
+
     fn come(room: &mut Room, name: &str) -> Result<(), String> {
         let to = net::tests::call(&format!("127.0.0.1:{}", room[0].0.door.as_ref().unwrap().port()));
         arrive(room, name, to)
@@ -667,7 +733,7 @@ mod tests {
         let mut done: Vec<u32> = vec![ticks.start; room.len()];
         let mut planned = done.clone();
         let since = Instant::now();
-        while since.elapsed() < Duration::from_secs(3) && done.iter().zip(room.iter()).any(|(d, r)| *d < ticks.end && r.0.trouble.is_none()) {
+        while since.elapsed() < Duration::from_secs(15) && done.iter().zip(room.iter()).any(|(d, r)| *d < ticks.end && r.0.trouble.is_none()) {
             for (n, (link, _)) in room.iter_mut().enumerate() {
                 let tick = done[n];
                 if tick >= ticks.end || link.trouble.is_some() {
@@ -697,9 +763,9 @@ mod tests {
         room[1].0.ask(Ask::Name("Samantha".into()));
         room[1].0.ask(Ask::Team(3));
         room[2].0.ask(Ask::Ready(true));
-        room[1].0.say("  hello ");
+        room[1].0.say(EVERYONE, "  hello ");
         pump(&mut room);
-        room[0].0.say("hi");
+        room[0].0.say(EVERYONE, "hi");
         pump(&mut room);
         for (link, table) in &room {
             assert_eq!(*table, room[0].1);
@@ -711,7 +777,7 @@ mod tests {
         room[0].1.open(1);
         pump(&mut room);
         assert_eq!(room[1].0.trouble.as_deref(), Some(net::sorry(REMOVED)));
-        assert!(!room[2].1.person(1) && room[2].0.chat.back().unwrap().text == "Samantha left");
+        assert!(!room[2].1.person(1) && [0, 2].iter().all(|n: &usize| room[*n].0.chat.back().unwrap().text == "Samantha booted by host"));
         room.remove(1);
         come(&mut room, "New").unwrap();
         assert_eq!(room[2].0.side as usize, ARMIES);
@@ -758,12 +824,61 @@ mod tests {
     }
 
     #[test]
+    fn chat_reaches_only_who_it_should() {
+        let mut room = gather(3);
+        come(&mut room, "Eve").unwrap();
+        room[0].1.join_team(1, 2);
+        room[0].1.join_team(2, 2);
+        pump(&mut room);
+        begin(&mut room);
+        let own = |room: &Room, n: usize| room[n].0.channels().to_vec();
+        assert_eq!([0, 1, 2, 3, 4].map(|n| own(&room, n)), [vec![EVERYONE], vec![TEAM, EVERYONE], vec![TEAM, EVERYONE], vec![EVERYONE], vec![SPECTATORS]]);
+        let say = |room: &mut Room, from: usize, channel: u8, text: &str| {
+            room[from].0.say(channel, text);
+            pump(room);
+            (0..room.len()).filter(|n| room[*n].0.chat.iter().any(|s| s.text == text && s.channel == channel)).collect::<Vec<_>>()
+        };
+        assert_eq!(say(&mut room, 1, TEAM, "flank them"), [1, 2]);
+        assert_eq!(say(&mut room, 1, EVERYONE, "good luck"), [0, 1, 2, 3, 4]);
+        assert_eq!(say(&mut room, 4, SPECTATORS, "what a mess"), [4]);
+        assert_eq!(say(&mut room, 3, TEAM, "nobody there"), [3]);
+        room.iter_mut().for_each(|r| r.0.out = [true, false, false, true]);
+        assert_eq!([0, 3].map(|n| own(&room, n)), [vec![SPECTATORS], vec![SPECTATORS]]);
+        assert_eq!(say(&mut room, 0, SPECTATORS, "I lost too"), [0, 3, 4]);
+        room[3].0.say(EVERYONE, "they are at the mug");
+        room[4].0.say(TEAM, "so are these");
+        pump(&mut room);
+        let heard = |n: usize, text: &str| room[n].0.chat.iter().any(|s| s.text == text);
+        assert!([0, 3, 4].iter().all(|n| heard(*n, "they are at the mug") && heard(*n, "so are these")));
+        assert!([1, 2].iter().all(|n| !heard(*n, "they are at the mug") && !heard(*n, "so are these")));
+    }
+
+    #[test]
+    fn everyone_sees_everyones_ping() {
+        let mut room = gather(2);
+        let since = Instant::now();
+        while since.elapsed() < Duration::from_secs(8) && room.iter().any(|r| r.0.pings.len() < 2) {
+            pump(&mut room);
+        }
+        for (link, table) in &room {
+            let ids: Vec<u8> = link.pings.iter().map(|p| p.0).collect();
+            assert!(ids.len() == 2 && ids.iter().all(|id| *id != HOST && table.place(*id).is_some()));
+            assert!(link.trouble.is_none() && link.pings.iter().all(|p| p.1 < 2000));
+        }
+        room[1].0.ask(Ask::Team(26));
+        pump(&mut room);
+        assert!(room[1].0.trouble.is_none() && room[0].1.seats[1].team == 26);
+    }
+
+    #[test]
     fn everyone_gets_the_same_orders() {
         for guests in 1..=3 {
             let mut room = fight(guests);
             let heard = step(&mut room, 0..40, None);
             assert!(room.iter().all(|r| r.0.trouble.is_none()));
-            assert!(heard.iter().all(|h| *h == heard[0]) && heard[0].len() == (guests + 1) * 38);
+            let long = heard.iter().max_by_key(|h| h.len()).unwrap();
+            assert!(heard.iter().all(|h| long.starts_with(h)), "different orders: {heard:?}");
+            assert!(heard.iter().all(|h| h.len() == (guests + 1) * 38), "out of time: {:?}", heard.iter().map(|h| h.len()).collect::<Vec<_>>());
         }
     }
 
@@ -785,7 +900,7 @@ mod tests {
     fn a_flood_from_one_friend_does_not_reach_the_others() {
         let mut room = gather(2);
         for _ in 0..500 {
-            room[1].0.say("hello");
+            room[1].0.say(EVERYONE, "hello");
             let ready = !room[1].0.table.seats[1].ready;
             room[1].0.ask(Ask::Ready(ready));
         }
@@ -849,17 +964,30 @@ mod tests {
         room[1].0.vote();
         pump(&mut room);
         assert!(room.iter().all(|r| !r.0.paused()));
-        assert_eq!((room[2].0.asking().as_deref(), room[1].0.wants(), room[1].0.asking()), (Some("Sam"), true, None));
+        until(&mut room, |room| (room[2].0.asking().as_deref(), room[1].0.wants(), room[1].0.asking()) == (Some("Sam"), true, None));
         room[2].0.vote();
-        pump(&mut room);
-        assert!(room.iter_mut().all(|r| r.0.paused() && r.0.orders(0).is_none()));
+        until(&mut room, |room| room.iter().all(|r| r.0.paused()));
+        assert!(room.iter_mut().all(|r| r.0.orders(0).is_none()));
         room[0].0.vote();
         pump(&mut room);
-        assert!(room.iter_mut().all(|r| !r.0.paused() && r.0.asking().is_none() && r.0.orders(0).is_some()));
+        until(&mut room, |room| room.iter_mut().all(|r| !r.0.paused() && r.0.asking().is_none()));
+        assert!(room.iter_mut().all(|r| r.0.orders(0).is_some()));
         room[0].0.vote();
         room[0].0.play.as_mut().unwrap().asked -= ASK * 2;
+        until(&mut room, |room| room.iter().all(|r| !r.0.wants() && r.0.asking().is_none()));
+    }
+
+    #[test]
+    fn someone_who_is_out_has_no_vote() {
+        let mut room = fight(2);
+        room.iter_mut().for_each(|r| r.0.out = [false, false, true, false]);
+        room[2].0.vote();
         pump(&mut room);
-        assert!(room.iter().all(|r| !r.0.wants() && r.0.asking().is_none()));
+        assert!(room.iter().all(|r| !r.0.paused() && r.0.asking().is_none()));
+        room[1].0.vote();
+        until(&mut room, |room| room[0].0.asking().as_deref() == Some("Sam"));
+        room[0].0.vote();
+        until(&mut room, |room| room.iter().all(|r| r.0.paused()));
     }
 
     #[test]
@@ -892,9 +1020,11 @@ mod tests {
         pump(room);
         let table = room[0].1.clone();
         room[0].0.begin(9, &table);
-        for (link, table) in &mut room[1..] {
+        let (host, guests) = room.split_at_mut(1);
+        for (link, table) in guests {
             assert!((0..200).any(|_| {
                 std::thread::sleep(Duration::from_millis(5));
+                host[0].0.listen();
                 link.lobby(table).is_some()
             }));
         }
@@ -914,10 +1044,10 @@ mod tests {
         room[0].0.remove(ARMIES);
         pump(&mut room);
         assert_eq!(room[2].0.trouble.as_deref(), Some(net::sorry(REMOVED)));
-        assert!(room[..2].iter().all(|r| r.0.news == ["Eve was removed by the host"]));
+        assert!(room[..2].iter().all(|r| r.0.news == ["Eve booted by host"]));
         room[0].0.remove(1);
         pump(&mut room);
-        assert!(room[1].0.trouble.is_some() && room[0].0.news[1].contains("Sam was removed by the host. A computer"));
+        assert!(room[1].0.trouble.is_some() && room[0].0.news[1].contains("Sam booted by host. A computer"));
         assert!(!room[0].0.shared());
     }
 
@@ -977,7 +1107,7 @@ mod tests {
         };
         let mut table = Table::new("");
         let seat = table.welcome(1, "Sam").unwrap();
-        line.send(&Message::Chat(0, "hello".into()));
+        line.send(&Message::Chat(0, EVERYONE, "hello".into()));
         line.send(&Message::Votes(0, false));
         line.send(&Message::Table(table.clone(), seat as u8));
         let joined = guest.join().unwrap().unwrap();

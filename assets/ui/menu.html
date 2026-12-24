@@ -1,3 +1,41 @@
+<div class="shade" show="lost">
+  <div class="window sign">
+    <div class="big stamp">You lost</div>
+    <div class="stripes"></div>
+    <div class="small">The battle goes on. Spectate to look around</div>
+    <div class="small" show="lost.host">You are the host, so if you quit, the battle ends for everyone</div>
+    <div class="pair">
+      <button class="choice on" action="battle:spectate"><span class="stamp does">Spectate</span><img src="icons.png" frame="19"/></button>
+      <button class="choice" action="battle:quit"><span class="stamp does">Quit</span><img src="icons.png" frame="26"/></button>
+    </div>
+  </div>
+</div>
+
+<div class="shade" show="finale">
+  <div class="window sign">
+    <div class="big stamp">{finale.title}</div>
+    <div class="stripes"></div>
+    <div class="small" show="finale.own">{finale.own}</div>
+    <div repeat="ranking" class="mate {color}"><div class="dot"></div><div class="does">{name}</div><span class="small" show="team">{team}</span><span class="winner stamp" show="won">Winner</span></div>
+    <div class="small" show="finale.after">{finale.after}</div>
+    <div class="pair">
+      <button class="choice on" show="finale.button" action="battle:new"><span class="stamp does">{finale.button}</span></button>
+      <button class="choice" action="battle:quit"><span class="stamp does">Quit</span><img src="icons.png" frame="26"/></button>
+    </div>
+  </div>
+</div>
+
+<div id="chatter" show="talk">
+  <div id="chatlines" class="{talking}">
+    <div repeat="talk" class="said {color}"><span class="tag {channel}" show="tag">{tag}</span><img class="icon" show="name" src="icons.png" frame="{frame}"/><b class="called" show="name">{name}</b><span>{text}</span></div>
+  </div>
+  <div id="speaking" show="talking">
+    <span class="tag {talk.kind}">{talk.channel}</span>
+    <input id="speech" value="{talk.draft}" placeholder="Say something" maxlength="100" action="battle:speech"/>
+    <span class="small" show="talk.tab">Tab switches</span>
+  </div>
+</div>
+
 <div id="menu" class="{menu.kind}" show="menu">
   <div id="choices" class="window">
     <div id="name">
@@ -11,14 +49,15 @@
       <button class="choice" action="menu:host"><span class="stamp does">Host</span><img src="icons.png" frame="22"/></button>
     </div>
     <button repeat="menu" class="choice {state}" action="{action}"><span class="stamp does">{name}</span><img show="icon" src="icons.png" frame="{frame}"/></button>
-    <div id="crew" show="crew">
-      <div class="small">People in this battle</div>
-      <div id="mates">
-        <div repeat="crew" class="mate"><span class="does">{name}</span><span class="small">{does}</span><button class="{state}" action="crew:remove {n}">{button}</button></div>
-      </div>
-    </div>
     <button id="silent" class="mute off" show="silent" action="sound:mute">Muted</button>
     <div class="version stamp">V{version}</div>
+  </div>
+  <div id="crew" class="window" show="crew">
+    <div class="big stamp">Players</div>
+    <div class="stripes"></div>
+    <div id="mates">
+      <div repeat="crew" class="mate {color}"><div class="dot" show="player"></div><img class="icon" show="watcher" src="icons.png" frame="19"/><img class="icon" show="host" src="icons.png" frame="22"/><div class="does">{name}</div><span class="small" show="host">Host</span><div class="ping" show="pinged"><img src="icons.png" frame="{signal}"/><span>{ping}</span></div><button show="remove" class="{state}" action="crew:remove {n}"><img class="icon" show="calm" src="icons.png" frame="26"/><span show="sure">Sure?</span></button></div>
+    </div>
   </div>
 </div>
 

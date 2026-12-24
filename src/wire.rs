@@ -1,5 +1,5 @@
 use crate::colors::COLORS;
-use crate::table::{Ask, FRIEND, HOST, LOBBY, LONGEST_CHAT, LONGEST_NAME, MOST, PLACES, PLASTIC, Seat, TEAMS, Table, Watcher, tidy};
+use crate::table::{Ask, FRIEND, HOST, LOBBY, LONGEST_CHAT, LONGEST_NAME, MOST, PLACES, PLASTIC, SPECTATORS, Seat, TEAMS, Table, Watcher, tidy};
 use sim::{ARMIES, Act, Order};
 
 pub const MOST_ORDERS: usize = 64;
@@ -146,11 +146,12 @@ pub enum Message {
     Table(Table, u8),
     Start(u64, u8, Table),
     Ask(Ask),
-    Chat(u8, String),
+    Chat(u8, u8, String),
     Ping(u32),
     Pong(u32),
     Sorry(u8),
     Check(u32, u64),
+    Pings(Vec<(u8, u16)>),
 }
 
 fn text_out(out: &mut Vec<u8>, text: &str) {
@@ -241,8 +242,8 @@ pub fn encode(message: &Message) -> Vec<u8> {
                 text_out(&mut out, name);
             }
         },
-        Message::Chat(seat, text) => {
-            out.extend([8, *seat]);
+        Message::Chat(seat, channel, text) => {
+            out.extend([8, *seat, *channel]);
             text_out(&mut out, text);
         }
         Message::Ping(stamp) => {
@@ -258,6 +259,10 @@ pub fn encode(message: &Message) -> Vec<u8> {
             out.push(12);
             out.extend(tick.to_le_bytes());
             out.extend(sum.to_le_bytes());
+        }
+        Message::Pings(all) => {
+            out.extend([13, all.len() as u8]);
+            all.iter().for_each(|(id, ping)| out.extend([*id, *ping as u8, (*ping >> 8) as u8]));
         }
     }
     let size = out.len() as u32 - 4;
@@ -292,7 +297,7 @@ pub fn decode(data: &[u8]) -> Option<Message> {
         }
         7 => Message::Ask(match r.take()? {
             [0] => Ask::Color(r.take::<1>()?[0]),
-            [1] => Ask::Team(seat(&mut r)?),
+            [1] => Ask::Team(r.take().map(|[t]| t).filter(|t| (*t as usize) < TEAMS.len())?),
             [2] => Ask::Ready(r.take()? == [1]),
             [4] => Ask::Watch,
             [3] => Ask::Name(text_in(&mut r, LONGEST_NAME)?),
@@ -300,12 +305,18 @@ pub fn decode(data: &[u8]) -> Option<Message> {
         }),
         8 => {
             let place = place(&mut r)?;
-            Message::Chat(place, text_in(&mut r, LONGEST_CHAT)?)
+            let channel = r.take().map(|[c]| c).filter(|c| *c <= SPECTATORS)?;
+            Message::Chat(place, channel, text_in(&mut r, LONGEST_CHAT)?)
         }
         9 => Message::Ping(u32::from_le_bytes(r.take()?)),
         10 => Message::Pong(u32::from_le_bytes(r.take()?)),
         11 => Message::Sorry(r.take::<1>()?[0]),
         12 => Message::Check(u32::from_le_bytes(r.take()?), u64::from_le_bytes(r.take()?)),
+        13 => {
+            let [count] = r.take()?;
+            let one = |_| r.take().map(|[id, low, high]| (id, u16::from_le_bytes([low, high])));
+            Message::Pings((count as usize <= LOBBY).then(|| (0..count).map(one).collect::<Option<_>>())??)
+        }
         _ => return None,
     };
     r.0.is_empty().then_some(message)
@@ -314,6 +325,7 @@ pub fn decode(data: &[u8]) -> Option<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::table::TEAM;
 
     fn sample() -> Turn {
         let orders = vec![
@@ -385,12 +397,13 @@ mod tests {
         assert!(matches!(decode(&data[4..]), Some(Message::Table(t, 1)) if t == room()));
         let data = encode(&Message::Start(7, 3, room()));
         assert!(matches!(decode(&data[4..]), Some(Message::Start(7, 3, t)) if t == room()));
-        for ask in [Ask::Color(11), Ask::Team(3), Ask::Ready(true), Ask::Ready(false), Ask::Watch, Ask::Name("Sam".into())] {
+        for ask in (0..TEAMS.len() as u8).map(Ask::Team).chain([Ask::Color(11), Ask::Ready(true), Ask::Ready(false), Ask::Watch, Ask::Name("Sam".into())]) {
             let data = encode(&Message::Ask(ask.clone()));
             assert!(matches!(decode(&data[4..]), Some(Message::Ask(a)) if a == ask));
         }
-        let data = encode(&Message::Chat(2, "hello\nyou".into()));
-        assert!(matches!(decode(&data[4..]), Some(Message::Chat(2, t)) if t == "helloyou"));
+        let data = encode(&Message::Chat(2, TEAM, "hello\nyou".into()));
+        assert!(matches!(decode(&data[4..]), Some(Message::Chat(2, TEAM, t)) if t == "helloyou"));
+        assert!(decode(&encode(&Message::Chat(2, 3, "hello".into()))[4..]).is_none());
     }
 
     #[test]
@@ -398,6 +411,12 @@ mod tests {
         assert!(matches!(decode(&encode(&Message::Check(80, 1 << 60))[4..]), Some(Message::Check(80, s)) if s == 1 << 60));
         assert!(matches!(decode(&encode(&Message::Gone(6, 3))[4..]), Some(Message::Gone(6, 3))));
         assert!(decode(&encode(&Message::Gone(PLACES as u8, 3))[4..]).is_none());
+        assert!(decode(&encode(&Message::Ask(Ask::Team(TEAMS.len() as u8)))[4..]).is_none());
+        let pings: Vec<(u8, u16)> = (0..LOBBY as u8).map(|n| (n * 16, n as u16 * 4000)).collect();
+        let data = encode(&Message::Pings(pings.clone()));
+        assert!(matches!(decode(&data[4..]), Some(Message::Pings(p)) if p == pings));
+        assert!(decode(&data[4..data.len() - 1]).is_none());
+        assert!(decode(&encode(&Message::Pings(vec![(1, 1); LOBBY + 1]))[4..]).is_none());
     }
 
     #[test]

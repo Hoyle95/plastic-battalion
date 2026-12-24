@@ -65,6 +65,7 @@ pub struct Battle {
     pub link: Option<Link>,
     pub side: u8,
     pub watching: bool,
+    pub beaten: bool,
     pub colors: Colors,
     pub tints: [Vec3; ARMIES],
     tick: u32,
@@ -123,6 +124,7 @@ impl Battle {
             link,
             side,
             watching,
+            beaten: false,
             colors,
             tints: tints(colors),
             tick: 0,
@@ -144,9 +146,16 @@ impl Battle {
     }
 
     pub fn order(&mut self, order: Order) {
-        if !self.watching {
+        if !self.watching && !self.board.out[self.side as usize] {
             self.orders.push(order);
         }
+    }
+
+    pub fn spectate(&mut self) {
+        (self.watching, self.beaten) = (true, true);
+        self.orders.clear();
+        self.chosen.fill(false);
+        self.mark();
     }
 
     fn dispatch(&mut self) {
@@ -184,6 +193,7 @@ impl Battle {
 
     pub fn update(&mut self, dt: f32) {
         if let Some(link) = &mut self.link {
+            link.out = self.board.out;
             link.listen();
             if self.board.over.is_some() {
                 link.finish();
@@ -282,16 +292,12 @@ impl Battle {
         self.board.foes(army & 127, self.side)
     }
 
-    pub fn ally(&self) -> bool {
-        self.board.sites.iter().any(|s| s.alive() && s.army != self.side && !self.foe(s.army))
-    }
-
     pub fn won(&self) -> Option<bool> {
         let team = self.board.team[self.side as usize];
         match self.winner() {
             Some(winner) => Some(self.watching || winner == team),
             None if self.watching => None,
-            None => (self.based && !self.board.stands(self.side) && !self.ally()).then_some(false),
+            None => (self.based && self.board.out[self.side as usize]).then_some(false),
         }
     }
 

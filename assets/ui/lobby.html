@@ -12,23 +12,22 @@
         <img class="icon" show="set" src="icons.png" frame="13"/>
         <span class="does small">You</span>
         <span class="small">{mark}</span>
-        <button action="lobby:move {n}">Move</button>
+        <button class="shift" action="lobby:move {n}"><img src="icons.png" frame="15"/></button>
       </div>
       <div class="who" show="choose">
         <button class="pickone {free}" action="lobby:open {n}">Open</button>
         <button class="pickone {ai}" action="lobby:ai {n}">AI</button>
-        <button class="level {level.state}" show="computer" action="lobby:ai {n}"><div class="label">{level}</div><canvas class="tip"><polygon points="0,0 8,0 4,5"/></canvas></button>
-        <button class="here" show="back" action="lobby:put {n}">Move here</button>
+        <button class="level {level.state}" show="computer" action="lobby:levels {n}"><div class="label">{level}</div><canvas class="tip"><polygon points="0,0 8,0 4,5"/></canvas></button>
+        <button class="here" show="back" action="lobby:put {n}"><img src="icons.png" frame="27"/><span>Move here</span></button>
       </div>
       <div class="who" show="friend.here">
         <div class="set"><img class="icon" show="set" src="icons.png" frame="13"/></div>
         <span class="does">{title}</span>
         <span class="small">{mark}</span>
-        <button show="remove" action="lobby:move {n}">Move</button>
-        <button show="remove" class="{remove.state}" action="lobby:remove {n}">{remove.name}</button>
+        <button class="shift" show="remove" action="lobby:move {n}"><img src="icons.png" frame="15"/></button>
       </div>
-      <div class="who" show="put"><button class="put" action="lobby:put {n}">{put.name}</button></div>
-      <div class="who" show="leave"><button class="put" action="lobby:watch {n}">Move to spectators</button><button action="lobby:move {n}">Cancel</button></div>
+      <div class="who" show="put"><button class="put" action="lobby:put {n}"><img src="icons.png" frame="{put.icon}"/><span>{put.name}</span></button></div>
+      <div class="who" show="leave"><button class="put" action="lobby:watch {n}"><img src="icons.png" frame="19"/><span>Move to spectators</span></button><button action="lobby:move {n}">Cancel</button></div>
       <div class="who" show="told"><span class="does small">{says}</span></div>
       <span class="side small">Team</span>
       <button class="team {team.state}" enabled="used" action="lobby:teams {n}"><div class="label">{team}</div><canvas class="tip" show="used"><polygon points="0,0 8,0 4,5"/></canvas></button>
@@ -71,18 +70,20 @@
     </div>
     <div id="talk" show="sharing">
       <div id="chat">
-        <div repeat="chat" class="said {color}"><img class="icon" show="name" src="icons.png" frame="{frame}"/><b class="called" show="name">{name}</b><span>{text}</span></div>
+        <div repeat="chat" class="said {color}"><img class="icon" show="name" src="icons.png" frame="{frame}"/><img class="icon" show="host" src="icons.png" frame="22"/><b class="called" show="name">{name}</b><span>{text}</span></div>
       </div>
       <div id="people">
         <div class="small">In the lobby: {people.count}</div>
         <div repeat="people" class="person {color} {room}">
           <img class="icon" src="icons.png" frame="{frame}"/>
+          <img class="icon" show="host" src="icons.png" frame="22"/>
           <div class="called"><b>{name}</b></div>
           <img class="icon" show="set" src="icons.png" frame="13"/>
           <div class="does"></div>
           <span class="small" show="host">Host</span>
-          <button show="move" class="pickone {state}" action="lobby:move {n}">{button}</button>
-          <button show="remove" class="x {cross.state}" action="lobby:remove {n}">{cross}</button>
+          <div class="ping" show="pinged"><img src="icons.png" frame="{signal}"/><span>{ping}</span></div>
+          <button show="move" class="pickone x" action="lobby:move {n}"><img src="icons.png" frame="{button}"/></button>
+          <button show="remove" class="x {cross.state}" action="lobby:remove {n}"><img show="calm" src="icons.png" frame="26"/><span show="sure">Sure?</span></button>
         </div>
       </div>
     </div>
@@ -132,6 +133,7 @@
     <div class="line" show="create.online"><span class="part stamp">Lobby name</span><input value="{lobby.name}" placeholder="Friends look for this name" maxlength="24" action="lobby:title"/></div>
     <div class="line" show="create.online"><span class="part stamp">Password</span><input value="{lobby.password}" placeholder="If you want one" maxlength="24" action="lobby:password"/></div>
     <div class="message">{create.says}</div>
+    <div class="danger"><img class="icon" src="icons.png" frame="32"/><div><div>Everyone who joins your lobby can see your IP address</div><div>We recommend only playing with friends, or using a VPN for public lobbies</div></div></div>
     <div class="message bad">{menu.message}</div>
     <div class="ends">
       <button action="menu:back">Back</button>
@@ -148,6 +150,7 @@
       <button action="menu:back">×</button>
     </div>
     <div class="line"><span class="part stamp">Your name</span><input id="nick" value="{nick}" placeholder="Type your name" maxlength="16" action="lobby:name"/></div>
+    <div class="danger"><img class="icon" src="icons.png" frame="32"/><div><div>The host of a lobby you join can see your IP address</div><div>We recommend only playing with friends, or using a VPN for public lobbies</div></div></div>
     <div class="message">Pick a lobby. You join as a spectator, and the host gives you a place</div>
     <div id="found">
       <button repeat="found" class="mod {state}" enabled="open" action="join:found {n}"><b class="does">{name}</b><span class="small {odd}">{detail}</span><span class="small">{where}</span><div class="lock"><img show="lock" src="icons.png" frame="21"/></div></button>

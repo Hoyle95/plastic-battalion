@@ -261,17 +261,11 @@ impl Mods {
         }
     }
 
-    pub fn show_folder(&mut self) {
-        self.message.clear();
-        let Some(folder) = self.folder() else { return };
-        let _ = std::fs::create_dir_all(&folder);
-        if !visit(&address(&folder.to_string_lossy())) {
-            self.message = format!("Your mods are in {}", folder.display());
-        }
-    }
-
     pub fn show_game(&mut self) {
         self.message.clear();
+        if let Some(mods) = self.folder() {
+            let _ = std::fs::create_dir_all(mods);
+        }
         let Some(folder) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) else { return };
         if !visit(&address(&folder.to_string_lossy())) {
             self.message = format!("The game is in {}", folder.display());
@@ -587,7 +581,7 @@ mod tests {
         mods.watch(&mut screen, false, 1.0);
         assert!(screen.ui.atlas().is_some());
         screen.ui.update([1600.0, 900.0], 1.0, None, false);
-        assert_eq!(screen.ui.place("a").unwrap()[2..], [128.0, 64.0]);
+        assert_eq!(screen.ui.place("a").unwrap()[2..], [128.0, 80.0]);
         picture(&place, "units/tank.png", b"not a picture");
         mods.watch(&mut screen, false, 1.0);
         assert!(mods.problems[0].starts_with("units/tank.png: "), "{:?}", mods.problems);

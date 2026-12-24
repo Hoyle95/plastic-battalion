@@ -471,6 +471,7 @@ pub struct Board {
     pub count: [usize; ARMIES],
     pub most: usize,
     pub over: Option<u8>,
+    pub out: [bool; ARMIES],
 }
 
 #[derive(Default)]
@@ -728,6 +729,9 @@ impl World {
 
     pub(crate) fn decree(&mut self, army: u8, act: Act, units: &[u16]) {
         if !self.based || self.base.ai.get(army as usize).is_none_or(|a| *a == Skill::Empty) {
+            return;
+        }
+        if self.base.board.out[army as usize] && !matches!(act, Act::Leave) {
             return;
         }
         let purse = army as usize;
@@ -1699,6 +1703,9 @@ impl World {
             }
         }
         let board = &mut self.base.board;
+        for army in 0..ARMIES as u8 {
+            board.out[army as usize] |= !board.sites.iter().any(|s| s.alive() && !board.foes(s.army, army));
+        }
         let mut left = board.sites.iter().filter(|s| s.alive()).map(|s| board.team[s.army as usize]);
         let first = left.next().unwrap_or(0);
         if left.all(|t| t == first) {

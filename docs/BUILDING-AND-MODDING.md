@@ -34,7 +34,7 @@ The names it refuses are in `crates/meet/blocked-names.txt`.
 A mod changes how the screen looks, how it is laid out, or both. It can't change the battle or run programs.
 
 1. In the menu, choose **Settings**, then **Make a new one**.
-2. Choose **Open the mods folder** and edit the files.
+2. Choose **Open game folder**, go into `mods` and edit the files.
 3. Save, and the game follows straight away. Mistakes are shown with their line.
 
 Each mod is a folder with:

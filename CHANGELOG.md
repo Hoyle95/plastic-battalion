@@ -6,7 +6,14 @@ What changed in each version of Plastic Battalion, newest first.
 
 ### Added
 
-- **Open the game folder**, in Settings: your screenshots, benchmark results and the log are there.
+- **Chat in battle.** Press **Enter** to type and **Tab** to switch between **Team** and **Global**. Spectators have a chat of their own.
+- **When you lose but the battle goes on,** a sign in the middle of the screen lets you spectate or quit. A beaten army is out for good and can't build again.
+- **When the battle ends,** a panel names the winner or the winning team, with everyone's colours below.
+- Playing again after a battle is a button now, or **F5**. Enter opens the chat.
+- Everyone's ping, beside their names in the lobby and in the pause menu. The pause menu has a **Players** panel that everyone can see, with each player's colour and an eye for spectators.
+- The volume bar in Settings can be dragged.
+- **Open game folder**, in Settings: your mods, screenshots, benchmark results and the log are there.
+- A clear warning about who can see your IP address, before you host or join.
 
 ### Changed
 
@@ -18,12 +25,13 @@ What changed in each version of Plastic Battalion, newest first.
 - Choosing where everyone starts: click a place on the lobby's little map and pick a name from the list. The two swap places, or they move if it's empty.
 - Every battle is on the table with four places, even with two armies, and any of them can be left empty. The lobby has a list to choose the map from, with one map so far. The number after its name is how many can play on it.
 - Every place in the lobby is either Open or AI, and an AI's difficulty is a list. Open places can stay empty.
-- Teams are a list: None, or Alpha to Zulu. Everyone starts on None, which means on their own.
-- One **Move** button puts people into places, swaps them or makes them spectators. It replaces Play and Watch.
+- Teams are a list: None, or Alfa to Zulu. Everyone starts on None, which means on their own.
+- One **Move** button puts people into places, swaps them or makes them spectators. It replaces Play and Watch, with icons for each kind of move.
+- The starting plastic and army size you choose are remembered for your next lobby: offline, LAN or online.
 - A green tick by a player's name once they are ready. A new colour or team takes it away.
 - The host can change anyone's colour and team. Everyone else only changes their own.
-- Removing someone asks "Sure?" first, as they can't come back to that lobby.
-- New icons in the lobby: a server for the host, a person for players and eyes for people watching.
+- Removing someone asks "Sure?" first. They can come back after 10 minutes, not never, and everyone sees who was booted by the host.
+- New icons in the lobby: a person for players and an eye for people watching, with a server beside it for the host, who is always first in the list.
 - The light in an online lobby is amber while it connects, green once it's online, and red if it failed or your game needs an update.
 - The main sound button in Settings is now **Mute all**. It fades the other three switches, and they come back as you left them.
 - The truck you start with is set to Build. New trucks still start on Collect.
@@ -35,6 +43,7 @@ What changed in each version of Plastic Battalion, newest first.
 
 ### Fixed
 
+- A lobby that closed could stay in the online list for half a minute if one message got lost.
 - Joining a lobby could fail if someone was chatting at that moment.
 - A lobby with a name like an internet address sent people who clicked it to that address instead.
 - At most 8 people from one internet address can be in a lobby, so one person can't fill it.

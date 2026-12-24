@@ -45,6 +45,14 @@ pub enum Choice {
     Quit,
 }
 
+pub struct Mate {
+    pub place: usize,
+    pub color: Option<u8>,
+    pub name: String,
+    pub ping: Option<u16>,
+    pub host: bool,
+}
+
 pub struct Menu {
     pub page: Page,
     pub playing: bool,
@@ -64,9 +72,12 @@ pub struct Menu {
     pub password: String,
     pub reach: usize,
     pub nick: String,
+    pub rules: (i32, usize),
     pub shared: bool,
     pub guest: bool,
-    pub crew: Vec<(usize, String)>,
+    pub crew: Vec<Mate>,
+    pub leading: bool,
+    pub pings: Vec<(u8, u16)>,
     moving: Option<u8>,
     placing: Option<usize>,
     map: usize,
@@ -83,16 +94,32 @@ pub struct Menu {
 const TITLE: [(&str, &str); 3] = [("Benchmark", "menu:benchmark"), ("Settings", "menu:settings"), ("Quit", "menu:quit")];
 const PAUSE: [(&str, &str); 6] = [("Carry on", "menu:back"), ("Start again", "menu:restart"), ("", "menu:pause"), ("Settings", "menu:settings"), ("Leave the battle", "menu:leave"), ("Quit", "menu:quit")];
 const LEVELS: [&str; 3] = ["Easy", "Normal", "Hard"];
-const SAYS: [&str; 5] = ["Open", "Easy AI", "Normal AI", "Hard AI", "Open"];
+pub const SAYS: [&str; 5] = ["Open", "Easy AI", "Normal AI", "Hard AI", "Open"];
+pub const CHANNELS: [(&str, &str); 3] = [("Global", "global"), ("Team", "team"), ("Spectators", "watch")];
 const PALETTE: [&str; 3] = ["colors.top", "colors.middle", "colors.bottom"];
 const PLAYER: usize = 23;
-const RACK: usize = 22;
 const COG: usize = 25;
 const EXIT: usize = 26;
+const ARROW: usize = 27;
+const SWAP: usize = 28;
+const QUICK: usize = 29;
+const MOVE: usize = 15;
+const CANCEL: usize = 17;
 const MAPS: [(&str, usize); 1] = [("Table", ARMIES)];
 const EYE: usize = 19;
 const REACH: [&str; 2] = ["Online", "LAN"];
 pub const CROWDS: [usize; 4] = [500, 1000, 2500, 5000];
+
+fn signal(values: &mut Values, list: &str, row: usize, ping: Option<u16>) {
+    let icon = match ping {
+        Some(0..100) => QUICK,
+        Some(100..250) => QUICK + 1,
+        _ => QUICK + 2,
+    };
+    values.put(list, row, "pinged", format_args!("{}", if ping.is_some() { "yes" } else { "" }));
+    values.put(list, row, "ping", format_args!("{} ms", ping.unwrap_or(0).min(999)));
+    values.put(list, row, "signal", format_args!("{icon}"));
+}
 
 fn called(table: &Table, n: usize) -> String {
     if table.person(n) { table.title(n) } else { SAYS[table.seats[n].who as usize].into() }
@@ -119,9 +146,12 @@ impl Menu {
             password: String::new(),
             reach: 0,
             nick: String::new(),
+            rules: (400, 500),
             shared: false,
             guest: false,
             crew: Vec::new(),
+            leading: false,
+            pings: Vec::new(),
             moving: None,
             placing: None,
             map: 0,
@@ -168,7 +198,7 @@ impl Menu {
 
     pub fn return_home(&mut self) {
         if self.guest || self.shared {
-            self.table = Table::new(&self.nick);
+            self.table = self.fresh();
         }
         (self.side, self.guest, self.shared) = (self.table.host(), false, false);
         self.draft.clear();
@@ -176,6 +206,12 @@ impl Menu {
 
     pub fn watching(&self) -> bool {
         self.side >= ARMIES
+    }
+
+    fn people(&self) -> Vec<(usize, u8)> {
+        let mut people: Vec<_> = (0..PLACES).filter_map(|p| Some((p, self.table.id(p)?))).collect();
+        people.sort_by_key(|p| (p.1 != HOST, p.0 != self.side));
+        people
     }
 
     fn ready(&self) -> bool {
@@ -256,6 +292,18 @@ impl Menu {
         Some(Choice::Host)
     }
 
+    fn fresh(&self) -> Table {
+        let mut table = Table::new(&self.nick);
+        table.limit(self.rules.0, self.rules.1);
+        table
+    }
+
+    pub fn recall(&mut self, plastic: Option<&str>, most: Option<&str>) {
+        let number = |text: Option<&str>| text.and_then(|t| t.parse::<u32>().ok()).map(|n| n.min(1 << 20));
+        self.table.limit(number(plastic).map_or(self.rules.0, |n| n as i32), number(most).map_or(self.rules.1, |n| n as usize));
+        self.rules = (self.table.plastic, self.table.most);
+    }
+
     pub fn limit(&mut self, name: &str, value: f32) {
         if self.page != Page::Lobby || self.guest {
             return;
@@ -265,6 +313,7 @@ impl Menu {
             "lobby:plastic" => self.table.limit(value as i32, most),
             _ => self.table.limit(plastic, value as usize),
         }
+        self.rules = (self.table.plastic, self.table.most);
     }
 
     fn call(&mut self, to: &str, far: bool, locked: bool, screen: &Screen) -> Option<Choice> {
@@ -297,8 +346,8 @@ impl Menu {
                 if !self.table.computer(seat) && !self.table.person(seat) {
                     self.table.seat(seat, NORMAL);
                 }
-                self.leveling = Some(seat).filter(|s| self.table.computer(*s) && leveling != Some(*s));
             }
+            "lobby:levels" => self.leveling = Some(pick(ARMIES)).filter(|s| self.table.computer(*s) && leveling != Some(*s)),
             "lobby:level" => {
                 let level = pick(LEVELS.len()) as u8 + 1;
                 leveling.into_iter().for_each(|seat| self.table.seat(seat, level));
@@ -396,7 +445,7 @@ impl Menu {
                 "menu:play" if calling => self.turn(Page::Lobby),
                 "menu:host" if calling => {
                     self.turn(Page::Create);
-                    self.table = Table { plastic: self.table.plastic, most: self.table.most, ..Table::new(&self.nick) };
+                    self.table = self.fresh();
                     self.side = self.table.host();
                     if self.lobby.is_empty() && !self.nick.is_empty() {
                         self.lobby = meet::tidy(&format!("{}'s game", self.nick), meet::LONGEST_LOBBY);
@@ -404,9 +453,9 @@ impl Menu {
                 }
                 "create:reach" if self.page == Page::Create => self.reach = pick(REACH.len()),
                 "create:go" if self.page == Page::Create => choice = self.create(),
-                "crew:remove" if self.playing => {
+                "crew:remove" if self.playing && self.leading => {
                     let place = pick(PLACES);
-                    if let Some((_, name)) = self.crew.iter().find(|c| c.0 == place).cloned() {
+                    if let Some(name) = self.crew.iter().find(|c| c.place == place && !c.host).map(|c| c.name.clone()) {
                         choice = self.sure(place, name).then_some(Choice::Remove(place));
                     }
                 }
@@ -446,7 +495,6 @@ impl Menu {
                     mods.pick(number, screen);
                 }
                 "mods:new" => mods.create(screen),
-                "mods:folder" => mods.show_folder(),
                 "game:folder" => mods.show_game(),
                 _ => {}
             }
@@ -477,13 +525,17 @@ impl Menu {
         self.draft = text.chars().take(LONGEST_CHAT).collect();
     }
 
-    pub fn talk(values: &mut Values, chat: &std::collections::VecDeque<Said>) {
-        values.rows("chat", chat.len());
+    pub fn talk(values: &mut Values, list: &str, chat: &[&Said]) {
+        values.rows(list, chat.len());
         for (n, said) in chat.iter().enumerate() {
-            values.put("chat", n, "color", format_args!("{}", said.color.map_or(if said.name.is_empty() { "nobody" } else { "white" }, |c| NAMES[c as usize])));
-            values.put("chat", n, "frame", format_args!("{}", if said.host { RACK } else if said.color.is_some() { PLAYER } else { EYE }));
-            values.put("chat", n, "name", format_args!("{}", said.name));
-            values.put("chat", n, "text", format_args!("{}", said.text));
+            let (tag, kind) = CHANNELS[said.channel as usize];
+            values.put(list, n, "tag", format_args!("{}", if said.name.is_empty() { "" } else { tag }));
+            values.put(list, n, "channel", format_args!("{kind}"));
+            values.put(list, n, "color", format_args!("{}", said.color.map_or(if said.name.is_empty() { "nobody" } else { "white" }, |c| NAMES[c as usize])));
+            values.put(list, n, "frame", format_args!("{}", if said.color.is_some() { PLAYER } else { EYE }));
+            values.put(list, n, "host", format_args!("{}", if said.host { "yes" } else { "" }));
+            values.put(list, n, "name", format_args!("{}", said.name));
+            values.put(list, n, "text", format_args!("{}", said.text));
         }
     }
 
@@ -499,19 +551,27 @@ impl Menu {
         values.set("nick", format_args!("{}", self.nick));
         values.flag("crew", page == Page::Main && self.playing && !self.crew.is_empty());
         values.rows("crew", self.crew.len());
-        for (n, (place, name)) in self.crew.iter().enumerate() {
-            values.put("crew", n, "n", format_args!("{place}"));
-            values.put("crew", n, "name", format_args!("{name}"));
+        for (n, Mate { place, color, name, ping, host }) in self.crew.iter().enumerate() {
             let sure = self.removing.as_ref().is_some_and(|r| r.0 == *place && r.1 == *name);
-            values.put("crew", n, "button", format_args!("{}", if sure { "Sure?" } else { "Remove" }));
-            values.put("crew", n, "state", format_args!("{}", if sure { "sure" } else { "" }));
-            values.put("crew", n, "does", format_args!("{}", if *place < ARMIES { "Playing" } else { "Watching" }));
+            signal(values, "crew", n, *ping);
+            let mut put = |field: &str, value: std::fmt::Arguments| values.put("crew", n, field, value);
+            let yes = |v: bool| if v { "yes" } else { "" };
+            put("n", format_args!("{place}"));
+            put("name", format_args!("{name}"));
+            put("host", format_args!("{}", yes(*host)));
+            put("color", format_args!("{}", color.map_or("white", |c| NAMES[c as usize])));
+            put("player", format_args!("{}", yes(color.is_some())));
+            put("watcher", format_args!("{}", yes(color.is_none())));
+            put("remove", format_args!("{}", yes(self.leading && !host)));
+            put("state", format_args!("{}", if sure { "sure" } else { "" }));
+            put("sure", format_args!("{}", yes(sure)));
+            put("calm", format_args!("{}", yes(!sure)));
         }
         values.flag("join", page == Page::Join);
         values.flag("benchmark", page == Page::Benchmark);
         values.set("menu.kind", format_args!("{}", if self.playing { "pause" } else { "front" }));
         let rows = if self.playing { &PAUSE[..] } else { &TITLE };
-        let rows = || rows.iter().filter(|r| r.1 != if self.linked { "menu:restart" } else { "menu:pause" });
+        let rows = || rows.iter().filter(|r| r.1 != if self.linked { "menu:restart" } else { "menu:pause" } && !(r.0.is_empty() && self.pause.is_empty()));
         values.rows("menu", rows().count());
         for (i, (name, action)) in rows().enumerate() {
             values.put("menu", i, "name", format_args!("{}", if name.is_empty() { self.pause } else { name }));
@@ -538,6 +598,7 @@ impl Menu {
             let still = moving.is_none() || computer || (!host && !you);
             let back = !self.shared && host && self.watching() && still && !computer;
             put("put", format_args!("{}", yes(host && moving.is_some_and(|m| m != n) && !computer)));
+            put("put.icon", format_args!("{}", if person { SWAP } else { ARROW }));
             put("leave", format_args!("{}", yes(moving == Some(n))));
             put("put.name", format_args!("{}", match moving {
                 Some(m) if person => format!("Swap {} with {}", table.title(m), table.title(n)),
@@ -554,8 +615,6 @@ impl Menu {
             put("friend.here", format_args!("{}", yes(still && !you && person)));
             put("told", format_args!("{}", yes(!host && !you && !person)));
             put("remove", format_args!("{}", yes(host && !you && person)));
-            put("remove.name", format_args!("{}", if sure(n) { "Sure?" } else { "Remove" }));
-            put("remove.state", format_args!("{}", if sure(n) { "sure" } else { "" }));
             put("free", format_args!("{}", if computer { "" } else { "on" }));
             put("ai", format_args!("{}", if computer { "on" } else { "" }));
             put("computer", format_args!("{}", yes(computer)));
@@ -582,26 +641,34 @@ impl Menu {
         let teaming = self.teaming.filter(|n| page == Page::Lobby && (host || *n == self.side));
         values.flag("teaming", teaming.is_some());
         values.set("team.row", format_args!("{}", teaming.unwrap_or(0)));
-        let people = || (0..PLACES).filter_map(|p| Some((p, table.id(p)?)));
-        values.rows("people", people().count());
-        for (n, (place, id)) in people().enumerate() {
+        let people = self.people();
+        values.rows("people", people.len());
+        for (n, &(place, id)) in people.iter().enumerate() {
             let seat = table.seats.get(place);
+            let ping = self.pings.iter().find(|p| p.0 == id);
+            signal(values, "people", n, ping.map(|p| p.1));
             let mut put = |name: &str, value: std::fmt::Arguments| values.put("people", n, name, value);
             put("n", format_args!("{place}"));
             put("name", format_args!("{}", table.title(place)));
             put("color", format_args!("{}", seat.map_or("white", |s| NAMES[s.color as usize])));
-            put("frame", format_args!("{}", if id == HOST { RACK } else if seat.is_some() { PLAYER } else { EYE }));
+            put("frame", format_args!("{}", if seat.is_some() { PLAYER } else { EYE }));
             put("host", format_args!("{}", yes(id == HOST)));
             put("set", format_args!("{}", yes(id != HOST && seat.is_some_and(|s| s.ready))));
-            put("move", format_args!("{}", yes(host && seat.is_none())));
-            put("room", format_args!("{}", if host && seat.is_none() { "close" } else { "" }));
+            put("move", format_args!("{}", yes(host && seat.is_none() && !sure(place))));
+            put("room", format_args!("{}", match (host && id != HOST, seat.is_some(), sure(place)) {
+                (true, true, true) => "tight",
+                (true, true, false) => "near",
+                (true, false, _) => "close",
+                _ => "",
+            }));
             put("remove", format_args!("{}", yes(host && id != HOST)));
-            put("cross", format_args!("{}", if sure(place) { "Sure?" } else { "×" }));
+            put("sure", format_args!("{}", yes(sure(place))));
+            put("calm", format_args!("{}", yes(!sure(place))));
             put("cross.state", format_args!("{}", if sure(place) { "sure" } else { "" }));
             put("state", format_args!("{}", if self.moving == Some(id) { "on" } else { "" }));
-            put("button", format_args!("{}", if self.moving == Some(id) { "Cancel" } else { "Move" }));
+            put("button", format_args!("{}", if self.moving == Some(id) { CANCEL } else { MOVE }));
         }
-        values.set("people.count", format_args!("{} of {LOBBY}", people().count()));
+        values.set("people.count", format_args!("{} of {LOBBY}", people.len()));
         let picking = self.picking.filter(|n| page == Page::Lobby && (host || *n == self.side));
         values.flag("picking", picking.is_some());
         PALETTE.iter().for_each(|row| values.rows(row, COLORS / PALETTE.len()));
@@ -690,8 +757,8 @@ impl Menu {
         values.set("lobby.heading", format_args!("{}", self.heading()));
         values.flag("create.online", self.reach == 0);
         values.set("create.says", format_args!("{}", match self.reach {
-            0 if self.password.is_empty() => "Everyone can see your lobby and join. People who join can see your internet address",
-            0 => "Everyone can see your lobby, but only people with the password can join and see your internet address",
+            0 if self.password.is_empty() => "Everyone can see your lobby and join",
+            0 => "Everyone can see your lobby, but only people with the password can join",
             _ => "Only people on your own network can see it and join",
         }));
         let (name, most) = MAPS[self.map];
@@ -727,9 +794,9 @@ impl Menu {
             (false, _) if own => "You are ready. The host starts the battle when everyone is",
             (false, _) => "Choose your colour and team, then press Ready",
             _ if moving.is_some() => "Now choose where to move them",
-            _ if self.shared && waiting > 0 && open => "Press Move beside someone who is watching, then choose their place",
+            _ if self.shared && waiting > 0 && open => "Press the arrows beside someone who is watching, then choose their place",
             _ if self.shared && table.people() == 1 => "People who join start by watching, and you move them to an open place",
-            (_, true) if self.watching() => if self.shared { "You are watching this battle. Press Move beside your name to take a place" } else { "You are watching this battle. Press Move here to take an open place" },
+            (_, true) if self.watching() => if self.shared { "You are watching this battle. Press the arrows beside your name to take a place" } else { "You are watching this battle. Press Move here to take an open place" },
             (_, true) if self.shared => "Open places can stay empty. A change to the battle means everyone has to be ready again",
             (_, true) => "Click a colour to change it. Open places stay empty. AI plays by the same rules as you",
             _ if (0..ARMIES).filter(|n| table.plays(*n)).count() < 2 => "A battle needs two armies. Set an open place to AI, or move someone into it",
@@ -774,6 +841,8 @@ mod tests {
         let mut menu = Menu::new(true);
         assert_eq!(click(&mut menu, &mut screen, "menu:play"), None);
         assert_eq!(click(&mut menu, &mut screen, "lobby:ai 1"), None);
+        assert_eq!(menu.leveling, None);
+        assert_eq!(click(&mut menu, &mut screen, "lobby:levels 1"), None);
         assert_eq!(click(&mut menu, &mut screen, "lobby:level 2"), None);
         for (plastic, most, kept) in [(-5.0, 2.0, (0, 10)), (9e9, 9e9, (10000, 1000)), (5000.0, 100.0, (5000, 100))] {
             menu.limit("lobby:plastic", plastic);
@@ -800,7 +869,16 @@ mod tests {
             assert_eq!(menu.light(), light);
         }
         assert_eq!(click(&mut menu, &mut screen, "menu:back"), None);
-        assert!(menu.page == Page::Main && !menu.hosting() && menu.table == Table::new("Al"));
+        assert!(menu.page == Page::Main && !menu.hosting() && menu.table == Table { plastic: 5000, most: 100, ..Table::new("Al") });
+        for (plastic, most, kept) in [(None, None, (5000, 100)), (Some("250"), Some("90"), (250, 90)), (Some("-3"), Some("lots"), (250, 90)), (Some("99999999"), Some("1"), (10000, 10))] {
+            menu.recall(plastic, most);
+            assert_eq!((menu.rules, menu.fresh().plastic, menu.fresh().most), (kept, kept.0, kept.1));
+        }
+        let theirs = Table::new("Sam");
+        menu.visit(theirs, 4, true);
+        menu.limit("lobby:plastic", 700.0);
+        click(&mut menu, &mut screen, "menu:back");
+        assert_eq!((menu.table.plastic, menu.table.most), (10000, 10));
     }
 
     #[test]
@@ -808,7 +886,7 @@ mod tests {
         let mut screen = Screen::new().unwrap();
         let mut menu = Menu::new(true);
         click(&mut menu, &mut screen, "menu:play");
-        for action in ["lobby:ai 2", "lobby:level 0", "lobby:ai 3", "lobby:teams 2", "lobby:team 1", "lobby:teams 0", "lobby:team 1", "lobby:teams 3", "lobby:team 2", "lobby:teams 1", "lobby:team 2", "lobby:color 0"] {
+        for action in ["lobby:ai 2", "lobby:levels 2", "lobby:level 0", "lobby:ai 3", "lobby:teams 2", "lobby:team 1", "lobby:teams 0", "lobby:team 1", "lobby:teams 3", "lobby:team 2", "lobby:teams 1", "lobby:team 2", "lobby:color 0"] {
             assert_eq!(click(&mut menu, &mut screen, action), None);
         }
         show(&menu, &mut screen);
@@ -837,6 +915,10 @@ mod tests {
         for (action, place) in [("lobby:move 3", 3), ("lobby:move 3", 3), ("lobby:move 3", 3), ("lobby:put 0", 0), ("lobby:move 0", 0), ("lobby:watch 0", 4), ("lobby:move 4", 4), ("lobby:put 0", 0), ("lobby:move 0", 0), ("lobby:put 3", 3)] {
             click(&mut menu, &mut screen, action);
             assert_eq!((menu.table.place(3), menu.side), (Some(place), menu.table.host()), "{action}");
+            assert_eq!(menu.people()[0].1, HOST);
+            let own = std::mem::replace(&mut menu.side, menu.table.place(3).unwrap());
+            assert_eq!([menu.people()[0].1, menu.people()[1].1], [HOST, 3]);
+            menu.side = own;
         }
         click(&mut menu, &mut screen, "lobby:move 3");
         menu.host_pick("lobby:put", |_| 1);
@@ -864,7 +946,7 @@ mod tests {
     fn computers_can_fight_alone() {
         let mut screen = Screen::new().unwrap();
         let mut menu = Menu::new(true);
-        for action in ["menu:play", "lobby:move 0", "lobby:watch 0", "lobby:ai 0", "lobby:level 2"] {
+        for action in ["menu:play", "lobby:move 0", "lobby:watch 0", "lobby:ai 0", "lobby:levels 0", "lobby:level 2"] {
             click(&mut menu, &mut screen, action);
         }
         assert!(menu.watching() && menu.ready());
@@ -989,6 +1071,9 @@ mod tests {
         let mut screen = Screen::new().unwrap();
         let mut menu = Menu::new(false);
         (menu.page, menu.linked) = (Page::Main, true);
+        show(&menu, &mut screen);
+        assert_eq!(screen.ui.values.list("menu").unwrap().1, PAUSE.len() - 2);
+        menu.pause = "Ask to pause";
         show(&menu, &mut screen);
         assert_eq!(screen.ui.values.list("menu").unwrap().1, PAUSE.len() - 1);
         assert_eq!(click(&mut menu, &mut screen, "menu:pause"), Some(Choice::Pause));
