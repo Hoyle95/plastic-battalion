@@ -33,6 +33,7 @@ const GREETS: usize = 32;
 const HOLES: usize = 16;
 const AGAIN: Duration = Duration::from_millis(150);
 const STRAIGHT: Duration = Duration::from_millis(2500);
+const SHARED: usize = 8;
 const LINGER: Duration = Duration::from_secs(2);
 const HURRY: Duration = Duration::from_millis(400);
 const RETRY: Duration = Duration::from_secs(5);
@@ -256,7 +257,7 @@ impl Hub {
     }
 
     fn run(self: Arc<Hub>) {
-        let mut data = [0; 2048];
+        let mut data = vec![0; 1 << 16];
         let mut ticked = Instant::now();
         loop {
             match self.socket.recv_from(&mut data) {
@@ -283,6 +284,12 @@ impl State {
             Path::Straight(at) => Some(*at.ip()),
             Path::Relay(pass) => self.passes.iter().find(|p| p.0 == pass).map(|p| p.1),
         }
+    }
+
+    fn crowded(&self, own: u64) -> bool {
+        let home = |p: &Peer| self.whose(p.path).filter(|ip| !ip.is_loopback());
+        let Some(ip) = self.peers.iter().find(|p| p.own == own).and_then(home) else { return false };
+        self.peers.iter().filter(|p| p.left.is_none() && home(p) == Some(ip)).count() > SHARED
     }
 
     fn bar(&mut self, ip: Ipv4Addr) {
@@ -316,6 +323,9 @@ impl State {
         match data[0] {
             DATA => {
                 if let Some(n) = self.greets.iter().position(|g| g.own == token) {
+                    if self.arrivals.len() >= GREETS {
+                        return;
+                    }
                     let Some((data, _)) = self.greets[n].seal.open(body) else { return };
                     let greet = self.greets.remove(n);
                     let mut peer = Peer::new(greet.own, greet.their, path, greet.seal);
@@ -540,6 +550,10 @@ impl Line {
         }
     }
 
+    pub fn crowded(&self) -> bool {
+        self.hub.state().crowded(self.own)
+    }
+
     pub fn relayed(&self) -> bool {
         self.hub.state().peers.iter().any(|p| p.own == self.own && matches!(p.path, Path::Relay(_)))
     }
@@ -735,7 +749,7 @@ impl Door {
         });
     }
 
-    pub fn hide(&self) {
+    fn hide(&self) {
         let mut state = self.hub.state();
         if let Some(Shown { notice, desk: Some(mut desk), .. }) = state.shown.take() {
             Post { socket: &self.hub.socket, server: state.server }.ask(&Ask::Close(notice.key), &mut desk);
@@ -891,6 +905,7 @@ impl Search {
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Call {
     pub to: String,
+    pub far: bool,
     pub password: String,
     pub server: String,
 }
@@ -1045,11 +1060,11 @@ pub fn enter(call: &Call, version: &str, name: &str) -> Joined {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|_| LOST)?;
     socket.set_read_timeout(Some(Duration::from_millis(20))).map_err(|_| LOST)?;
     let mut visit = Visit { socket, server: None, desk: None, knock: None, to: Vec::new(), pass: None, door: None };
-    match typed_address(to) {
+    match typed_address(to).filter(|_| !call.far) {
         Some(at) => visit.to.push(at),
         None => {
             if let Err(why) = visit.ask(call, version) {
-                let site = !to.contains(' ') && (to.contains('.') || to.contains(':'));
+                let site = !call.far && !to.contains(' ') && (to.contains('.') || to.contains(':'));
                 let full = if to.contains(':') { to.to_string() } else { format!("{to}:{PORT}") };
                 visit.to.push(site.then_some(full).and_then(|f| lookup(&f)).ok_or(why)?);
                 (visit.knock, visit.pass, visit.door) = (None, None, None);
@@ -1066,7 +1081,7 @@ pub fn enter(call: &Call, version: &str, name: &str) -> Joined {
         match line.next() {
             Ok(Some(Message::Table(table, seat))) if table.id(seat as usize).is_some_and(|id| id != HOST) => return Ok((line, table, seat)),
             Ok(Some(Message::Sorry(why))) => return Err(sorry(why).into()),
-            Ok(Some(_)) => return Err(sorry(u8::MAX).into()),
+            Ok(Some(_)) => {}
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             Err(()) => break,
         }
@@ -1142,6 +1157,28 @@ pub mod tests {
             assert!(start.elapsed() < Duration::from_secs(8), "{what}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn a_lobby_named_like_an_address_is_not_an_address() {
+        let door = Door::at(0, 1, true).unwrap();
+        let to = format!("127.0.0.1:{}", door.port());
+        assert_eq!(enter(&Call { to, far: true, ..Call::default() }, "1.0", "Sam").err().as_deref(), Some(UNREACHED));
+    }
+
+    #[test]
+    fn one_address_can_not_fill_a_lobby() {
+        let mut state = State::default();
+        let mut come = |ip: [u8; 4], own: u64| {
+            let path = Path::Straight(SocketAddrV4::new(ip.into(), own as u16));
+            state.peers.push(Peer::new(own, own, path, seals().0));
+            state.crowded(own)
+        };
+        assert!((1..=SHARED as u64).all(|n| !come([203, 0, 113, 7], n)));
+        assert!(come([203, 0, 113, 7], 50) && !come([203, 0, 113, 8], 51));
+        assert!((100..130).all(|n| !come([127, 0, 0, 1], n)));
+        state.peers.iter_mut().find(|p| p.own == 1).unwrap().left = Some((Instant::now(), 0));
+        assert!(!state.crowded(50));
     }
 
     #[test]

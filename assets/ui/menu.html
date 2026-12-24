@@ -9,7 +9,7 @@
     <div id="crew" show="crew">
       <div class="small">People in this battle</div>
       <div id="mates">
-        <div repeat="crew" class="mate"><span class="does">{name}</span><span class="small">{does}</span><button action="crew:remove {n}">Remove</button></div>
+        <div repeat="crew" class="mate"><span class="does">{name}</span><span class="small">{does}</span><button class="{state}" action="crew:remove {n}">{button}</button></div>
       </div>
     </div>
     <button id="silent" class="mute off" show="silent" action="sound:mute">Muted</button>

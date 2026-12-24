@@ -305,16 +305,16 @@ const EYE: &str = "
 ................
 ................
 ................
-.....kkkkkk.....
-...kkwwwwwwkk...
-..kwwwkkkkwwwk..
-.kwwwkbbkkkwwwk.
-kwwwwkbkkkkwwwwk
-kwwwwkkkkkkwwwwk
-.kwwwkkkkkkwwwk.
-..kwwwkkkkwwwk..
-...kkwwwwwwkk...
-.....kkkkkk.....
+................
+..kkkk....kkkk..
+.kwwwwk..kwwwwk.
+kwwwwwwkkwwwwwwk
+kwwwkkwkkwwwkkwk
+kwwwkkwkkwwwkkwk
+kwwwwwwkkwwwwwwk
+.kwwwwk..kwwwwk.
+..kkkk....kkkk..
+................
 ................
 ................
 ................";
@@ -355,10 +355,46 @@ const LOCK: &str = "
 ..kttttttttttk..
 ..kkkkkkkkkkkk..";
 
+const SERVER: &str = "
+................
+.kkkkkkkkkkkkkk.
+.kwwwwwwwwwwwsk.
+.kwllwywkkkkwsk.
+.kwsssssssssssk.
+.kkkkkkkkkkkkkk.
+.kwwwwwwwwwwwsk.
+.kwllwywkkkkwsk.
+.kwsssssssssssk.
+.kkkkkkkkkkkkkk.
+.kwwwwwwwwwwwsk.
+.kwllwywkkkkwsk.
+.kwsssssssssssk.
+.kkkkkkkkkkkkkk.
+...kk......kk...
+................";
+
+const PERSON: &str = "
+................
+.....kkkkkk.....
+....kwwwwwsk....
+....kwwwwssk....
+....kwwwwssk....
+....kwwwwssk....
+....kwwwsssk....
+.....kkkkkk.....
+...kkkkkkkkkk...
+..kwwwwwwwwssk..
+.kwwwwwwwwwsssk.
+.kwwwwwwwwwsssk.
+.kwwwwwwwwwsssk.
+.kwwwwwwwwssssk.
+.kkkkkkkkkkkkkk.
+................";
+
 const SHEET: [&[&str]; 3] = [
     &[SOLDIER, GRENADIER, BAZOOKA, GUNNER, SNIPER, MORTAR, TRUCK, TANK],
     &[QUARTERS, BARRACKS, DEPOT, TOWER, GARAGE],
-    &[PLASTIC, CANCEL, UPGRADE, EYE, HELMET, LOCK],
+    &[PLASTIC, CANCEL, UPGRADE, EYE, HELMET, LOCK, SERVER, PERSON],
 ];
 
 const LETTERS: [[u8; 7]; 64] = [

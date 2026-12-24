@@ -163,10 +163,14 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .dot { width: 14px; height: 14px; border: 1px solid #12160f; }
 .icon { width: 16px; height: 16px; sprite-cell: 16px 16px; }
 #talk { display: flex; gap: 6px; }
-#people { width: 270px; height: 168px; overflow-y: auto; padding: 5px 6px; display: flex; flex-direction: column; gap: 2px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+#people { width: 300px; height: 168px; overflow-y: auto; padding: 5px 6px; display: flex; flex-direction: column; gap: 2px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
 .person { display: flex; align-items: center; gap: 7px; height: 25px; padding: 0 0 0 3px; }
+.person .called { width: 0; height: 20px; flex-grow: 1; white-space: nowrap; overflow: hidden; }
 .person button { width: 54px; height: 22px; padding: 0; font-size: 13px; }
 .person .x { width: 22px; }
+.person .sure { width: 48px; }
+.sure { background: #8f3b2b; }
+.sure:hover { background: #a94834; }
 #palette { width: 626px; padding: 6px 12px 8px 12px; display: flex; flex-direction: column; gap: 10px; }
 .swatches { display: flex; gap: 6px; }
 .swatch { width: 142px; height: 38px; justify-content: start; padding: 0 12px; }
@@ -175,7 +179,7 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .swatch.used { opacity: 0.35; }
 .swatch.on:disabled { background: var(--button-on); color: var(--ink); }
 #palette .message { height: 18px; }
-#chat { flex-grow: 1; height: 168px; overflow-y: auto; padding: 5px 10px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+#chat { width: 0; flex-grow: 1; height: 168px; overflow-y: auto; padding: 5px 10px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
 .said { display: flex; gap: 8px; }
 .said.nobody { color: var(--quiet); }
 #lobby .say input { flex-grow: 1; width: auto; height: 30px; text-align: left; font-size: 16px; }
@@ -197,15 +201,13 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .seat .who { display: flex; align-items: center; gap: 6px; width: 454px; padding: 0 10px 0 0; }
 .seat .who input { width: 200px; height: 28px; font-size: 16px; }
 .lamp.on { background: #b6e05a; }
+.lamp.trying { background: #ffb02e; }
+.lamp.failed { background: #f0432e; }
 .seat .lamp { margin: 0 4px 0 6px; }
 .seat .who button { width: 84px; height: 28px; padding: 0; }
 .seat .side { padding: 0 2px 0 14px; }
 .seat .team { width: 34px; height: 28px; padding: 0; }
 .row .pickone { flex-grow: 1; height: 30px; }
-.online input { width: 158px; height: 30px; text-align: left; font-size: 16px; }
-.online #title { width: 170px; }
-.online button { width: 92px; height: 30px; }
-.online .lamp { margin: 0 7px 0 0; }
 .pick.on { background: var(--button-on); color: #ffffff; }
 .pick.on:disabled { background: #5f5730; color: #c9c7a4; }
 .pickone.on { background: var(--button-on); }
@@ -222,13 +224,25 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .window .line > .part { width: 150px; }
 .window .line > .wide { width: 230px; height: 30px; }
 .window .line > input { flex-grow: 1; height: 32px; font-size: 16px; }
-.spot { position: absolute; width: 104px; height: 26px; padding: 0 7px; gap: 7px; justify-content: start; font-size: 13px; }
+.spot { position: absolute; width: 132px; height: 26px; padding: 0 7px; gap: 7px; justify-content: start; font-size: 13px; }
 .spot:active { padding: 0 7px; }
 .spot.at0 { left: 8px; bottom: 8px; }
 .spot.at1 { right: 8px; top: 8px; }
 .spot.at2 { left: 8px; top: 8px; }
 .spot.at3 { right: 8px; bottom: 8px; }
 .spot:disabled { color: var(--ink); }
+.spot.on { background: var(--button-on); }
+.spot .tip { width: 8px; height: 5px; fill: var(--ink); }
+.label { width: 80px; height: 18px; white-space: nowrap; overflow: hidden; }
+.stand .label { width: 150px; }
+.drop { position: absolute; width: 190px; padding: 2px; display: flex; flex-direction: column; gap: 1px; background: var(--well); border: 1px solid; border-color: var(--light) var(--shade) var(--shade) var(--light); }
+.drop.at0 { left: 8px; bottom: 35px; }
+.drop.at1 { right: 8px; top: 35px; }
+.drop.at2 { left: 8px; top: 35px; }
+.drop.at3 { right: 8px; bottom: 35px; }
+.stand { height: 24px; padding: 0 6px; gap: 7px; justify-content: start; font-size: 13px; }
+.stand:active { padding: 0 6px; }
+.stand.on { background: var(--button-on); }
 #mates { max-height: 135px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 #crew { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 0 0; }
 .mate { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 4px 0 10px; background: var(--well); }

@@ -25,6 +25,7 @@ const CLOSE: usize = 6;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Said {
+    pub host: bool,
     pub color: Option<u8>,
     pub name: String,
     pub text: String,
@@ -165,7 +166,7 @@ impl Link {
         let n = seat as usize;
         let text = text.trim().to_string();
         if !text.is_empty() && self.table.id(n).is_some() {
-            self.note(Said { color: self.table.seats.get(n).map(|s| s.color), name: self.table.title(n), text });
+            self.note(Said { host: self.table.id(n) == Some(HOST), color: self.table.seats.get(n).map(|s| s.color), name: self.table.title(n), text });
         }
     }
 
@@ -180,7 +181,7 @@ impl Link {
         });
         let gone = (0..PLACES).filter(|p| old.id(*p).is_some_and(|id| table.place(id).is_none())).map(|p| format!("{} left", old.title(p)));
         let news: Vec<String> = news.chain(gone).collect();
-        news.into_iter().for_each(|text| self.note(Said { color: None, name: String::new(), text }));
+        news.into_iter().for_each(|text| self.note(Said { host: false, color: None, name: String::new(), text }));
         self.table = table;
     }
 
@@ -248,6 +249,9 @@ impl Link {
         let Some((line, guest)) = door.knock(self.version, &name) else { return };
         if playing {
             return line.send(&Message::Sorry(STARTED));
+        }
+        if line.crowded() {
+            return line.send(&Message::Sorry(FULL));
         }
         let id = (1..u8::MAX).map(|n| (self.last as u16 + n as u16 - 1) as u8 % (u8::MAX - 1) + 1).find(|id| table.place(*id).is_none() && self.lines.iter().all(|l| l.0 != *id));
         match id.filter(|id| table.welcome(*id, &guest).is_some()) {
@@ -730,7 +734,7 @@ mod tests {
                 assert!(since.elapsed() < Duration::from_secs(5));
                 pump(&mut room);
             }
-            let call = |password: &str| net::Call { to: " friday ".into(), password: password.into(), server: middle.at.clone() };
+            let call = |password: &str| net::Call { to: " friday ".into(), far: true, password: password.into(), server: middle.at.clone() };
             assert!(arrive(&mut room, "Sam", call("wrong")).unwrap_err().contains("password"));
             arrive(&mut room, "Sam", call("secret")).unwrap();
             put(&mut room, "Sam", 1);
@@ -955,6 +959,27 @@ mod tests {
         room[0].0.vote();
         pump(&mut room);
         assert!(room.iter().all(|r| r.0.paused()));
+    }
+
+    #[test]
+    fn chat_before_the_table_does_not_stop_someone_joining() {
+        let mut door = Door::at(0, 1, true).unwrap();
+        let to = net::tests::call(&format!("127.0.0.1:{}", door.port()));
+        let guest = std::thread::spawn(move || net::enter(&to, "1.0", "Sam"));
+        let line = loop {
+            if let Some((line, _)) = door.knock("1.0", "") {
+                break line;
+            }
+            assert!(!guest.is_finished());
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let mut table = Table::new("");
+        let seat = table.welcome(1, "Sam").unwrap();
+        line.send(&Message::Chat(0, "hello".into()));
+        line.send(&Message::Votes(0, false));
+        line.send(&Message::Table(table.clone(), seat as u8));
+        let joined = guest.join().unwrap().unwrap();
+        assert_eq!((joined.1, joined.2), (table, seat as u8));
     }
 
     #[test]

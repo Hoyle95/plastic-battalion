@@ -26,7 +26,7 @@
         <span class="does">{title}</span>
         <span class="small">{mark}</span>
         <button show="remove" enabled="watch" action="lobby:watch {n}">Watch</button>
-        <button show="remove" action="lobby:remove {n}">Remove</button>
+        <button show="remove" class="{remove.state}" action="lobby:remove {n}">{remove.name}</button>
       </div>
       <div class="who" show="put"><button class="put" action="lobby:put {n}">{put.name}</button></div>
       <div class="who" show="told"><span class="does small">{says}</span></div>
@@ -41,13 +41,6 @@
       <div class="lamp {lobby.state}"></div>
       <span class="does message {lobby.warn}">{lobby.says}</span>
       <button class="wide newest" show="old.host" action="menu:update">Get the newest version</button>
-      <button class="wide" action="lobby:online">{lobby.button}</button>
-    </div>
-    <div class="row online" show="lobby.offline">
-      <span class="small">Name</span>
-      <input id="title" value="{lobby.name}" placeholder="Lobby name" maxlength="24" action="lobby:title"/>
-      <span class="small">Password</span>
-      <input value="{lobby.password}" placeholder="If you want one" maxlength="24" action="lobby:password"/>
     </div>
     <div class="halves">
       <div id="choose" class="half">
@@ -66,7 +59,10 @@
         <div id="picture">
           <img show="!wide" src="table.png"/>
           <img show="wide" src="corners.png"/>
-          <button repeat="spots" class="spot at{n} {color} {state}" enabled="host" action="lobby:spot {n}"><div class="dot"></div><span>{name}</span></button>
+          <button repeat="spots" class="spot at{n} {color} {state}" enabled="host" action="lobby:spot {n}"><div class="dot"></div><div class="label">{name}</div><canvas class="tip" show="host"><polygon points="0,0 8,0 4,5"/></canvas></button>
+          <div class="drop at{spots.open}" show="placing">
+            <button repeat="placing" class="stand {color} {state}" action="lobby:stand {n}"><div class="dot"></div><div class="label">{name}</div></button>
+          </div>
         </div>
         <div class="small">{spots.say}</div>
       </div>
@@ -79,10 +75,10 @@
         <div class="small">In the lobby: {people.count}</div>
         <div repeat="people" class="person {color}">
           <img class="icon" src="icons.png" frame="{frame}"/>
-          <b class="called does">{name}</b>
+          <div class="called"><b>{name}</b></div>
           <span class="small" show="host">Host</span>
           <button show="move" class="pickone {state}" action="lobby:move {n}">{button}</button>
-          <button show="remove" class="x" action="lobby:remove {n}">×</button>
+          <button show="remove" class="x {cross.state}" action="lobby:remove {n}">{cross}</button>
         </div>
       </div>
     </div>

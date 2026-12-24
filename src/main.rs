@@ -258,6 +258,7 @@ fn run() -> Result<(), String> {
     let mut news = menu.open().then(|| net::newest(&menu.server));
     if let Some(private) = o.host {
         menu.invite();
+        menu.reach = usize::from(o.lobby.is_none());
         lobby = Lobby::Open(link::Link::host(net::Door::new(battle::SEED ^ std::process::id() as u64, private)?, &menu.table, BUILD));
     }
     if let (Some(name), Lobby::Open(link)) = (&o.lobby, &lobby) {
@@ -267,7 +268,7 @@ fn run() -> Result<(), String> {
     if let Some(to) = &o.join {
         (menu.page, menu.waiting) = (Page::Join, true);
         menu.message = "Joining...".into();
-        lobby = Lobby::Joining(net::join(net::Call { to: to.clone(), password: o.password.clone().unwrap_or_default(), server: menu.server.clone() }, BUILD, &menu.nick));
+        lobby = Lobby::Joining(net::join(net::Call { to: to.clone(), far: false, password: o.password.clone().unwrap_or_default(), server: menu.server.clone() }, BUILD, &menu.nick));
     }
     let mut effects = effects::Effects::new(&scene.obstacles);
     let mut command = Command::default();
@@ -420,16 +421,6 @@ fn run() -> Result<(), String> {
             Some(Choice::Ask(ask)) => {
                 if let Lobby::Open(link) = &mut lobby {
                     link.ask(ask.clone());
-                }
-            }
-            Some(Choice::Online(on)) => {
-                if let Lobby::Open(link) = &lobby {
-                    log::note(if *on { "Lobby goes online" } else { "Lobby goes offline" });
-                    match link.door() {
-                        Some(_) if *on => link.show(&menu.server, &menu.lobby, &menu.password),
-                        Some(door) => door.hide(),
-                        None => {}
-                    }
                 }
             }
             Some(Choice::Remove(place)) => {
