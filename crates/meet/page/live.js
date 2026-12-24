@@ -1,5 +1,6 @@
 const at = id => document.getElementById(id);
 const put = (id, text) => { if (at(id).textContent !== String(text)) at(id).textContent = text; };
+const RELEASES = at("get").href;
 let misses = 0;
 
 function row(lobby) {
@@ -26,17 +27,24 @@ function state(kind, text) {
 	put("state", text);
 }
 
+function stale(answer, every) {
+	const age = Date.parse(answer.headers.get("date")) - Date.parse(answer.headers.get("last-modified"));
+	return every > 0 && age > every * 3000;
+}
+
 let looking = false;
 
 async function look() {
 	if (!document.hidden && !looking) {
 		looking = true;
 		try {
-			const answer = await fetch("live.json", { cache: "no-cache", signal: AbortSignal.timeout(5000) });
+			const answer = await fetch("live.json", { cache: "no-store", signal: AbortSignal.timeout(5000) });
 			if (!answer.ok) throw new Error(answer.status);
 			const now = await answer.json();
+			if (stale(answer, now.every)) throw new Error("stopped");
 			misses = 0;
-			state("live", "Live");
+			state("live", "Online");
+			at("get").href = now.newest ? `${RELEASES}/tag/v${encodeURIComponent(now.newest)}` : RELEASES;
 			put("people", now.waiting + now.playing);
 			put("playing", now.playing);
 			put("waiting", now.waiting);
@@ -48,10 +56,10 @@ async function look() {
 		} catch {
 			misses += 1;
 			if (misses > 1) {
-				state("off", "Not answering");
+				state("off", "Offline");
 				["people", "playing", "waiting", "today", "week", "month", "all"].forEach(id => put(id, "-"));
 				["lobbies", "battles"].forEach(id => put(id, ""));
-				["open", "fights"].forEach(id => fill(id, [], "The online service isn't answering. This page keeps trying"));
+				["open", "fights"].forEach(id => fill(id, [], "The multiplayer server is offline. This page keeps trying"));
 			}
 		}
 		looking = false;

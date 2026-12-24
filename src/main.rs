@@ -659,9 +659,9 @@ fn run() -> Result<(), String> {
         if battle.link.is_some() {
             wanted = None;
         }
-        if input.benchmark && menu.playing {
+        if input.benchmark && (menu.playing || !matches!(lobby, Lobby::Idle)) {
             input.benchmark = false;
-            notice = ("The benchmark is in the main menu. Leave the battle first".into(), 6.0);
+            notice = (format!("The benchmark is in the main menu. Leave the {} first", if menu.playing { "battle" } else { "lobby" }), 6.0);
         }
         if change.is_none() && benchmark.is_none() {
             let next = match choice {
@@ -732,6 +732,9 @@ fn run() -> Result<(), String> {
                 let path = path.join("settings.txt");
                 let _ = mods::remember(&path, "plastic", &saved.0.to_string()).and_then(|_| mods::remember(&path, "army", &saved.1.to_string()));
             }
+        }
+        if let Some(why) = mods::unsaved() {
+            notice = (format!("Your settings can't be saved, so changes are lost when you quit: {why}"), 12.0);
         }
         let mut finished = false;
         if let Some((run, ..)) = &mut benchmark {
@@ -904,7 +907,8 @@ fn run() -> Result<(), String> {
         panel::show(values, &battle, &command, &keys, alive);
         values.set("sound.volume", format_args!("{}", sound.volume));
         values.set("sound.state", format_args!("{}", if sound.off() { "off" } else { "" }));
-        values.set("sound.button", format_args!("{}", if sound.off() { "Unmute all" } else { "Mute all" }));
+        let (says, key) = (if sound.off() { "Unmute all" } else { "Mute all" }, keys.first(Deed::Mute));
+        values.set("sound.button", format_args!("{says}{}", if key.is_empty() { String::new() } else { format!(" ({key})") }));
         values.flag("silent", sound.off());
         for (state, button, on) in [("music.state", "music.button", sound.music), ("backdrop.state", "backdrop.button", sound.backdrop), ("effects.state", "effects.button", sound.effects)] {
             values.set(state, format_args!("{}", if on { "" } else { "off" }));

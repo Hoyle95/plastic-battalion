@@ -14,6 +14,7 @@ What changed in each version of Plastic Battalion, newest first.
 - The volume bar in Settings can be dragged.
 - **Open game folder**, in Settings: your mods, screenshots, benchmark results and the log are there.
 - A clear warning about who can see your IP address, before you host or join.
+- The page at https://play.plasticbattalion.com shows if the online service is up, and has buttons to download the game and join our Discord.
 
 ### Changed
 
@@ -33,7 +34,7 @@ What changed in each version of Plastic Battalion, newest first.
 - Removing someone asks "Sure?" first. They can come back after 10 minutes, not never, and everyone sees who was booted by the host.
 - New icons in the lobby: a person for players and an eye for people watching, with a server beside it for the host, who is always first in the list.
 - The light in an online lobby is amber while it connects, green once it's online, and red if it failed or your game needs an update.
-- The main sound button in Settings is now **Mute all**. It fades the other three switches, and they come back as you left them.
+- The main sound button in Settings is now **Mute all**. It fades the other three switches, and they come back as you left them. It shows its shortcut key. The red "Muted" sign in the main menu is gone.
 - The truck you start with is set to Build. New trucks still start on Collect.
 - Keys are now called keybinds, and "Put them all back" is "Reset changes".
 - Settings takes less room: the list of mods is only as tall as it needs to be.
@@ -56,6 +57,11 @@ What changed in each version of Plastic Battalion, newest first.
 - A screenshot that couldn't be saved, on a full disk for example, closed the game. It now just says so.
 - A mod with a very large, broken style file could freeze the game for most of a minute.
 - One person flooding a lobby or a battle could get everyone else disconnected. The host's game now ignores the flood.
+- A cheater could get an innocent player thrown out of a battle, slow the battle down for everyone with a flood of orders or messages, or block others from joining. None of that works now.
+- If someone's game stops answering in a battle, the others wait 30 seconds at most, then carry on without them.
+- In a very long battle, everyone could reach a point where no more soldiers, trucks or tanks could be made, and the plastic paid for them was lost.
+- If your settings can't be saved, the game now says so.
+- Pressing the benchmark key in a lobby closed the lobby. It now asks you to leave first.
 - With two graphics cards, the game tries the other one if the better one can't run it.
 - Error messages about the graphics are in plain words.
 - The log leaves out any text quoted in a crash message, in case it was something you typed.

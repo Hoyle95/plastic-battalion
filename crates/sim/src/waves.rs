@@ -1,5 +1,6 @@
+use crate::base::{Job, Truck};
+use crate::burner::Menace;
 use crate::*;
-use std::collections::VecDeque;
 
 const CROWD: usize = 230;
 const FEWEST: usize = 10;
@@ -8,16 +9,11 @@ const AFTER: u64 = 60;
 const IDLE: i64 = 5 * ONE as i64;
 const TEAM: usize = 24;
 
-#[derive(Default)]
-pub(crate) struct Waves {
-    fallen: [VecDeque<(u64, u16)>; ARMIES],
-}
-
 impl World {
     pub fn with_waves(obstacles: &[Obstacle], seed: u64) -> World {
         let mut world = World::new(0, obstacles, seed, Rules { roam: [true; 2], fight: true });
         world.base.board.team = [0, 1, 0, 1];
-        world.waves = Some(Waves::default());
+        world.waves = true;
         for deep in [128, 104, 76, 44] {
             for side in [0, 1, 0, 1, 0, 1] {
                 world.send_wave(side, deep);
@@ -27,14 +23,14 @@ impl World {
     }
 
     pub(crate) fn bury(&mut self, i: usize) {
-        if let Some(waves) = &mut self.waves {
-            waves.fallen[self.army_of[i] as usize].push_back((self.tick, i as u16));
+        self.fallen[self.army_of[i] as usize].push_back((self.tick, i as u16));
+        if self.waves {
             self.base.board.guns.retain(|g| g.unit as usize != i);
         }
     }
 
     pub(crate) fn surge(&mut self) {
-        if self.waves.is_none() || !self.tick.is_multiple_of(10) {
+        if !self.waves || !self.tick.is_multiple_of(10) {
             return;
         }
         for side in 0..2 {
@@ -88,19 +84,55 @@ impl World {
             };
             let (row, file) = ((i / FILE) as i32, (i % FILE) as i32 * 2 - FILE as i32 + 1);
             let at = [-way * ((HALF_X - deep) * ONE - row * SLOT), middle * ONE + file * SLOT / 2];
-            units.extend(self.enlist(army, kind, at).map(|u| u as u16));
+            units.extend(self.spawn(army, kind, at).map(|u| u as u16));
         }
         let to = self.onward(side);
         self.march(units, to, true);
     }
 
-    fn enlist(&mut self, army: u8, kind: Kind, at: [i32; 2]) -> Option<usize> {
-        let tick = self.tick;
-        let spare = self.waves.as_mut().and_then(|w| w.fallen[army as usize].pop_front_if(|f| f.0 + AFTER < tick));
-        let Some((_, u)) = spare else { return self.spawn(army, kind, at) };
-        let i = u as usize;
+    fn spent(&self, army: u8) -> bool {
+        self.len() >= MAX_UNITS || self.army_of.iter().filter(|a| **a == army).count() >= self.share
+    }
+
+    fn rested(&self, army: u8) -> bool {
+        self.fallen[army as usize].front().is_some_and(|f| f.0 + AFTER < self.tick)
+    }
+
+    pub(crate) fn vacant(&self, army: u8) -> bool {
+        self.rested(army) || !self.spent(army)
+    }
+
+    pub fn ration(&mut self, share: usize) {
+        self.share = share.min(SHARE);
+    }
+
+    pub(crate) fn spawn(&mut self, army: u8, kind: Kind, at: [i32; 2]) -> Option<usize> {
+        let spent = self.spent(army);
+        let old = if (self.waves || spent) && self.rested(army) { self.fallen[army as usize].pop_front() } else { None };
+        if spent && old.is_none() {
+            return None;
+        }
         let at = self.open_spot(at, 0);
         let facing = [self.ways(army)[0] * ONE, 0];
+        let i = match old {
+            Some((_, u)) => {
+                self.renew(u as usize, kind, at, facing);
+                u as usize
+            }
+            None => self.enlist(army, kind, at, facing),
+        };
+        let unit = i as u16;
+        if kind == Kind::Tank {
+            self.base.board.guns.push(Gun { unit, from: facing, to: facing });
+        }
+        self.base.board.count[army as usize] += self.based as usize;
+        if kind == Kind::Truck {
+            self.base.trucks.push(Truck { unit, job: Job::Look, pile: None, load: 0, since: 0, work: None, chore: None, duty: Duty::Collect, store: None, flowing: false, prey: ALONE, bidden: false, flame: None, menace: Menace::default() });
+        }
+        Some(i)
+    }
+
+    fn renew(&mut self, i: usize, kind: Kind, at: [i32; 2], facing: [i32; 2]) {
         (self.position[i], self.previous[i], self.aim[i], self.velocity[i], self.drift[i]) = (at, at, at, [0; 2], [0; 2]);
         (self.facing[i], self.facing_before[i], self.front[i]) = (facing, facing, facing);
         (self.route[i], self.blind[i], self.settle[i], self.bold[i], self.squad_of[i]) = (0, 0, 0, false, ALONE);
@@ -109,9 +141,5 @@ impl World {
         (self.target[i], self.prey[i], self.post[i]) = (ALONE, ALONE, ALONE);
         (self.kick[i], self.wary[i], self.since[i]) = (0, 0, 255);
         (self.ready[i], self.act[i], self.lift[i], self.gait[i]) = ([0; 2], [0; 2], [0; 2], [0; 2]);
-        if kind == Kind::Tank {
-            self.base.board.guns.push(Gun { unit: u, from: facing, to: facing });
-        }
-        Some(i)
     }
 }

@@ -1,7 +1,7 @@
 use meet::{LONGEST_VERSION, PORT};
 use meet::seal::{Key, hex};
 use meet::tally::Tally;
-use meet::server::{Limits, Server, numbered};
+use meet::server::{BEAT, Limits, Server, numbered};
 use std::io::{ErrorKind, Write};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -63,11 +63,11 @@ fn unlock(path: &Path) -> std::io::Result<Key> {
 }
 
 fn recall(path: &Path) -> std::io::Result<Tally> {
-    let text = match std::fs::read_to_string(path) {
+    let data = match std::fs::read(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Tally::default()),
-        text => text?,
+        data => data?,
     };
-    Ok(Tally::read(&text).unwrap_or_else(|| {
+    Ok(Tally::read(&String::from_utf8_lossy(&data)).unwrap_or_else(|| {
         eprintln!("The count of finished battles could not be read. Kept as .bad, starting again");
         let _ = std::fs::rename(path, path.with_extension("bad"));
         Tally::default()
@@ -121,7 +121,7 @@ fn main() -> std::io::Result<()> {
     }
     let (mut counted, mut unsaved) = (0, false);
     let mut tried = Instant::now();
-    let (mut written, mut shown) = (Instant::now(), String::new());
+    let (mut written, mut beaten, mut shown) = (Instant::now(), Instant::now(), String::new());
     let (mut data, mut out) = (vec![0; 1 << 16], Vec::new());
     let mut failing = false;
     loop {
@@ -169,8 +169,8 @@ fn main() -> std::io::Result<()> {
         if let Some(path) = board.as_ref().filter(|_| shown.is_empty() || now - written > WRITE) {
             written = now;
             let new = server.board(tally.sums(today()));
-            if new != shown && save(path, &new) {
-                shown = new;
+            if (new != shown || now - beaten > BEAT) && save(path, &new) {
+                (shown, beaten) = (new, now);
             }
         }
         if now - told > REPORT {
