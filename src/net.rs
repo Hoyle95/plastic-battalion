@@ -26,7 +26,7 @@ const BEAT: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(8);
 const FORGET: Duration = Duration::from_secs(4);
 const MOST_FOUND: usize = 4;
-const MOST_FAR: usize = 40;
+const MOST_FAR: usize = 45;
 const GREETS: usize = 32;
 const HOLES: usize = 16;
 const AGAIN: Duration = Duration::from_millis(150);
@@ -579,11 +579,18 @@ impl Door {
         self.hub.state().bar(ip);
     }
 
-    pub fn hush(&self) {
+    pub fn hush(&self, people: usize) {
         let mut state = self.hub.state();
         state.card = None;
-        if let Some((people, places)) = state.shown.as_ref().map(|s| (s.notice.people, s.notice.places)) {
-            Self::change(&mut state, true, people, places);
+        if let Some(places) = state.shown.as_ref().map(|s| s.notice.places) {
+            Self::change(&mut state, true, people as u8, places);
+        }
+    }
+
+    pub fn finish(&self) {
+        if let Some(shown) = &mut self.hub.state().shown {
+            shown.notice.games = (shown.notice.games + 1) % 64;
+            shown.asked = None;
         }
     }
 
@@ -601,6 +608,7 @@ impl Door {
         let near = near.zip(self.hub.socket.local_addr().ok()).map(|(ip, own)| SocketAddrV4::new(ip, own.port()));
         let notice = Notice {
             key: meet::random(),
+            games: 0,
             version: version.into(),
             name: meet::tidy(name, LONGEST_LOBBY),
             password: meet::tidy(password, LONGEST_PASSWORD),
@@ -659,6 +667,7 @@ pub struct Found {
     pub people: u8,
     pub places: u8,
     pub same: bool,
+    pub started: bool,
     pub far: bool,
     pub locked: bool,
     stamp: u64,
@@ -677,6 +686,12 @@ pub struct Search {
     pub silent: bool,
     misses: u32,
     pub found: Vec<Found>,
+}
+
+impl Found {
+    pub fn open(&self) -> bool {
+        self.same && !self.started && self.people < self.places
+    }
 }
 
 impl Search {
@@ -736,7 +751,7 @@ impl Search {
                     Some(Tell::List(_, lobbies)) => {
                         (self.misses, self.silent) = (0, false);
                         for l in lobbies.into_iter().filter(|l| !l.name.is_empty() && meet::decent(&l.name)) {
-                            let new = Found { address: l.name.clone(), name: l.name, people: l.people, places: l.places, same: true, far: true, locked: l.locked, stamp: 0, seen: Instant::now() };
+                            let new = Found { address: l.name.clone(), name: l.name, people: l.people, places: l.places, same: l.version == version, started: l.started, far: true, locked: l.locked, stamp: 0, seen: Instant::now() };
                             let room = self.found.len() < MOST_FAR + MOST_FOUND;
                             match self.found.iter_mut().find(|f| f.far && f.name == new.name) {
                                 Some(old) => *old = new,
@@ -756,6 +771,7 @@ impl Search {
                     people: data[CARD],
                     places: data[CARD + 1],
                     same: data[..8 + VERSION] == own[..8 + VERSION],
+                    started: false,
                     far: false,
                     locked: false,
                     stamp,
@@ -769,6 +785,7 @@ impl Search {
             }
         }
         self.found.retain(|f| f.seen.elapsed() < if f.far { FORGET * 2 } else { FORGET });
+        self.found.sort_by_key(|f| (!f.open(), f.far));
     }
 }
 
@@ -1016,7 +1033,7 @@ pub mod tests {
             search.look_at("1.1", port);
             !search.found[0].same
         });
-        door.hush();
+        door.hush(2);
         search.found[0].seen -= FORGET * 2;
         search.look_at("1.1", port);
         assert!(search.found.is_empty());

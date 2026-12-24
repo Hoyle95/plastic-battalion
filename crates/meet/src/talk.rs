@@ -20,6 +20,7 @@ pub const TOO_MANY: u8 = 9;
 #[derive(Clone, PartialEq, Debug)]
 pub struct Notice {
     pub key: u64,
+    pub games: u8,
     pub version: String,
     pub name: String,
     pub password: String,
@@ -41,7 +42,9 @@ pub enum Ask {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Listed {
     pub name: String,
+    pub version: String,
     pub locked: bool,
+    pub started: bool,
     pub people: u8,
     pub places: u8,
 }
@@ -131,7 +134,7 @@ impl Ask {
                 text(&mut out, &n.version, LONGEST_VERSION);
                 text(&mut out, &n.name, LONGEST_LOBBY);
                 text(&mut out, &n.password, LONGEST_PASSWORD);
-                out.extend([n.listed as u8 | (n.started as u8) << 1, n.people, n.places]);
+                out.extend([n.listed as u8 | (n.started as u8) << 1 | n.games << 2, n.people, n.places]);
                 near(&mut out, n.near);
             }
             Ask::Close(key) => out.extend(key.to_le_bytes()),
@@ -156,7 +159,7 @@ impl Ask {
                 let key = r.long()?;
                 let [version, name, password] = [r.text(LONGEST_VERSION)?, r.text(LONGEST_LOBBY)?, r.text(LONGEST_PASSWORD)?];
                 let [flags, people, places] = r.take()?;
-                Ask::Open(Notice { key, version, name, password, listed: flags & 1 == 1, started: flags & 2 == 2, people, places, near: r.near()? })
+                Ask::Open(Notice { key, games: flags >> 2, version, name, password, listed: flags & 1 == 1, started: flags & 2 == 2, people, places, near: r.near()? })
             }
             2 => Ask::Close(r.long()?),
             3 => Ask::List(r.text(LONGEST_VERSION)?),
@@ -182,11 +185,12 @@ impl Tell {
                 out
             }
             Tell::List(page, lobbies) => {
-                let mut out = start(67);
+                let mut out = start(71);
                 out.extend([*page, lobbies.len() as u8]);
                 for l in lobbies {
                     text(&mut out, &l.name, LONGEST_LOBBY);
-                    out.extend([l.locked as u8, l.people, l.places]);
+                    text(&mut out, &l.version, LONGEST_VERSION);
+                    out.extend([l.locked as u8 | (l.started as u8) << 1, l.people, l.places]);
                 }
                 out
             }
@@ -219,13 +223,14 @@ impl Tell {
         let tell = match r.byte()? {
             65 => Tell::Cookie(r.long()?),
             66 => Tell::Opened(r.long()?, r.byte()?),
-            67 => {
+            71 => {
                 let [page, count] = r.take()?;
                 let mut lobbies = Vec::new();
                 for _ in 0..count {
                     let name = tidy(&r.text(LONGEST_LOBBY)?, LONGEST_LOBBY);
-                    let [locked, people, places] = r.take()?;
-                    lobbies.push(Listed { name, locked: locked == 1, people, places });
+                    let version = r.text(LONGEST_VERSION)?;
+                    let [flags, people, places] = r.take()?;
+                    lobbies.push(Listed { name, version, locked: flags & 1 == 1, started: flags & 2 == 2, people, places });
                 }
                 Tell::List(page, lobbies)
             }
@@ -261,7 +266,7 @@ mod tests {
 
     #[test]
     fn messages_survive_the_trip() {
-        let notice = Notice { key: 7, version: "1.0".into(), name: "Zoë's table".into(), password: "x".into(), listed: true, started: false, people: 1, places: 3, near: Some(at(1)) };
+        let notice = Notice { key: 7, games: 63, version: "1.0".into(), name: "Zoë's table".into(), password: "x".into(), listed: true, started: false, people: 1, places: 3, near: Some(at(1)) };
         let asks = [
             Ask::Open(notice.clone()),
             Ask::Open(Notice { near: None, listed: false, started: true, ..notice }),
@@ -272,7 +277,7 @@ mod tests {
         let tells = [
             Tell::Cookie(5),
             Tell::Opened(7, TAKEN),
-            Tell::List(2, vec![Listed { name: "Zoë".into(), locked: true, people: 1, places: 4 }; 3]),
+            Tell::List(2, vec![Listed { name: "Zoë".into(), version: "1.0+ab".into(), locked: true, started: true, people: 1, places: 4 }; 3]),
             Tell::Meet { nonce: 1, pass: 2, to: at(3), near: None },
             Tell::Sorry(4, LOCKED),
             Tell::Guest { pass: 8, to: at(4), near: Some(at(5)) },

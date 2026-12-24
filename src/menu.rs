@@ -346,7 +346,7 @@ impl Menu {
                 }
                 "join:go" => join = true,
                 "join:found" if self.page == Page::Join => {
-                    if let Some(to) = self.found.get(pick(usize::MAX)).filter(|f| f.same && f.people < f.places).filter(|_| !self.waiting).cloned() {
+                    if let Some(to) = self.found.get(pick(usize::MAX)).filter(|f| f.open() && !self.waiting).cloned() {
                         choice = self.call(&to.address, to.locked, screen);
                     }
                 }
@@ -418,6 +418,7 @@ impl Menu {
     pub fn show(&self, values: &mut Values, mods: &Mods, keys: &Keys, hidden: bool) {
         let page = if hidden { Page::Shut } else { self.page };
         values.flag("playing", self.playing);
+        values.set("info.side", format_args!("{}", if page == Page::Main && !self.playing { "aside" } else { "" }));
         values.flag("backdrop", page != Page::Shut && !self.playing);
         values.flag("menu", page == Page::Main);
         values.flag("lobby", page == Page::Lobby);
@@ -534,18 +535,20 @@ impl Menu {
             let name = if f.name.is_empty() { "A friend" } else { &f.name };
             values.put("found", n, "n", format_args!("{n}"));
             values.put("found", n, "name", format_args!("{name}"));
-            values.put("found", n, "detail", format_args!("{}", match (f.same, f.people < f.places) {
-                (false, _) => "A different version of the game".to_string(),
-                (_, false) => "Full".to_string(),
+            values.put("found", n, "detail", format_args!("{}", match f.people {
+                _ if !f.same => "Version mismatch".to_string(),
+                _ if f.started => format!("In battle, {} here", f.people),
+                _ if f.people >= f.places => "Full".to_string(),
                 _ if f.people == 1 => "1 person here".to_string(),
                 _ => format!("{} people here", f.people),
             }));
+            values.put("found", n, "odd", format_args!("{}", if f.same { "" } else { "odd" }));
             values.put("found", n, "where", format_args!("{}", match (f.far, f.locked) {
-                (false, _) => "On your network",
+                (false, _) => "LAN",
                 (true, false) => "Online",
-                (true, true) => "Online, needs a password",
+                (true, true) => "Online, password",
             }));
-            values.put("found", n, "open", format_args!("{}", yes(f.same && f.people < f.places && !self.waiting)));
+            values.put("found", n, "open", format_args!("{}", yes(f.open() && !self.waiting)));
         }
         values.flag("found", !self.found.is_empty());
         values.flag("silent.online", self.silent);

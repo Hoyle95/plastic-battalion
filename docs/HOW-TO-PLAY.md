@@ -62,7 +62,7 @@ A lobby holds up to 16 people, on the same network or over the internet. Everyon
 The map sets how many can play. The table has four places, and everyone else watches.
 
 1. One of you chooses **Host a game**, picks **Online** or **My network only**, then **Create lobby**. If Windows asks, let the game use private networks.
-2. The others choose **Join a game** and pick the lobby. If it isn't listed, they type its name, or the network address the host sees.
+2. The others choose **Join a game** and pick the lobby. The list shows every online lobby, and says why if one can't be joined: it's full, already in battle, or on a different version of the game. If it isn't listed, they type its name, or the network address the host sees.
 3. Everyone joins as a spectator, shown in white with an eye in the list beside the chat. The host presses **Play** beside a name, then the place they should have. Choosing a place someone already has swaps the two.
 4. Players click their colour to choose another, pick a team, then press **Ready**. The host starts the battle.
 
@@ -72,7 +72,7 @@ The map sets how many can play. The table has four places, and everyone else wat
 
 **Watching:** spectators see the whole battle and give no orders. The host can watch too: press **Watch** beside your name. It also works in **Play alone**, so you can watch computers fight each other. Nobody can join once a battle has started.
 
-**Keeping it private:** give your lobby a password when you create it. It stays in the list, but people online need the password to join. People on your own network don't.
+**Keeping it private:** give your lobby a password when you create it. It stays in the list, but people online need the password to join. The names of online lobbies, and how many people are in them, also show on the public page at https://play.plasticbattalion.com. Players' names don't. The page also counts how many online battles were finished each day, and nothing about who played. Games on your own network don't show or count.
 
 **Names:** offensive names are blocked, for players and lobbies.
 

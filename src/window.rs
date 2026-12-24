@@ -1,7 +1,7 @@
 use crate::keys::{Bind, Deed, Keys};
 use ash::vk;
 use sdl3_sys::everything::*;
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, c_char, c_void};
 use ui::edit::Stroke;
 
 #[derive(Default)]
@@ -89,6 +89,19 @@ pub struct Window {
     raw: *mut SDL_Window,
     full: bool,
     writing: bool,
+}
+
+type Meanwhile<'a> = &'a mut dyn FnMut((u32, u32));
+
+unsafe extern "C" fn stir(meanwhile: *mut c_void, event: *mut SDL_Event) -> bool {
+    unsafe {
+        if SDL_EventType((*event).r#type) == SDL_EVENT_WINDOW_EXPOSED && (*event).window.data1 == 1 {
+            let (mut w, mut h) = (0, 0);
+            SDL_GetWindowSizeInPixels(SDL_GetWindowFromID((*event).window.windowID), &mut w, &mut h);
+            (*meanwhile.cast::<Meanwhile>())((w.max(0) as u32, h.max(0) as u32));
+        }
+    }
+    true
 }
 
 fn error() -> String {
@@ -271,9 +284,11 @@ impl Window {
         }
     }
 
-    pub fn input(&mut self, keys: &mut Keys) -> Input {
+    pub fn input(&mut self, keys: &mut Keys, mut meanwhile: Meanwhile) -> Input {
         let mut input = Input::default();
         unsafe {
+            let beside = (&raw mut meanwhile).cast::<c_void>();
+            SDL_AddEventWatch(Some(stir), beside);
             let (mut w, mut h) = (1, 1);
             SDL_GetWindowSize(self.raw, &mut w, &mut h);
             let at = |x: f32, y: f32| [x / w.max(1) as f32, y / h.max(1) as f32];
@@ -330,6 +345,7 @@ impl Window {
                     _ => {}
                 }
             }
+            SDL_RemoveEventWatch(Some(stir), beside);
             let state = SDL_GetKeyboardState(std::ptr::null_mut());
             input.shift = (SDL_GetModState() & SDL_KMOD_SHIFT).0 != 0;
             input.fast = input.shift;

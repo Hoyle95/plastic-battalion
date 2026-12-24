@@ -14,13 +14,18 @@ pub struct Setup {
     pub rules: Rules,
     pub start: Start,
     pub watch: bool,
+    pub waves: bool,
     pub colors: Colors,
     pub seed: u64,
 }
 
 impl Setup {
     pub fn new(count: usize, rules: Rules) -> Setup {
-        Setup { count, rules, start: Start::default(), watch: false, colors: USUAL, seed: SEED }
+        Setup { count, rules, start: Start::default(), watch: false, waves: false, colors: USUAL, seed: SEED }
+    }
+
+    pub fn backdrop(seed: u64) -> Setup {
+        Setup { waves: true, seed, ..Setup::new(1, Rules { roam: [true; 2], fight: true }) }
     }
 
     pub fn stage(self, scenes: &[Scene; 3]) -> &Scene {
@@ -53,6 +58,7 @@ pub struct Battle {
     pub events: Vec<Event>,
     pub board: Board,
     pub based: bool,
+    pub waves: bool,
     pub version: u64,
     pub cost: f32,
     clock: f32,
@@ -70,11 +76,11 @@ pub struct Battle {
 
 impl Battle {
     pub fn new(setup: Setup, scene: &Scene, version: u64, link: Option<Link>) -> Battle {
-        let Setup { count, rules, start, watch, colors, seed } = setup;
+        let Setup { count, rules, start, watch, waves, colors, seed } = setup;
         let (send, work) = channel::<Work>();
         let (finish, receive) = channel::<Done>();
         let based = count == 0;
-        let mut world = if based { World::with_bases(&scene.obstacles, &scene.heaps, scene.home, seed, start) } else { World::new(count, &scene.obstacles, seed, rules) };
+        let mut world = if waves { World::with_waves(&scene.obstacles, seed) } else if based { World::with_bases(&scene.obstacles, &scene.heaps, scene.home, seed, start) } else { World::new(count, &scene.obstacles, seed, rules) };
         if based && link.is_none() && std::env::args().any(|a| a == "--rich") {
             world.gift(20000);
         }
@@ -109,6 +115,7 @@ impl Battle {
             units,
             board,
             based,
+            waves,
             events: Vec::new(),
             version,
             cost: 0.0,
@@ -178,6 +185,9 @@ impl Battle {
     pub fn update(&mut self, dt: f32) {
         if let Some(link) = &mut self.link {
             link.listen();
+            if self.board.over.is_some() {
+                link.finish();
+            }
         }
         if self.trouble().is_some() || self.paused() {
             return;
@@ -261,6 +271,9 @@ impl Battle {
     pub fn winner(&self) -> Option<u8> {
         if self.based {
             return self.board.over;
+        }
+        if self.waves {
+            return None;
         }
         (0..2).find(|&a| self.living(1 - a) == 0)
     }

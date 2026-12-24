@@ -1,21 +1,47 @@
 use meet::PORT;
+use meet::tally::Tally;
 use meet::server::{Limits, Server};
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SWEEP: Duration = Duration::from_secs(5);
+const WRITE: Duration = Duration::from_secs(1);
 const REPORT: Duration = Duration::from_secs(600);
 
+fn today() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400)
+}
+
+fn save(path: &Path, text: &str) -> bool {
+    let fresh = path.with_extension("new");
+    std::fs::write(&fresh, text).and_then(|()| std::fs::rename(&fresh, path)).is_ok()
+}
+
+fn recall(path: &Path) -> std::io::Result<Tally> {
+    let text = match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Tally::default()),
+        text => text?,
+    };
+    Ok(Tally::read(&text).unwrap_or_else(|| {
+        eprintln!("The count of finished battles could not be read. Kept as .bad, starting again");
+        let _ = std::fs::rename(path, path.with_extension("bad"));
+        Tally::default()
+    }))
+}
+
 fn main() -> std::io::Result<()> {
-    let (mut port, mut limits) = (PORT, Limits::default());
+    let (mut port, mut limits, mut board, mut games) = (PORT, Limits::default(), None::<PathBuf>, None::<PathBuf>);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--port" => port = args.next().and_then(|v| v.parse().ok()).unwrap_or(PORT),
             "--no-relay" => limits.relay = false,
+            "--board" => board = args.next().map(PathBuf::from),
+            "--games" => games = args.next().map(PathBuf::from),
             _ => {
-                println!("Usage: meeting-server [--port {PORT}] [--no-relay]");
+                println!("Usage: meeting-server [--port {PORT}] [--no-relay] [--board FILE] [--games FILE]");
                 return Ok(());
             }
         }
@@ -25,6 +51,19 @@ fn main() -> std::io::Result<()> {
     println!("Listening on UDP port {}, relay {}", socket.local_addr()?.port(), if limits.relay { "on" } else { "off" });
     let mut server = Server::new(limits, Instant::now());
     let (mut swept, mut told, mut last) = (Instant::now(), Instant::now(), server.count());
+    let mut tally = Tally::default();
+    if let Some(path) = &games {
+        match recall(path) {
+            Ok(kept) => tally = kept,
+            Err(e) => {
+                eprintln!("The count of finished battles could not be opened, so nothing is counted: {}", e.kind());
+                games = None;
+            }
+        }
+    }
+    let (mut counted, mut unsaved) = (0, false);
+    let mut tried = Instant::now();
+    let (mut written, mut shown) = (Instant::now(), String::new());
     let (mut data, mut out) = ([0; 2048], Vec::new());
     loop {
         match socket.recv_from(&mut data) {
@@ -41,9 +80,25 @@ fn main() -> std::io::Result<()> {
             _ => {}
         }
         let now = Instant::now();
+        let finished = server.count().finished;
+        if finished > counted {
+            tally.add(today(), finished - counted);
+            (counted, unsaved) = (finished, games.is_some());
+        }
+        if unsaved && now - tried > WRITE {
+            tried = now;
+            unsaved = !games.as_ref().is_some_and(|path| save(path, &tally.write()));
+        }
         if now - swept > SWEEP {
             swept = now;
             server.sweep(now);
+        }
+        if let Some(path) = board.as_ref().filter(|_| shown.is_empty() || now - written > WRITE) {
+            written = now;
+            let new = server.board(tally.sums(today()));
+            if new != shown && save(path, &new) {
+                shown = new;
+            }
         }
         if now - told > REPORT {
             told = now;

@@ -43,6 +43,7 @@ struct Play {
     votes: [bool; PLACES],
     most: usize,
     paused: bool,
+    done: bool,
     asked: Instant,
     moved: Instant,
 }
@@ -53,7 +54,7 @@ impl Play {
             let turns = (0..delay).map(|tick| Turn { tick, ..Default::default() }).collect();
             table.person(n).then_some(Queue { turns, next: delay, left: false })
         });
-        Play { delay, queues, sums: VecDeque::new(), checks: Vec::new(), votes: [false; PLACES], most: if watching { BUFFER } else { AHEAD }, paused: false, asked: Instant::now(), moved: Instant::now() }
+        Play { delay, queues, sums: VecDeque::new(), checks: Vec::new(), votes: [false; PLACES], most: if watching { BUFFER } else { AHEAD }, paused: false, done: false, asked: Instant::now(), moved: Instant::now() }
     }
 
     fn take(&mut self, seat: u8, turn: Turn, checked: bool) -> bool {
@@ -237,7 +238,7 @@ impl Link {
             door.answer(self.version, &name, table.people(), LOBBY);
         }
         if playing {
-            door.hush();
+            door.hush(table.people());
         }
         let Some((line, guest)) = door.knock(self.version, &name) else { return };
         if playing {
@@ -263,7 +264,16 @@ impl Link {
         self.news.clear();
     }
 
+    pub fn finish(&mut self) {
+        if let (Some(play), Some(door)) = (&mut self.play, &self.door)
+            && !std::mem::replace(&mut play.done, true)
+        {
+            door.finish();
+        }
+    }
+
     pub fn regroup(&mut self) {
+        self.finish();
         self.play = None;
         let mut table = self.table.clone();
         table.unready();
@@ -313,6 +323,9 @@ impl Link {
     }
 
     pub fn listen(&mut self) {
+        if self.play.is_none() {
+            return;
+        }
         let mut table = self.table.clone();
         if self.hosting() {
             self.welcome(&mut table);
@@ -615,6 +628,20 @@ mod tests {
             assert_eq!(seed, Some(9));
         }
         room
+    }
+
+    #[test]
+    fn a_second_battle_waits_for_the_first_to_be_put_away() {
+        let mut room = fight(1);
+        room[0].0.regroup();
+        let table = room[0].0.table.clone();
+        room[0].0.begin(11, &table);
+        std::thread::sleep(Duration::from_millis(60));
+        let (guest, table) = &mut room[1];
+        (0..3).for_each(|_| guest.listen());
+        assert!(!guest.playing());
+        assert_eq!(guest.lobby(table), Some(11));
+        assert!(guest.playing());
     }
 
     fn step(room: &mut Room, ticks: std::ops::Range<u32>, wrong: Option<usize>) -> Vec<Vec<(u32, u8)>> {
