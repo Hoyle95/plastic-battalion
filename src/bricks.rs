@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn lost_bricks_keep_out_of_turned_things() {
-        for scene in [crate::scene::Scene::corners(), crate::scene::Scene::arena(), crate::scene::Scene::tabletop()] {
+        for scene in [crate::scene::Scene::corners(), crate::scene::Scene::tabletop()] {
             let mut strays = Strays::default();
             for _ in 0..20 {
                 strays.update(&scene.obstacles, std::iter::empty());

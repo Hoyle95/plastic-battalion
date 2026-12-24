@@ -9,6 +9,10 @@ pub const MOST: RangeInclusive<usize> = 10..=CAP;
 pub const LOBBY: usize = 16;
 pub const PLACES: usize = ARMIES + LOBBY;
 pub const HOST: u8 = 0;
+pub const TEAMS: [&str; 27] = [
+    "None", "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett", "Kilo", "Lima", "Mike",
+    "November", "Oscar", "Papa", "Quebec", "Romeo", "Sierra", "Tango", "Uniform", "Victor", "Whiskey", "X-ray", "Yankee", "Zulu",
+];
 pub const LONGEST_NAME: usize = 16;
 pub const LONGEST_CHAT: usize = 100;
 
@@ -53,7 +57,7 @@ pub fn tidy(text: &str) -> String {
 
 impl Table {
     pub fn new(name: &str) -> Table {
-        let seats = std::array::from_fn(|n| Seat { who: [FRIEND, NORMAL, 0, 0][n], joined: n == 0, color: n as u8, team: n as u8, spot: n as u8, ..Seat::default() });
+        let seats = std::array::from_fn(|n| Seat { who: [FRIEND, NORMAL, FRIEND, FRIEND][n], joined: n == 0, color: n as u8, spot: n as u8, ..Seat::default() });
         let mut table = Table { seats, watchers: Default::default(), plastic: 400, most: 500 };
         table.seats[0].name = tidy(name);
         table
@@ -76,6 +80,10 @@ impl Table {
 
     pub fn host(&self) -> usize {
         self.place(HOST).unwrap_or(0)
+    }
+
+    pub fn computer(&self, n: usize) -> bool {
+        self.seats.get(n).is_some_and(|s| (1..FRIEND).contains(&s.who))
     }
 
     pub fn plays(&self, n: usize) -> bool {
@@ -182,7 +190,7 @@ impl Table {
     }
 
     pub fn painted(&self, color: u8) -> Option<usize> {
-        self.seats.iter().position(|s| s.who > 0 && s.color == color)
+        (0..ARMIES).find(|n| self.plays(*n) && self.seats[*n].color == color)
     }
 
     pub fn paint(&mut self, n: usize, color: u8) {
@@ -191,11 +199,11 @@ impl Table {
         }
         let own = self.seats[n].color;
         self.seats.iter_mut().filter(|s| s.color == color).for_each(|s| s.color = own);
-        self.seats[n].color = color;
+        (self.seats[n].color, self.seats[n].ready) = (color, false);
     }
 
     pub fn join_team(&mut self, n: usize, team: u8) {
-        if self.seats[n].team != team {
+        if self.seats[n].team != team && (team as usize) < TEAMS.len() {
             self.seats[n].team = team;
             self.unready();
         }
@@ -214,13 +222,21 @@ impl Table {
             _ if place >= ARMIES => {}
             Ask::Watch => _ = self.watch(place),
             Ask::Color(color) => self.paint(place, color),
-            Ask::Team(team) => self.join_team(place, team % ARMIES as u8),
+            Ask::Team(team) => self.join_team(place, team),
             Ask::Ready(ready) => self.seats[place].ready = ready,
         }
     }
 
+    fn sides(&self) -> [u8; ARMIES] {
+        std::array::from_fn(|n| match self.seats[n].team {
+            0 => n as u8,
+            team => self.seats.iter().position(|s| s.team == team).unwrap_or(n) as u8,
+        })
+    }
+
     pub fn opposed(&self) -> bool {
-        let mut teams = (0..ARMIES).filter(|n| self.plays(*n)).map(|n| self.seats[n].team);
+        let sides = self.sides();
+        let mut teams = (0..ARMIES).filter(|n| self.plays(*n)).map(|n| sides[n]);
         let first = teams.next();
         teams.any(|t| Some(t) != first)
     }
@@ -237,21 +253,11 @@ impl Table {
             3 => Skill::Hard,
             _ => Skill::Person,
         });
-        let mut left = (0..ARMIES as u8).filter(|s| self.starts(*s as usize).is_none()).collect::<Vec<_>>().into_iter();
-        let spot = std::array::from_fn(|n| self.spot(n).map_or_else(|| left.next().unwrap_or(0), |s| s as u8));
-        Start { ai, team: self.seats.each_ref().map(|s| s.team), spot, plastic: self.plastic, most: self.most, ..Start::default() }
-    }
-
-    pub fn wide(&self) -> bool {
-        self.seats.iter().filter(|s| s.who > 0).count() > 2
+        Start { ai, team: self.sides(), spot: self.seats.each_ref().map(|s| s.spot), plastic: self.plastic, most: self.most, ..Start::default() }
     }
 
     pub fn spot(&self, n: usize) -> Option<usize> {
-        let seat = self.seats.get(n).filter(|s| s.who > 0)?;
-        if self.wide() {
-            return Some(seat.spot as usize);
-        }
-        Some(self.seats.iter().filter(|s| s.who > 0 && s.spot < seat.spot).count())
+        self.seats.get(n).filter(|s| s.who > 0).map(|s| s.spot as usize)
     }
 
     pub fn starts(&self, spot: usize) -> Option<usize> {
@@ -260,14 +266,8 @@ impl Table {
 
     pub fn trade(&mut self, n: usize, spot: usize) {
         let Some(own) = self.spot(n).filter(|s| *s != spot) else { return };
-        match self.starts(spot) {
-            Some(other) => (self.seats[n].spot, self.seats[other].spot) = (self.seats[other].spot, self.seats[n].spot),
-            None if self.wide() => {
-                let other = self.seats.iter().position(|s| s.spot as usize == spot).unwrap_or(n);
-                (self.seats[n].spot, self.seats[other].spot) = (spot as u8, own as u8);
-            }
-            None => return,
-        }
+        let Some(other) = self.seats.iter().position(|s| s.spot as usize == spot) else { return };
+        (self.seats[n].spot, self.seats[other].spot) = (spot as u8, own as u8);
         self.unready();
     }
 
@@ -310,9 +310,24 @@ mod tests {
         table.sit(1, 1);
         assert!(table.opposed() && !table.agreed());
         table.ask(1, Ask::Ready(true));
-        table.ask(1, Ask::Color(7));
-        assert!(table.agreed());
+        table.ask(1, Ask::Color(0));
         table.ask(1, Ask::Team(0));
+        assert!(table.agreed(), "nothing changed");
+        table.ask(1, Ask::Color(7));
+        assert!(!table.agreed());
+        table.ask(1, Ask::Ready(true));
+        table.paint(0, 5);
+        assert!(table.agreed(), "someone else's colour");
+        table.paint(1, 6);
+        assert!(!table.agreed());
+        table.ask(1, Ask::Ready(true));
+        assert_eq!(table.start().team, [0, 1, 2, 3]);
+        table.ask(1, Ask::Team(26));
+        table.ask(1, Ask::Team(27));
+        assert!(table.seats[1].team == 26 && table.opposed() && !table.agreed());
+        table.join_team(0, 26);
+        table.join_team(3, 1);
+        assert_eq!(table.start().team, [0, 0, 2, 3]);
         assert!(!table.agreed() && !table.opposed());
         table.ask(1, Ask::Ready(true));
         table.seat(2, 3);
@@ -348,14 +363,17 @@ mod tests {
         assert_eq!(table.start().spot, [0, 1, 2, 3]);
         table.trade(0, 1);
         assert_eq!(table.start().spot, [1, 0, 2, 3]);
+        table.trade(0, 3);
+        assert_eq!((table.start().spot, table.starts(1), table.starts(3)), ([3, 0, 2, 1], Some(3), Some(0)));
+        table.trade(0, 1);
         (2..4).for_each(|n| table.seat(n, NORMAL));
         table.trade(0, 3);
         assert_eq!(table.start().spot, [3, 0, 2, 1]);
-        table.seat(3, 0);
+        table.seat(3, FRIEND);
         table.trade(2, 1);
-        assert_eq!((table.start().spot, table.starts(2)), ([3, 0, 1, 2], None));
-        table.seat(2, 0);
-        assert_eq!((table.start().spot[..2].to_vec(), table.starts(0)), (vec![1, 0], Some(1)));
+        assert_eq!((table.start().spot, table.starts(2)), ([3, 0, 1, 2], Some(3)));
+        table.seat(2, FRIEND);
+        assert_eq!((table.start().spot[..2].to_vec(), table.starts(0)), (vec![3, 0], Some(1)));
         let mut all = table.start().spot;
         all.sort_unstable();
         assert_eq!(all, [0, 1, 2, 3]);

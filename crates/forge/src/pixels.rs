@@ -391,10 +391,101 @@ const PERSON: &str = "
 .kkkkkkkkkkkkkk.
 ................";
 
-const SHEET: [&[&str]; 3] = [
+const TICK: &str = "
+................
+................
+.............kk.
+............klgk
+...........klggk
+..........klggk.
+.kk......klggk..
+klgk....klggk...
+klggk..klggk....
+.klggkklggk.....
+..klggglgk......
+...klgggk.......
+....klgk........
+.....kk.........
+................
+................";
+
+const GROUP: &str = "
+................
+................
+.kkkk......kkkk.
+.kssk.kkkk.kssk.
+.ksskkwwwwkkssk.
+.kkkkkwwwwkkkkk.
+kssskkwwwwkksssk
+ksssskkkkkkssssk
+kssskwwwwwwksssk
+ksskwwwwwwwwkssk
+ksskwwwwwwwwkssk
+kkkkwwwwwwwwkkkk
+...kwwwwwwwwk...
+...kkkkkkkkkk...
+................
+................";
+
+const PLAY: &str = "
+................
+...kkk..........
+...kwwkk........
+...kwwwwkk......
+...kwwwwwwkk....
+...kwwwwwwwwkk..
+...kwwwwwwwwwwk.
+...kwwwwwwwwwwsk
+...kwwwwwwwwwssk
+...kwwwwwwwwssk.
+...kwwwwwwsskk..
+...kwwwwsskk....
+...kwwsskk......
+...ksskk........
+...kkk..........
+................";
+
+const COG: &str = "
+......kkkk......
+......kwsk......
+..kkk.kwsk.kkk..
+.kwwkkkwskkkwsk.
+.kwwwwwwwwwwwsk.
+..kwwwwwwwwwsk..
+..kwwwkkkkwwsk..
+kkkwwk....kwskkk
+kwwwwk....kwwwsk
+kkkwwk....kwskkk
+..kwwwkkkkwwsk..
+..kwwwwwwwwwsk..
+.kwwwwwwwwwwwsk.
+.kwsskkwskkkssk.
+..kkk.kwsk.kkk..
+......kkkk......";
+
+const EXIT: &str = "
+................
+.kkkkkkkkk......
+.kwwwwwwsk......
+.kwkkkkkkk.kk...
+.kwk.......kwk..
+.kwk.......kwwk.
+.kwk..kkkkkkwwwk
+.kwk..kwwwwwwwwk
+.kwk..kssssssssk
+.kwk..kkkkkksssk
+.kwk.......kssk.
+.kwk.......ksk..
+.kwkkkkkkk.kk...
+.kwssssssk......
+.kkkkkkkkk......
+................";
+
+const SHEET: [&[&str]; 4] = [
     &[SOLDIER, GRENADIER, BAZOOKA, GUNNER, SNIPER, MORTAR, TRUCK, TANK],
-    &[QUARTERS, BARRACKS, DEPOT, TOWER, GARAGE],
+    &[QUARTERS, BARRACKS, DEPOT, TOWER, GARAGE, TICK, GROUP],
     &[PLASTIC, CANCEL, UPGRADE, EYE, HELMET, LOCK, SERVER, PERSON],
+    &[PLAY, COG, EXIT],
 ];
 
 const LETTERS: [[u8; 7]; 64] = [
@@ -444,7 +535,7 @@ fn write(size: [usize; 2], at: impl Fn(usize, usize) -> usize) -> Vec<u8> {
 
 pub fn icons() -> Vec<u8> {
     let color = |c: char| COLORS.iter().position(|k| k.0 == c).unwrap();
-    let mut dots = vec![0; 128 * 48];
+    let mut dots = vec![0; 128 * 16 * SHEET.len()];
     for (row, line) in SHEET.iter().enumerate() {
         for (column, icon) in line.iter().enumerate() {
             for (y, text) in icon.trim().lines().enumerate() {
@@ -453,7 +544,7 @@ pub fn icons() -> Vec<u8> {
             }
         }
     }
-    write([128, 48], |x, y| dots[y * 128 + x])
+    write([128, 16 * SHEET.len()], |x, y| dots[y * 128 + x])
 }
 
 pub fn letters() -> Vec<u8> {

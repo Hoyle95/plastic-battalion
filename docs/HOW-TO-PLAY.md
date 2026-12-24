@@ -8,7 +8,7 @@
 
 You win when the enemy has no buildings left.
 
-1. Choose **Play alone**, then set each place to a computer or Empty, and pick the teams, the starting plastic and the army size. The computer follows the same rules as you at every level.
+1. Choose **Play Offline**, then set each place to **AI** or leave it **Open** (nobody starts there), and pick the teams, the starting plastic and the army size. The computer follows the same rules as you at every level.
 2. You start with a headquarters and one truck. Make more trucks there. They collect plastic from piles of toy bricks by themselves.
 3. Build a **barracks** first, and make soldiers there.
 4. Build a **depot**, a vat of melted plastic, near a pile to shorten the trucks' trip, and **towers** to guard your base. A tower needs a soldier inside.
@@ -63,16 +63,18 @@ A lobby holds up to 16 people, on the same network or over the internet. Everyon
 
 The map sets how many can play. The table has four places, and everyone else watches.
 
-1. One of you chooses **Host a game**, picks **Online** or **LAN** (your own network), then **Create lobby**. If Windows asks, let the game use private networks.
-2. The others choose **Join a game** and pick the lobby. The list shows every online lobby, and says why if one can't be joined: it's full, already in battle, or on a different version of the game. A padlock means it needs a password, and the game asks for it.
-3. Everyone joins as a spectator, shown in white with an eye in the list beside the chat. The host presses **Play** beside a name, then the place they should have. Choosing a place someone already has swaps the two.
-4. Players click their colour to choose another, pick a team, then press **Ready**. The host starts the battle.
+1. One of you chooses **Host**, picks **Online** or **LAN** (your own network), then **Create lobby**. If Windows asks, let the game use private networks.
+2. The others choose **Join** and pick the lobby. The list shows every online lobby, and says why if one can't be joined: it's full, already in battle, or on a different version of the game. A padlock means it needs a password, and the game asks for it.
+3. Everyone joins as a spectator, shown in white with an eye in the list beside the chat. The host presses **Move** beside a name, then picks a place, or the spectators for someone who is playing. Picking a place someone already has swaps the two.
+4. Players click the square of their colour to choose another, pick a team, then press **Ready**, which puts a green tick by their name. Changing colour or team takes the tick away. The host starts the battle.
 
-**The host** also sets the starting plastic and army size, sets each place to Open, Empty or a computer, and can remove anyone, in the lobby or from the pause menu (**Esc**) in a battle. Someone who is removed can't come back to that lobby. If a player leaves, a computer takes over their army.
+**The host** can change anyone's colour or team, sets the starting plastic and army size, sets each place to **Open** or **AI** (easy, normal or hard), and can remove anyone, in the lobby or from the pause menu (**Esc**) in a battle. Open places can stay empty: the battle needs only two armies. Someone who is removed can't come back to that lobby. If a player leaves, a computer takes over their army.
 
-**Where you start:** the host clicks a place on the little map and picks who starts there. They swap with whoever had it.
+**Teams:** pick one from the list beside each army, Alpha to Zulu. Armies on the same team fight together. **None** means you are on your own.
 
-**Watching:** spectators see the whole battle and give no orders. The host can watch too: press **Watch** beside your name. It also works in **Play alone**, so you can watch computers fight each other. Nobody can join once a battle has started.
+**Where you start:** the host clicks a place on the little map and picks who starts there. They swap with whoever had it, or move there if it's empty. All four places are always there, however few armies play. The map is chosen just below, with the most armies it can hold after its name, like Table (4). There is only one so far.
+
+**Watching:** spectators see the whole battle and give no orders. The host can watch too: press **Move** beside your name, then **Move to spectators**. It also works in **Play Offline**, so you can watch computers fight each other. Nobody can join once a battle has started.
 
 **Keeping it private:** give your lobby a password when you create it. It stays in the list, but people online need the password to join. The names of online lobbies, and how many people are in them, also show on the public page at https://play.plasticbattalion.com. Players' names don't. The page also counts how many online battles were finished each day, and nothing about who played. Games on your own network don't show or count.
 

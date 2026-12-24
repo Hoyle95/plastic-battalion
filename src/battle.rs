@@ -28,8 +28,8 @@ impl Setup {
         Setup { waves: true, seed, ..Setup::new(1, Rules { roam: [true; 2], fight: true }) }
     }
 
-    pub fn stage(self, scenes: &[Scene; 3]) -> &Scene {
-        &scenes[if self.count > 0 { 1 } else if self.start.armies().count() > 2 { 2 } else { 0 }]
+    pub fn stage(self, scenes: &[Scene; 2]) -> &Scene {
+        &scenes[(self.count == 0) as usize]
     }
 }
 
@@ -328,7 +328,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    fn matches(count: u64, team: [u8; ARMIES]) -> Vec<Option<(u32, u8, usize)>> {
+    fn matches(count: u64, start: Start) -> Vec<Option<(u32, u8, usize)>> {
         let scene = Scene::corners();
         let (next, ends) = (AtomicU64::new(0), Mutex::new(Vec::new()));
         let play = || loop {
@@ -336,7 +336,6 @@ mod tests {
             if n >= count {
                 return;
             }
-            let start = Start { ai: [Skill::Normal; ARMIES], team, ..Start::default() };
             let mut world = World::with_bases(&scene.obstacles, &scene.heaps, scene.home, 47 + n * 991, start);
             let end = (0..72000).find_map(|t| {
                 world.step(&[]);
@@ -354,9 +353,22 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn two_armies_are_fair_wherever_they_start() {
+        for spot in [[0, 1, 2, 3], [0, 2, 1, 3], [0, 3, 1, 2]] {
+            let ends = matches(192, Start { ai: [Skill::Normal, Skill::Normal, Skill::Empty, Skill::Empty], spot, ..Start::default() });
+            let mut minutes: Vec<_> = ends.iter().flatten().map(|e| e.0).collect();
+            minutes.sort_unstable();
+            let first = ends.iter().flatten().filter(|e| e.1 == 0).count();
+            println!("places {:?}: {} finished, the first won {first}, middle {} minutes, longest {:?}", &spot[..2], minutes.len(), minutes[minutes.len() / 2], minutes.last());
+            assert!(minutes.len() >= 190 && (72..=120).contains(&first));
+        }
+    }
+
+    #[test]
+    #[ignore]
     fn every_corner_is_fair() {
         for (team, sides) in [([0, 1, 2, 3], 4), ([0, 1, 0, 1], 2), ([0, 0, 1, 1], 2)] {
-            let ends = matches(480, team);
+            let ends = matches(480, Start { ai: [Skill::Normal; ARMIES], team, ..Start::default() });
             let mut wins = vec![0; sides];
             ends.iter().flatten().for_each(|e| wins[e.1 as usize] += 1);
             let mut minutes: Vec<_> = ends.iter().flatten().map(|e| e.0).collect();

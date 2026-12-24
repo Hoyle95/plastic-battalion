@@ -103,6 +103,9 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 #name { font-size: 42px; line-height: 1; color: #d3d9bf; padding: 0 0 6px 0; }
 #choices .stripes { margin: 0 -18px 8px -18px; }
 .choice { height: 40px; font-size: 18px; justify-content: start; padding: 0 16px; }
+.pair { display: flex; gap: 7px; }
+.pair .choice { width: 0; flex-grow: 1; }
+.choice img { width: 24px; height: 24px; sprite-cell: 16px 16px; }
 .choice:active { padding: 1px 15px 0 17px; }
 .choice.first { height: 54px; font-size: 24px; background: var(--button-on); }
 .choice.first:hover { background: #998b45; }
@@ -163,9 +166,10 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .dot { width: 14px; height: 14px; border: 1px solid #12160f; }
 .icon { width: 16px; height: 16px; sprite-cell: 16px 16px; }
 #talk { display: flex; gap: 6px; }
-#people { width: 300px; height: 168px; overflow-y: auto; padding: 5px 6px; display: flex; flex-direction: column; gap: 2px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+#people { width: 320px; height: 168px; overflow-y: auto; padding: 5px 6px; display: flex; flex-direction: column; gap: 2px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
 .person { display: flex; align-items: center; gap: 7px; height: 25px; padding: 0 0 0 3px; }
-.person .called { width: 0; height: 20px; flex-grow: 1; white-space: nowrap; overflow: hidden; }
+.person .called { max-width: 192px; height: 20px; white-space: nowrap; overflow: hidden; }
+.person.close .called { max-width: 160px; }
 .person button { width: 54px; height: 22px; padding: 0; font-size: 13px; }
 .person .x { width: 22px; }
 .person .sure { width: 48px; }
@@ -197,22 +201,40 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .halves { display: flex; gap: 18px; height: 206px; }
 .half { width: 398px; display: flex; flex-direction: column; gap: 8px; }
 .seat { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px; background: var(--well); border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
-.seat .flag { width: 112px; height: 28px; padding: 0 9px; gap: 9px; justify-content: start; }
-.seat .who { display: flex; align-items: center; gap: 6px; width: 454px; padding: 0 10px 0 0; }
+.seat .paint { width: 28px; height: 28px; padding: 0; }
+.seat .paint:active { padding: 0; }
+.seat .paint .dot { width: 20px; height: 20px; }
+.seat .who { display: flex; align-items: center; gap: 6px; width: 538px; padding: 0 10px 0 4px; }
 .seat .who input { width: 200px; height: 28px; font-size: 16px; }
 .lamp.on { background: #b6e05a; }
 .lamp.trying { background: #ffb02e; }
 .lamp.failed { background: #f0432e; }
-.seat .lamp { margin: 0 4px 0 6px; }
+.seat .set { width: 16px; height: 16px; margin: 0 0 0 4px; }
 .seat .who button { width: 84px; height: 28px; padding: 0; }
 .seat .side { padding: 0 2px 0 14px; }
-.seat .team { width: 34px; height: 28px; padding: 0; }
+.seat .team { width: 152px; height: 28px; padding: 0 9px; justify-content: start; }
+.seat .team:active { padding: 0 9px; }
+.seat .team.on { background: var(--button-on); }
+.seat .team:disabled { color: #b7c0a8; }
+.seat .team .label { width: 0; flex-grow: 1; }
+#teams { left: auto; right: 33px; width: 152px; max-height: 206px; overflow-y: auto; }
+
+.seat .who .here { width: 110px; }
 .row .pickone { flex-grow: 1; height: 30px; }
 .pick.on { background: var(--button-on); color: #ffffff; }
 .pick.on:disabled { background: #5f5730; color: #c9c7a4; }
 .pickone.on { background: var(--button-on); }
 .pickone.on:disabled { background: #5f5730; color: #c9c7a4; }
-.seat .who .put { width: 444px; background: var(--button-on); }
+.seat .who .level { width: 150px; padding: 0 9px; justify-content: start; }
+.seat .who .level:active { padding: 0 9px; }
+.seat .who .level.on { background: var(--button-on); }
+.seat .who .level .label { width: 0; flex-grow: 1; }
+.drop.row0, .drop.row1, .drop.row2, .drop.row3 { width: 150px; }
+.drop.row0 { left: 240px; top: 80px; }
+.drop.row1 { left: 240px; top: 128px; }
+.drop.row2 { left: 240px; top: 176px; }
+.drop.row3 { left: 240px; top: 224px; }
+.seat .who .put { width: 0; flex-grow: 1; background: var(--button-on); }
 .seat .who .put:hover { background: #998b45; }
 .call .message { height: 18px; }
 .call .lamp { margin: 0 4px 0 2px; }
@@ -232,14 +254,20 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .spot.at3 { right: 8px; bottom: 8px; }
 .spot:disabled { color: var(--ink); }
 .spot.on { background: var(--button-on); }
-.spot .tip { width: 8px; height: 5px; fill: var(--ink); }
+.tip { width: 8px; height: 5px; fill: var(--ink); }
 .label { width: 80px; height: 18px; white-space: nowrap; overflow: hidden; }
-.stand .label { width: 150px; }
+.stand .label { width: 0; flex-grow: 1; }
 .drop { position: absolute; width: 190px; padding: 2px; display: flex; flex-direction: column; gap: 1px; background: var(--well); border: 1px solid; border-color: var(--light) var(--shade) var(--shade) var(--light); }
 .drop.at0 { left: 8px; bottom: 35px; }
 .drop.at1 { right: 8px; top: 35px; }
 .drop.at2 { left: 8px; top: 35px; }
 .drop.at3 { right: 8px; bottom: 35px; }
+#map .pickmap { flex-grow: 1; height: 26px; padding: 0 9px; justify-content: start; font-size: 13px; }
+#map .pickmap:active { padding: 0 9px; }
+#map .pickmap:disabled { color: var(--ink); }
+#map .pickmap.on { background: var(--button-on); }
+#map .pickmap .label { width: 0; flex-grow: 1; }
+#map .drop { right: 0; bottom: 28px; width: 236px; }
 .stand { height: 24px; padding: 0 6px; gap: 7px; justify-content: start; font-size: 13px; }
 .stand:active { padding: 0 6px; }
 .stand.on { background: var(--button-on); }

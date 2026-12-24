@@ -5,7 +5,12 @@
       <div class="stamp">Battalion</div>
     </div>
     <div class="stripes"></div>
-    <button repeat="menu" class="choice {state}" action="{action}"><span class="stamp">{name}</span></button>
+    <button show="front" class="choice" action="menu:play"><span class="stamp does">Play Offline</span><img src="icons.png" frame="24"/></button>
+    <div show="front" class="pair">
+      <button class="choice" action="menu:join"><span class="stamp does">Join</span><img src="icons.png" frame="14"/></button>
+      <button class="choice" action="menu:host"><span class="stamp does">Host</span><img src="icons.png" frame="22"/></button>
+    </div>
+    <button repeat="menu" class="choice {state}" action="{action}"><span class="stamp does">{name}</span><img show="icon" src="icons.png" frame="{frame}"/></button>
     <div id="crew" show="crew">
       <div class="small">People in this battle</div>
       <div id="mates">
