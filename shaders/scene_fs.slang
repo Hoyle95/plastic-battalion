@@ -21,10 +21,16 @@ float window_light(float3 p)
     return open;
 }
 
-float2 spiral(uint i, float count)
+float2 spun(float2 turn, uint i, float count)
 {
-    float a = i * 2.39996323;
-    return sqrt((i + 0.5) / count) * float2(cos(a), sin(a));
+    return sqrt((i + 0.5) / count) * turn;
+}
+
+static const float2 STEP = float2(-0.73736888, 0.67549029);
+
+float2 onward(float2 turn)
+{
+    return float2(turn.x * STEP.x - turn.y * STEP.y, turn.x * STEP.y + turn.y * STEP.x);
 }
 
 float3 sun_shadow(float3 p, float3 n)
@@ -47,9 +53,10 @@ float3 sun_shadow(float3 p, float3 n)
     float center = textures[SHADOW].SampleLevel(point_clamp, uv * part, 0).r;
     float hits = center < s.z - bias / range ? 1.0 : 0.0;
     float sum = center * hits;
-    for (uint i = 0; i < looks; i++)
+    float2 turn = float2(1.0, 0.0);
+    for (uint i = 0; i < looks; i++, turn = onward(turn))
     {
-        float d = textures[SHADOW].SampleLevel(point_clamp, (uv + spiral(i, looks) * search) * part, 0).r;
+        float d = textures[SHADOW].SampleLevel(point_clamp, (uv + spun(turn, i, looks) * search) * part, 0).r;
         if (d < s.z - (bias + 0.014) / range)
         {
             sum += d;
@@ -61,8 +68,9 @@ float3 sun_shadow(float3 p, float3 n)
     float gap = (s.z - sum / hits) * range;
     float radius = clamp(gap * 0.035, texel * 0.85, 0.6) * world_to_uv;
     float lit = 0.0;
-    for (uint i = 0; i < taps; i++)
-        lit += textures[SHADOW].SampleCmpLevelZero(shadow_compare, (uv + spiral(i, taps) * radius) * part, s.z - bias / range);
+    turn = float2(1.0, 0.0);
+    for (uint i = 0; i < taps; i++, turn = onward(turn))
+        lit += textures[SHADOW].SampleCmpLevelZero(shadow_compare, (uv + spun(turn, i, taps) * radius) * part, s.z - bias / range);
     return float3(lit / taps, gap, hits / (looks + 1.0));
 }
 
@@ -82,15 +90,26 @@ float screen_ao(float2 pixel, float depth)
     return dot(ao, w) / dot(w, 1.0);
 }
 
-float3 irradiance(float3 n)
+float3 one_way(float3 n)
+{
+    float4* sh = &push.globals.irradiance[0];
+    return (sh[1].rgb * n.y + sh[2].rgb * n.z + sh[3].rgb * n.x) * 0.488603;
+}
+
+float3 both_ways(float3 n)
 {
     float4* sh = &push.globals.irradiance[0];
     float3 c = sh[0].rgb * 0.282095;
-    c += sh[1].rgb * 0.488603 * n.y + sh[2].rgb * 0.488603 * n.z + sh[3].rgb * 0.488603 * n.x;
     c += sh[4].rgb * 1.092548 * n.x * n.y + sh[5].rgb * 1.092548 * n.y * n.z;
     c += sh[6].rgb * 0.315392 * (3.0 * n.z * n.z - 1.0) + sh[7].rgb * 1.092548 * n.x * n.z;
     c += sh[8].rgb * 0.546274 * (n.x * n.x - n.y * n.y);
-    return max(c, 0.0);
+    return c;
+}
+
+float fifth(float v)
+{
+    float s = v * v;
+    return s * s * v;
 }
 
 float ggx(float nh, float rough)
@@ -109,7 +128,7 @@ float smith(float nl, float nv, float rough)
 
 float3 environment(float3 r, float rough)
 {
-    return cubes[0].SampleLevel(linear_clamp, r, sqrt(rough * rough) * 6.0).rgb;
+    return cubes[0].SampleLevel(linear_clamp, r, rough * 6.0).rgb;
 }
 
 float2 split_sum(float rough, float nv)
@@ -137,7 +156,7 @@ float4 fragment_main(Varying v) : SV_Target
     float soft = 0.0;
     float detail = saturate(1.6 - distance * 0.022);
 
-    if ((item.kind & 3) == 1)
+    if (FAMILY == TABLE)
     {
         float2 uv = v.world.xz / 38.0;
         float4 wood = textures[WOOD_COLOR].Sample(linear_repeat, uv);
@@ -150,7 +169,7 @@ float4 fragment_main(Varying v) : SV_Target
         float2 tilt = (bump.xy - 0.5) * 0.5;
         n = normalize(n + float3(tilt.x, 0.0, tilt.y) * abs(n.y));
     }
-    else if (item.kind != 0 && team > 0.5)
+    else if (FAMILY != PROP && team > 0.5)
     {
         albedo = item.tint;
         float hard = v.surface.r < 0.2 ? 1.0 : 0.0;
@@ -166,9 +185,14 @@ float4 fragment_main(Varying v) : SV_Target
             own = 0.0;
         }
         float3 cell = p * 26.0 + own;
-        float speckle = value_noise(cell);
+        float speckle = 0.5;
         float smudge = value_noise(p * 2.1 + own * 3.0);
-        float3 bend = float3(speckle, value_noise(cell + 17.3), value_noise(cell + 41.7)) - 0.5;
+        float3 bend = 0.0;
+        if (detail > 0.0)
+        {
+            speckle = value_noise(cell);
+            bend = float3(speckle, value_noise(cell + 17.3), value_noise(cell + 41.7)) - 0.5;
+        }
         float3 local_bend = bend * lerp(0.085, 0.006, hard) * detail + float3(sign(seam) * ridge * 0.35, 0.0, 0.0);
         n = normalize(n + rotate(item.rotation, local_bend));
         rough = clamp(lerp(0.33, 0.17, hard) + (smudge - 0.5) * lerp(0.16, 0.05, hard) + (speckle - 0.5) * lerp(0.06, 0.02, hard) * detail, 0.12, 0.6);
@@ -176,7 +200,7 @@ float4 fragment_main(Varying v) : SV_Target
         albedo = lerp(albedo, albedo * 1.18 + 0.01, ridge * 0.6);
         float edge = saturate(baked * 1.6 - 0.75);
         albedo *= 0.86 + 0.2 * edge;
-        uint stage = (item.kind & 16) != 0 && item.kind >> 16 != 0 ? damage(item) : 0;
+        uint stage = (item.kind & 16) != 0 && tallness(item) != 0 ? damage(item) : 0;
         if (stage != 0)
         {
             float3 flat_n = normalize(cross(ddy(v.world), ddx(v.world)));
@@ -209,19 +233,20 @@ float4 fragment_main(Varying v) : SV_Target
     float3 dx = ddx(n);
     float3 dy = ddy(n);
     float spread = min(0.35 * (dot(dx, dx) + dot(dy, dy)), 0.25);
-    rough = pow(saturate(pow(rough, 4.0) + spread), 0.25);
+    float squared = rough * rough;
+    rough = sqrt(sqrt(saturate(squared * squared + spread)));
 
     float nv = max(dot(n, view), 1e-3);
     float nl = dot(n, sun);
     float pane = window_light(v.world);
-    float3 shade = pane > 0.001 ? sun_shadow(v.world, normalize(v.normal)) : float3(0.0, 1.0, 1.0);
+    float3 shade = pane > 0.001 && (nl > 0.0 || soft > 0.0) ? sun_shadow(v.world, normalize(v.normal)) : float3(0.0, 1.0, 1.0);
     float3 light = push.globals.sun_color * pane;
 
     float3 half_way = normalize(view + sun);
     float nh = saturate(dot(n, half_way));
     float vh = saturate(dot(view, half_way));
     float3 f0 = lerp(0.045, albedo, metal);
-    float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    float3 fresnel = f0 + (1.0 - f0) * fifth(1.0 - vh);
     float3 diffuse = albedo * (1.0 - metal);
 
     float3 wrap = soft * float3(0.24, 0.24, 0.24) * saturate(albedo * 2.2 + 0.1);
@@ -236,16 +261,19 @@ float4 fragment_main(Varying v) : SV_Target
         float open = saturate(1.6 - shade.y / max(v.thickness * 1.5, 0.05));
         float3 through = lerp(exp(-v.thickness * absorb * 0.85), exp(-path * absorb * 0.85) * open, shade.z);
         float back = saturate(0.35 - nl * 0.75);
-        float forward = 0.45 + 0.9 * pow(saturate(dot(-view, sun) * 0.5 + 0.5), 3.0);
+        float past = saturate(dot(-view, sun) * 0.5 + 0.5);
+        float forward = 0.45 + 0.9 * past * past * past;
         direct += sqrt(albedo) * through * back * forward * 0.2 * soft;
     }
 
     float near_ao = screen_ao(v.clip.xy, view_depth(v.clip.z));
     float ao = min(baked, near_ao) * near_ao;
     float3 tint_ao = max(ao, ((ao * (2.0404 * diffuse - 0.3324) + (-4.7951 * diffuse + 0.6417)) * ao + (2.7552 * diffuse + 0.6903)) * ao);
-    float3 bounce = irradiance(n);
+    float3 odd = one_way(n);
+    float3 even = both_ways(n);
+    float3 bounce = max(even + odd, 0.0);
     if (soft > 0.0)
-        bounce = lerp(bounce, irradiance(-n), exp(-v.thickness * 3.0) * 0.35 * saturate(albedo * 2.0));
+        bounce = lerp(bounce, max(even - odd, 0.0), exp(-v.thickness * 3.0) * 0.35 * saturate(albedo * 2.0));
     float3 ambient = diffuse * bounce / PI * tint_ao;
 
     float3 r = reflect(-view, n);
@@ -258,7 +286,7 @@ float4 fragment_main(Varying v) : SV_Target
         ambient += float3(0.42, 0.85, 0.16) * (0.025 + 0.6 * pow(1.0 - nv, 2.5));
     if ((item.kind & 3) == 3)
         ambient += item.tint * (0.6 + 2.0 * pow(1.0 - nv, 2.0));
-    if (item.kind >> 16 != 0 && v.local.y > float(item.kind >> 16) * 0.01 - 0.22)
+    if (tallness(item) != 0 && v.local.y > float(tallness(item)) * 0.01 - 0.22)
         ambient += float3(0.3, 0.17, 0.06);
 
     return float4(squeeze(clamp(direct * light + ambient, 0.0, 200.0)), 1.0);

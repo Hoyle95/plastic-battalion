@@ -172,12 +172,17 @@ float4 unorm8(uint v)
     return float4(v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24) / 255.0;
 }
 
+[[vk::constant_id(0)]] const uint FAMILY = 0;
+static const uint TABLE = 1;
+static const uint PROP = 2;
+static const uint SOLDIER = 3;
+
 static const uint POSED = 32;
 static const uint BONES = 10;
 
 bool posed(Instance i)
 {
-    return (i.kind & POSED) != 0;
+    return FAMILY == SOLDIER;
 }
 
 float3 pull(uint index, Vertex v, float3 p, bool way)
@@ -212,11 +217,10 @@ float hash(float2 p)
     return frac((q.x + q.y) * q.z);
 }
 
-float hash3(float3 p)
+float4 corners(float4 x, float4 y, float z)
 {
-    p = frac(p * 0.1031);
-    p += dot(p, p.zyx + 31.32);
-    return frac((p.x + p.y) * p.z);
+    float4 d = 2.0 * x * z + y * y + 31.32 * (x + y + z);
+    return frac((x + y + 2.0 * d) * (z + d));
 }
 
 float value_noise(float3 p)
@@ -224,16 +228,23 @@ float value_noise(float3 p)
     float3 i = floor(p);
     float3 f = p - i;
     f = f * f * (3.0 - 2.0 * f);
-    float4 a = float4(hash3(i), hash3(i + float3(1, 0, 0)), hash3(i + float3(0, 1, 0)), hash3(i + float3(1, 1, 0)));
-    float4 b = float4(hash3(i + float3(0, 0, 1)), hash3(i + float3(1, 0, 1)), hash3(i + float3(0, 1, 1)), hash3(i + float3(1, 1, 1)));
-    float4 c = lerp(a, b, f.z);
+    float3 low = frac(i * 0.1031);
+    float3 high = frac((i + 1.0) * 0.1031);
+    float4 x = float4(low.x, high.x, low.x, high.x);
+    float4 y = float4(low.yy, high.yy);
+    float4 c = lerp(corners(x, y, low.z), corners(x, y, high.z), f.z);
     float2 d = lerp(c.xz, c.yw, f.x);
     return lerp(d.x, d.y, f.y);
 }
 
 uint damage(Instance i)
 {
-    return i.kind >> 10 & 3;
+    return FAMILY == 0 ? i.kind >> 10 & 3 : 0;
+}
+
+uint tallness(Instance i)
+{
+    return FAMILY == 0 ? i.kind >> 16 : 0;
 }
 
 float broken(Instance i, float2 at)
@@ -262,7 +273,7 @@ float broken(Instance i, float2 at)
 
 float3 mould(Instance i, float3 local)
 {
-    if (i.kind >> 16 != 0)
+    if (tallness(i) != 0)
     {
         local.y = min(local.y, float(i.kind >> 16) * 0.01);
         if (damage(i) != 0)
@@ -283,7 +294,7 @@ static const uint FIRST = 256;
 
 bool piped(Instance i)
 {
-    return (i.kind & PIPE) != 0;
+    return FAMILY == 0 && (i.kind & PIPE) != 0;
 }
 
 struct Bent

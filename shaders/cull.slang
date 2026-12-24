@@ -26,6 +26,19 @@ float4 spin(float3 axis, float angle)
     return float4(axis * sin(angle * 0.5), cos(angle * 0.5));
 }
 
+bool small(uint figure)
+{
+    return figure < 7 || figure > 8 && figure < 30;
+}
+
+float thrift(uint figure)
+{
+    if (!small(figure))
+        return 1.0;
+    uint quality = push.globals.quality;
+    return quality > 1 ? 1.0 : quality > 0 ? 0.6 : 0.36;
+}
+
 void sort(uint slot, uint figure, float3 middle, float radius)
 {
     Globals* g = push.globals;
@@ -46,6 +59,7 @@ void sort(uint slot, uint figure, float3 middle, float radius)
         size *= radius * 0.5;
     else if (figure >= HOSE)
         size *= 0.5;
+    size *= thrift(figure);
     uint level = size > 85.0 ? 0 : size > 30.0 ? 1 : size > 11.0 ? 2 : 3;
     if (seen)
     {
@@ -61,6 +75,8 @@ void sort(uint slot, uint figure, float3 middle, float radius)
         float fine = radius / g.sun_texel;
         if (house)
             fine *= 0.5;
+        if (small(figure))
+            fine *= min(thrift(figure), 0.6);
         uint bucket = (figure + FIGURES) * LEVELS + (fine > 160.0 ? 0 : fine > 60.0 ? 1 : fine > 20.0 ? 2 : 3);
         uint spot;
         InterlockedAdd(draws[bucket].instance_count, 1, spot);

@@ -24,6 +24,7 @@ pub struct Limits {
     pub lobbies: usize,
     pub each: usize,
     pub pairs: usize,
+    pub pairs_each: usize,
     pub asks: f32,
     pub way_bytes: f32,
     pub all_bytes: f32,
@@ -31,7 +32,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { relay: true, direct: true, lobbies: 2000, each: 8, pairs: 4000, asks: 10.0, way_bytes: 24_000.0, all_bytes: 2_000_000.0 }
+        Limits { relay: true, direct: true, lobbies: 2000, each: 8, pairs: 4000, pairs_each: 24, asks: 10.0, way_bytes: 24_000.0, all_bytes: 2_000_000.0 }
     }
 }
 
@@ -287,6 +288,7 @@ impl Server {
         let pass = match self.knocks.get(&(from, nonce)) {
             Some(pass) => *pass,
             None if self.ways.len() + 2 > self.limits.pairs * 2 => return Err(BUSY),
+            None if self.ways.values().filter(|w| !w.host && w.here.ip() == from.ip()).count() >= self.limits.pairs_each => return Err(BUSY),
             None => {
                 let (guest, other) = (random(), random());
                 let way = |here, there, host| Way { here, there, lobby: key, host, nonce, seen: now, bucket: Bucket::full(self.limits.way_bytes, now) };
@@ -534,6 +536,16 @@ mod tests {
         quiet.open(at(1, 10), notice(5, "Bob"));
         let Tell::Meet { pass, .. } = quiet.knock(at(2, 20), "Bob", "")[0].1 else { panic!() };
         assert!(quiet.raw(at(2, 20), &wrap(pass, b"hi")).is_empty());
+    }
+
+    #[test]
+    fn one_place_can_not_take_every_way_through() {
+        let mut w = World::new(Limits::default());
+        w.open(at(1, 10), notice(5, "Bob"));
+        let why: Vec<u8> = (0..30).map(|n| w.why(at(2, 20 + n), "Bob", "")).collect();
+        assert_eq!(why.iter().filter(|y| **y == UP).count(), 24);
+        assert!(why[24..].iter().all(|y| *y == BUSY));
+        assert_eq!(w.why(at(3, 20), "Bob", ""), UP);
     }
 
     #[test]

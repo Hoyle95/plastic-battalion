@@ -212,9 +212,8 @@ impl Keys {
         let mut keys = Keys::usual();
         let mut problems = Vec::new();
         if let Some(path) = &path {
-            match std::fs::read_to_string(path) {
-                Ok(text) => problems = keys.read(&text),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            match crate::mods::small(path) {
+                Ok(text) => problems = keys.read(&text.unwrap_or_default()),
                 Err(e) => problems.push(format!("keys.txt could not be read: {e}")),
             }
         }

@@ -43,7 +43,7 @@ impl Camera {
         let up = right.cross(forward);
         let tan = (FOV * 0.5).tan();
         let ray = forward + right * ((at[0] * 2.0 - 1.0) * tan * aspect) - up * ((at[1] * 2.0 - 1.0) * tan);
-        if ray.y > -1e-3 {
+        if ray.y > -1e-3 || eye.y <= height {
             return None;
         }
         let hit = eye + ray * ((eye.y - height) / -ray.y);
@@ -99,5 +99,23 @@ impl Camera {
         let mut eye = self.now.focus - self.forward() * self.now.distance;
         eye.y = eye.y.max(0.6);
         eye
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_behind_the_camera_is_picked() {
+        for pitch in [0.1, 0.3, 0.8] {
+            let camera = Camera::new(Pose { focus: vec3(0.0, 1.0, 0.0), distance: 8.0, yaw: 0.4, pitch });
+            for height in [0.0, 2.0, 4.0, 8.0, 12.0] {
+                for at in [[0.5, 0.5], [0.5, 0.9], [0.1, 0.7]] {
+                    let Some([x, z]) = camera.level(at, 1.7, height) else { continue };
+                    assert!(camera.project(vec3(x, height, z), 1.7).is_some(), "{pitch} {height} {at:?}");
+                }
+            }
+        }
     }
 }

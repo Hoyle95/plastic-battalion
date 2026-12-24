@@ -299,6 +299,7 @@ impl Figure {
                 .collect();
             jobs.into_iter().map(|j| j.join().unwrap()).collect()
         });
+        assert!(shells.len() <= 256, "too many parts in one model");
         let margin = vec3(0.06, 0.06, 0.06);
         let low = shells.iter().map(|s| s.nodes[0].low).reduce(least).expect("an empty model") - margin;
         let high = shells.iter().map(|s| s.nodes[0].high).reduce(most).expect("an empty model") + margin;

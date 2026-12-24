@@ -78,6 +78,14 @@ fn hide(text: &str, private: &[String]) -> String {
     out
 }
 
+fn unquote(text: &str) -> String {
+    let mark = ['`', '"', '\''];
+    match (text.find(mark), text.rfind(mark)) {
+        (Some(from), Some(to)) => format!("{}(text){}", &text[..from], &text[to + 1..]),
+        _ => text.into(),
+    }
+}
+
 fn clean(text: &str, private: &[String]) -> String {
     let flat: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let words = flat.split_whitespace().map(|word| {
@@ -128,19 +136,28 @@ pub fn end() {
     last(END);
 }
 
-pub fn hint() -> String {
+pub fn hush(quiet: bool) {
+    QUIET.store(quiet, Ordering::Relaxed);
+}
+
+pub fn alert(message: &str) {
+    if !QUIET.load(Ordering::Relaxed) {
+        crate::window::alert(&format!("{message}{}", hint()));
+    }
+}
+
+fn hint() -> String {
     if LOG.try_lock().is_ok_and(|l| l.is_some()) { format!("\n\nPlease send us {FILE}. It is next to the game.") } else { String::new() }
 }
 
-pub fn start(folder: Option<PathBuf>, spare: impl Fn() -> Option<PathBuf>, quiet: bool, version: &str) -> bool {
-    QUIET.store(quiet, Ordering::Relaxed);
+pub fn start(folder: Option<PathBuf>, spare: impl Fn() -> Option<PathBuf>, version: &str) -> bool {
     let beside = folder.clone().or_else(|| beside("")).and_then(|f| open(&f).ok());
     let Some((file, broke)) = beside.or_else(|| if folder.is_none() { open(&spare()?).ok() } else { None }) else { return false };
     *LOG.lock().unwrap() = Some(Log { file, started: Instant::now(), size: 0, last: String::new(), private: private() });
     note(&format!("Plastic Battalion {version}"));
     note("This file has no names, folders, chat or network addresses in it");
     note(&format!("{}, {} processor threads", system(), std::thread::available_parallelism().map_or(0, |n| n.get())));
-    let options: Vec<String> = std::env::args().skip(1).filter(|a| a.starts_with("--") && a[2..].chars().all(|c| c.is_ascii_lowercase() || c == '-')).collect();
+    let options: Vec<String> = std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()).filter(|a| a.starts_with("--") && a[2..].chars().all(|c| c.is_ascii_lowercase() || c == '-')).collect();
     if !options.is_empty() {
         note(&format!("Started with {}", options.join(" ")));
     }
@@ -148,13 +165,15 @@ pub fn start(folder: Option<PathBuf>, spare: impl Fn() -> Option<PathBuf>, quiet
         let said = info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
         let place = info.location().map(|l| format!("{} line {}", l.file().rsplit(['/', '\\']).next().unwrap_or_default(), l.line())).unwrap_or_default();
         eprintln!("{said} ({place})");
-        last(&format!("CRASHED in {place}: {said}"));
-        if !QUIET.load(Ordering::Relaxed) {
-            crate::window::alert(&format!("Sorry, the game has crashed.{}", hint()));
-        }
+        last(&format!("CRASHED in {place}: {}", unquote(&said)));
+        alert("Sorry, the game has crashed.");
     }));
     #[cfg(windows)]
     crash::watch();
+    #[cfg(target_os = "linux")]
+    if let Some(log) = LOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        crash::watch(&log.file);
+    }
     broke
 }
 
@@ -168,6 +187,46 @@ fn system() -> String {
     let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let name = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|n| n.trim_matches('"').to_string());
     name.unwrap_or_else(|| std::env::consts::OS.into())
+}
+
+#[cfg(target_os = "linux")]
+mod crash {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::os::fd::AsRawFd;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    static PLACE: AtomicI32 = AtomicI32::new(-1);
+    const FAULTS: [(i32, &[u8]); 4] = [
+        (4, b"CRASHED with a bad instruction, outside the game's own code\n"),
+        (7, b"CRASHED with a bus fault, outside the game's own code\n"),
+        (8, b"CRASHED with a bad sum, outside the game's own code\n"),
+        (11, b"CRASHED with a memory fault, outside the game's own code\n"),
+    ];
+
+    unsafe extern "C" {
+        fn signal(number: i32, handler: usize) -> usize;
+        fn raise(number: i32) -> i32;
+        fn write(file: i32, data: *const c_void, size: usize) -> isize;
+    }
+
+    pub fn watch(file: &File) {
+        PLACE.store(file.as_raw_fd(), Ordering::Relaxed);
+        let handler: extern "C" fn(i32) = caught;
+        FAULTS.iter().for_each(|f| unsafe {
+            signal(f.0, handler as usize);
+        });
+    }
+
+    extern "C" fn caught(number: i32) {
+        unsafe {
+            if let Some((_, says)) = FAULTS.iter().find(|f| f.0 == number) {
+                write(PLACE.load(Ordering::Relaxed), says.as_ptr().cast(), says.len());
+            }
+            signal(number, 0);
+            raise(number);
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -261,6 +320,34 @@ mod tests {
         for fine in ["AMD Radeon R5/R7 Graphics", "Intel driver 101.9261", "Windows 10.0.26300", "CRASHED in main.rs line 20: index 3 of 2", "Making scene_vs"] {
             assert_eq!(said(fine), fine);
         }
+    }
+
+    #[test]
+    fn a_crash_never_quotes_what_was_typed() {
+        for (said, kept) in [
+            ("byte index 3 is not a char boundary; it is inside 'é' (bytes 2..4) of `Rosé and co`", "byte index 3 is not a char boundary; it is inside (text)"),
+            ("called `Result::unwrap()` on an `Err` value: \"secret words\"", "called (text)"),
+            ("called `Option::unwrap()` on a `None` value", "called (text) value"),
+            ("index out of bounds: the len is 3 but the index is 7", "index out of bounds: the len is 3 but the index is 7"),
+        ] {
+            assert_eq!(unquote(said), kept);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_fault_is_written_down() {
+        let path = std::env::temp_dir().join("pb-fault-test.txt");
+        if std::env::var_os("PB_FAULT").is_some() {
+            let file = File::create(&path).unwrap();
+            crash::watch(&file);
+            unsafe { std::hint::black_box(64 as *mut u8).write_volatile(1) };
+        }
+        let own = std::env::current_exe().unwrap();
+        let ended = std::process::Command::new(own).args(["a_fault_is_written_down"]).env("PB_FAULT", "1").status().unwrap();
+        assert!(!ended.success());
+        assert!(std::fs::read_to_string(&path).unwrap().contains("memory fault"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
