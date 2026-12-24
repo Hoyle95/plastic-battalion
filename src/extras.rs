@@ -118,7 +118,7 @@ impl Screen {
                 values.put("bases", row, "name", format_args!("{}", plan.name));
                 values.put("bases", row, "army", format_args!("{}", NAMES[battle.colors[s.army as usize] as usize]));
                 values.put("bases", row, "mine", format_args!("{}", if own { "yes" } else { "" }));
-                values.put("bases", row, "chosen", format_args!("{}", if command.picked_site() == Some(n as u16) { "yes" } else { "" }));
+                values.put("bases", row, "chosen", format_args!("{}", if command.picked_sites().contains(&(n as u16)) { "yes" } else { "" }));
                 values.put("bases", row, "x", format_args!("{:.1}", real(s.at[0])));
                 values.put("bases", row, "y", format_args!("{:.1}", real(s.at[1])));
                 values.put("bases", row, "left", format_args!("{:.1}", real(s.at[0] - plan.half[0])));

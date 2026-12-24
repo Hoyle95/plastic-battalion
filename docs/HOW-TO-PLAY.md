@@ -11,7 +11,7 @@ You win when the enemy has no buildings left.
 1. Choose **Play alone**, then set each place to a computer or Empty, and pick the teams, the starting plastic and the army size. The computer follows the same rules as you at every level.
 2. You start with a headquarters and one truck. Make more trucks there. They collect plastic from piles of toy bricks by themselves.
 3. Build a **barracks** first, and make soldiers there.
-4. Build a **depot** near a pile to shorten the trucks' trip, and **towers** to guard your base. A tower needs a soldier inside.
+4. Build a **depot**, a vat of melted plastic, near a pile to shorten the trucks' trip, and **towers** to guard your base. A tower needs a soldier inside.
 5. **Upgrade your headquarters** to open the garage, for tanks, and four more kinds of soldier.
 
 The first attack comes after about three minutes, or six on easy.
@@ -52,12 +52,14 @@ Each truck is set to **Collect** or **Build**, and starts on Collect.
 - **Build:** trucks fill up with plastic at your base and squirt it onto the building. Buildings go up in the order you placed them. If you run out of plastic, they fetch some and use it straight away. With nothing to build, they collect.
 - If no truck is on Build when you place something, the nearest one switches over.
 - **Repairs:** trucks on Build repair damaged buildings first, before anything new. A full repair costs half the building's price. They wait while enemy soldiers are close.
+- **That one first:** choose trucks and right click a damaged, unfinished or waiting building. They see to it before anything else, then go back to the job they had.
+- **Attacking:** trucks told to attack something keep at it until it is gone or you tell them otherwise.
 - **Melting down:** mark one of your buildings with **Melt down**, and trucks on Build melt it into a pool worth half of what was put in, then collect it. Press it again to stop. Your last building can't be melted.
 - **Danger:** trucks run away by themselves, but burn a soldier who comes close.
 
 ## Playing with friends
 
-A lobby holds up to 16 people, on the same network or over the internet. Everyone needs exactly the same version of the game: compare the code after **Lot** on the main menu.
+A lobby holds up to 16 people, on the same network or over the internet. Everyone needs exactly the same version of the game: compare the version at the bottom of the main menu, including the code at the end.
 
 The map sets how many can play. The table has four places, and everyone else watches.
 
@@ -104,7 +106,7 @@ These are the keys the game starts with. Press **K** to change them.
 | A soldier | Left click |
 | Several | Drag a box |
 | Add more, or leave one out | Hold Shift |
-| Every one of the same kind in view | Double click one |
+| Every one of the same kind in view, soldiers or buildings | Double click one |
 | The whole army | Ctrl + A |
 | Save a group | Ctrl + 1 to 9 |
 | Choose a saved group | 1 to 9 |
@@ -113,7 +115,7 @@ These are the keys the game starts with. Press **K** to change them.
 
 | Order | With |
 |---|---|
-| Move | Right click. They stop to shoot at soldiers and vehicles in their way, but keep running if you send them away from the enemy |
+| Move | Right click. They stop to shoot at enemies in range, then carry on. Nobody shoots while walking |
 | Attack one enemy | Right click them, or their building. Your soldiers go past everyone else, and follow if they move |
 | Attack move | Tab, then right click where to go. They stop to fight whoever they meet first. Ctrl + right click does the same |
 | Stop | H |
@@ -143,6 +145,8 @@ Click the building first. Hold Shift to make five.
 | Cancel one | G |
 
 To choose where new soldiers gather, click the barracks, then right click the table. A flag marks the place while the building is selected.
+
+All your barracks share one queue and train at the same time, so more barracks means a faster army. Garages do the same. Double click a building to choose every one of that kind in view, then right click once to give them all the same gathering place.
 
 ### Trucks
 

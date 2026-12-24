@@ -92,11 +92,12 @@ pub struct Server {
     all: Bucket,
     order: u64,
     count: Count,
+    pub newest: String,
 }
 
 pub type Out = Vec<(SocketAddrV4, Vec<u8>)>;
 
-fn numbered(version: &str) -> bool {
+pub fn numbered(version: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || ".-+".contains(c);
     version.starts_with(|c: char| c.is_ascii_digit()) && version.chars().all(plain) && decent(release(version))
 }
@@ -125,6 +126,7 @@ impl Server {
             all: Bucket::full(limits.all_bytes, now),
             order: 0,
             count: Count::default(),
+            newest: String::new(),
         }
     }
 
@@ -154,6 +156,7 @@ impl Server {
             }
             Ask::Close(key) => self.close(key),
             Ask::List(version) => self.list(from, &version, out),
+            Ask::Newest => out.push((from, Tell::Newest(self.newest.clone()).encode())),
             Ask::Knock { nonce, version, name, password, near } => {
                 if let Err(why) = self.knock(now, from, nonce, &version, &name, &password, near, out) {
                     self.count.refused += 1;

@@ -123,7 +123,7 @@ impl Screen {
         let [dark, good, bad, work, plastic, white] = ["--dark", "--good", "--bad", "--work", "--plastic", "--view"].map(|n| self.ui.color(n));
         for (n, site) in battle.board.sites.iter().enumerate().filter(|(_, s)| s.alive()) {
             let plan = site.make.plan();
-            let picked = command.picked_site() == Some(n as u16);
+            let picked = command.picked_sites().contains(&(n as u16));
             let building = site.built < plan.ticks;
             if !picked && !building && site.health >= site.most() && site.queue == 0 && !site.rising {
                 continue;
@@ -244,8 +244,14 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
 
     let site = command.site(battle).filter(|_| battle.based);
     values.flag("site", site.is_some());
-    let (name, health, most) = site.map_or(("", 0, 1), |s| (s.make.plan().name, s.health, s.most()));
+    let (name, health, most) = site.map_or(("", 0, 1), |s| {
+        let all = || command.picked_sites().iter().filter_map(|&n| battle.board.sites.get(n as usize));
+        (s.make.plan().name, all().map(|s| s.health).sum(), all().map(|s| s.most()).sum())
+    });
+    let picked = command.picked_sites();
+    let many = picked.len();
     match site.filter(|s| s.make.top() > 1 && s.ready()) {
+        _ if many > 1 => values.set("site.name", format_args!("{many} x {name}")),
         Some(s) => values.set("site.name", format_args!("{name} {}", s.level)),
         None => values.set("site.name", format_args!("{name}")),
     }
@@ -260,7 +266,12 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     let trains = site.filter(|s| !s.doomed).map_or(&[][..], |s| s.make.trains());
     let rises = site.is_some_and(|s| s.ready() && s.level < s.make.top() && !s.rising && !s.doomed);
     let guard = site.and_then(|s| s.guard);
-    let undo = site.is_some_and(|s| !s.doomed && (s.queue > 0 || s.rising));
+    let mut line: Vec<usize> = picked.iter().flat_map(|&n| board.mates(n as usize)).collect();
+    line.sort_unstable();
+    line.dedup();
+    let waiting: usize = line.iter().map(|&n| board.sites[n].queue as usize).sum();
+    let least = line.iter().filter(|&&n| !board.sites[n].doomed).map(|&n| board.sites[n].queue as usize).min().unwrap_or(0);
+    let undo = site.is_some_and(|s| !s.doomed && (waiting > 0 || s.rising));
     let melts = command.picked_site().is_some_and(|n| board.meltable(n as usize, battle.side));
     values.rows("commands", site.map_or(if trucks > 0 { 2 } else { 0 } + (fighters > 0) as usize, |_| trains.len() + rises as usize + guard.is_some() as usize + undo as usize + melts as usize));
     let mut count = 0;
@@ -280,7 +291,7 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
         Some(site) => {
             for (n, kind) in trains.iter().enumerate() {
                 let open = board.tier[side] >= kind.tier();
-                let able = open && plastic >= kind.cost() && (site.queue as usize) < sim::QUEUE;
+                let able = open && plastic >= kind.cost() && least < sim::QUEUE;
                 put(TRAIN[n], keys.first(Deed::Train(n)), kind.name(), kind.name(), format_args!("{}", Price(open, kind.cost())), able, false);
             }
             if rises {
@@ -297,12 +308,12 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
                 put("tower:leave", keys.first(Deed::Out), "Leave tower", kind.name(), format_args!("{}", if site.leaving { "climbing down" } else { kind.name() }), !site.leaving, site.leaving);
             }
             if undo {
-                let detail = if site.queue > 0 { format_args!("{} waiting", site.queue) } else { format_args!("stop upgrade") };
+                let detail = if waiting > 0 { format_args!("{waiting} waiting") } else { format_args!("stop upgrade") };
                 put("cancel", keys.first(Deed::Undo), "Cancel", "cancel", detail, true, false);
             }
             if melts {
                 let on = site.doomed;
-                let detail = if on { "marked".to_string() } else { format!("{} plastic back", site.paid / 2) };
+                let detail = if on { "marked".to_string() } else { format!("{} plastic back", picked.iter().map(|&n| &board.sites[n as usize]).filter(|s| !s.doomed).map(|s| s.paid / 2).sum::<i32>()) };
                 put("melt", keys.first(Deed::Melt), "Melt down", "melt down", format_args!("{detail}"), true, on);
             }
         }
@@ -396,6 +407,8 @@ fn say(values: &mut Values, battle: &Battle, command: &Command) {
                 return values.set("message", format_args!("Upgrade: {} of {} plastic, trucks at work: {trucks}", site.extra, site.price()));
             }
             Make::Quarters => "Right click some plastic to send new trucks there",
+            Make::Barracks if command.picked_sites().len() > 1 => "Right click the table to choose where they all gather",
+            Make::Garage if command.picked_sites().len() > 1 => "Right click the table to choose where they all gather",
             Make::Barracks => "Right click the table to choose where soldiers gather",
             Make::Depot => "Trucks bring plastic here",
             Make::Garage => "Right click the table to choose where tanks gather",
@@ -409,7 +422,9 @@ fn say(values: &mut Values, battle: &Battle, command: &Command) {
     }
     let trucks = battle.picked().iter().filter(|&&u| battle.truck(u as usize)).count();
     if trucks > 0 && trucks == count {
+        let called = battle.board.hoses.iter().any(|h| battle.chosen(h.unit) && h.work.is_some() && h.duty == Duty::Collect);
         let does = match Command::duty(battle) {
+            _ if called => "at work on a building, then back to their usual job",
             Some(Duty::Collect) => "collecting plastic",
             Some(Duty::Build) => "building, and collecting when there is nothing to build",
             None => "different jobs",

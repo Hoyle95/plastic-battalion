@@ -18,17 +18,27 @@ What changed in each version of Plastic Battalion, newest first.
 - Choose who starts where: click an army on the lobby's map, then its starting place.
 - The host can remove people during a battle as well as in the lobby, and they can't come back to that lobby.
 - Attack move: press Tab, or the new button, then right click where to go. Your soldiers head there and fight whoever they meet first.
-- Mute just the battle behind the menus with the small button at the bottom right. Settings now has separate switches for that, the sounds in the game, and the music. The volume and M still cover everything.
+- Settings has separate switches for the battle behind the menus, the sounds in the game, and the music. The volume and M still cover everything.
 - Offensive names are blocked, for players and lobbies. If someone gets round it, everyone else sees "Player 2" instead.
+- The main menu tells you when a newer version is out, in the top right corner. Click it to open the download page.
+- An installer for Windows. It adds the game to the Start menu, and running a newer one updates it and keeps your settings.
+- The game and its installer have an icon.
+- All your barracks share one queue and train at the same time, and so do your garages. If one is damaged, the others take over what it had waiting.
+- Double click a building to choose every one of that kind in view, then right click once to set where they all gather.
+- Choose trucks and right click a building that is damaged, unfinished or waiting: they see to that one first, then go back to the job they had.
 
 ### Changed
 
+- Nobody shoots while walking. Soldiers and tanks stop to fire, then carry on to where you sent them.
+- Soldiers step around friends who have stopped to shoot, so more of a crowd gets to fire.
+- The depot is a vat of melted plastic. It fills as your stock grows, and trucks pour into it and drink from it.
+- Soldiers, trucks and tanks take about a quarter longer to make.
 - The battle behind the menus never ends. Mixed groups of soldiers and tanks keep charging in from both sides, and it no longer starts again when one side wins.
 - Every army starts with just its headquarters and one truck.
 - The ready-made battle types are gone. Set each place to a computer, Open or Empty, and pick the teams yourself.
 - Computers build fewer towers and trucks when armies are small, so they still have soldiers to attack with, and send bigger attacks when armies are large.
 - The main menu has Play alone, Host a game and Join a game, and there is a page for setting up a lobby.
-- The game now checks that everyone has exactly the same rules, not just the same version number. The code after Lot on the main menu shows yours.
+- The game now checks that everyone has exactly the same rules, not just the same version number. The code after the version on the main menu shows yours.
 - If someone's game stops matching the others, it now says whose.
 - Right click an enemy and your soldiers go for that one. They pass closer enemies, follow if it moves, and stop when it is gone.
 - The truck's hose is one bending pipe, and you can see lumps of plastic travel along it.
@@ -37,9 +47,14 @@ What changed in each version of Plastic Battalion, newest first.
 
 ### Fixed
 
+- Trucks no longer repair a building while soldiers shoot at it from just outside the old limit.
 - If you were knocked out of a battle with friends while others fought on, pressing Enter threw you into a new battle against computers. If you were the host, it ended the battle for everyone.
 - Moving or resizing the window, or just holding its title bar, froze the game. In a battle with friends everyone had to wait, and you could be dropped. The game now carries on.
 - The stats box (F3) covered the main menu.
+- Trucks parked inside each other at a pile of plastic. Each one now takes its own space around it.
+- The machine gunner's helmet had stubs that looked like spikes.
+- The grenadier's free hand is a clenched fist, not a limp open hand.
+- The garage's walls looked dented and streaky. All the buildings have cleaner, flatter walls now.
 - In a short window, the lobby ran off the screen and Start couldn't be reached. Menus now shrink to fit.
 - If you were minimised when a battle ended and the host started another, you got stuck or were thrown out of it. Your game now follows along.
 - If you watched your battle, left the lobby and made another, your place could be mixed up.

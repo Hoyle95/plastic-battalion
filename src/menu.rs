@@ -39,6 +39,7 @@ pub enum Choice {
     Mute,
     Music,
     Backdrop,
+    Update,
     Effects,
     Quality(u32),
     Leave,
@@ -357,6 +358,7 @@ impl Menu {
                 "graphics:set" => choice = Some(Choice::Quality(pick(3) as u32)),
                 "sound:mute" => choice = Some(Choice::Mute),
                 "sound:music" => choice = Some(Choice::Music),
+                "menu:update" => choice = Some(Choice::Update),
                 "sound:backdrop" => choice = Some(Choice::Backdrop),
                 "sound:effects" => choice = Some(Choice::Effects),
                 "menu:quit" => choice = Some(Choice::Quit),
@@ -700,7 +702,7 @@ mod tests {
         for y in (0..900).step_by(6) {
             for x in (0..1600).step_by(8) {
                 if let Hit::Action(name) = screen.ui.hit([x as f32, y as f32]) {
-                    let open = ["lobby:close", "sound:backdrop"].contains(&name) || name.strip_prefix("lobby:paint ").is_some_and(|n| n.parse::<usize>().unwrap() > 3);
+                    let open = name == "lobby:close" || name.strip_prefix("lobby:paint ").is_some_and(|n| n.parse::<usize>().unwrap() > 3);
                     assert!(open, "{name}");
                 }
             }
@@ -769,7 +771,7 @@ mod tests {
         for y in (0..900).step_by(6) {
             for x in (0..1600).step_by(8) {
                 if let Hit::Action(name) = screen.ui.hit([x as f32, y as f32]) {
-                    let own = ["lobby:ready", "lobby:color 2", "lobby:say", "menu:back", "lobby:name", "lobby:watch 2", "sound:backdrop"];
+                    let own = ["lobby:ready", "lobby:color 2", "lobby:say", "menu:back", "lobby:name", "lobby:watch 2"];
                     assert!(own.contains(&name) || name.starts_with("lobby:team 2"), "{name}");
                 }
             }
@@ -783,10 +785,13 @@ mod tests {
         let mut screen = Screen::new().unwrap();
         let mut menu = Menu::new(true);
         for (action, page) in [("menu:join", Page::Join), ("menu:benchmark", Page::Benchmark), ("menu:play", Page::Lobby), ("menu:host", Page::Create), ("menu:settings", Page::Settings)] {
-            assert_eq!(click(&mut menu, &mut screen, "sound:backdrop"), Some(Choice::Backdrop));
+            screen.ui.values.flag("update", true);
+            assert_eq!(click(&mut menu, &mut screen, "menu:update"), Some(Choice::Update));
             click(&mut menu, &mut screen, action);
             assert_eq!(menu.page, page);
-            assert_eq!(click(&mut menu, &mut screen, "sound:backdrop"), Some(Choice::Backdrop));
+            if page == Page::Settings {
+                assert_eq!(click(&mut menu, &mut screen, "sound:backdrop"), Some(Choice::Backdrop));
+            }
             click(&mut menu, &mut screen, "menu:back");
             assert_eq!(menu.page, Page::Main);
         }

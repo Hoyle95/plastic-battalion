@@ -37,6 +37,7 @@ pub enum Ask {
     Close(u64),
     List(String),
     Knock { nonce: u64, version: String, name: String, password: String, near: Option<SocketAddrV4> },
+    Newest,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -57,6 +58,7 @@ pub enum Tell {
     Meet { nonce: u64, pass: u64, to: SocketAddrV4, near: Option<SocketAddrV4> },
     Sorry(u64, u8),
     Guest { pass: u64, to: SocketAddrV4, near: Option<SocketAddrV4> },
+    Newest(String),
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -125,6 +127,7 @@ impl Ask {
             Ask::Close(_) => 2,
             Ask::List(_) => 3,
             Ask::Knock { .. } => 4,
+            Ask::Newest => 5,
         };
         let mut out = start(kind);
         out.extend(cookie.to_le_bytes());
@@ -146,6 +149,7 @@ impl Ask {
                 text(&mut out, password, LONGEST_PASSWORD);
                 near(&mut out, *at);
             }
+            Ask::Newest => {}
         }
         out
     }
@@ -164,6 +168,7 @@ impl Ask {
             2 => Ask::Close(r.long()?),
             3 => Ask::List(r.text(LONGEST_VERSION)?),
             4 => Ask::Knock { nonce: r.long()?, version: r.text(LONGEST_VERSION)?, name: r.text(LONGEST_LOBBY)?, password: r.text(LONGEST_PASSWORD)?, near: r.near()? },
+            5 => Ask::Newest,
             _ => return None,
         };
         r.0.is_empty().then_some((ask, cookie))
@@ -215,6 +220,11 @@ impl Tell {
                 near(&mut out, *at);
                 out
             }
+            Tell::Newest(version) => {
+                let mut out = start(72);
+                text(&mut out, version, LONGEST_VERSION);
+                out
+            }
         }
     }
 
@@ -237,6 +247,7 @@ impl Tell {
             68 => Tell::Meet { nonce: r.long()?, pass: r.long()?, to: r.place()?, near: r.near()? },
             69 => Tell::Sorry(r.long()?, r.byte()?),
             70 => Tell::Guest { pass: r.long()?, to: r.place()?, near: r.near()? },
+            72 => Tell::Newest(r.text(LONGEST_VERSION)?),
             _ => return None,
         };
         r.0.is_empty().then_some(tell)
@@ -273,6 +284,7 @@ mod tests {
             Ask::Close(9),
             Ask::List("1.0".into()),
             Ask::Knock { nonce: 3, version: "1.0".into(), name: "a".into(), password: String::new(), near: Some(at(2)) },
+            Ask::Newest,
         ];
         let tells = [
             Tell::Cookie(5),
@@ -281,6 +293,7 @@ mod tests {
             Tell::Meet { nonce: 1, pass: 2, to: at(3), near: None },
             Tell::Sorry(4, LOCKED),
             Tell::Guest { pass: 8, to: at(4), near: Some(at(5)) },
+            Tell::Newest("1.0-beta".into()),
         ];
         for ask in asks {
             let data = ask.encode(77);

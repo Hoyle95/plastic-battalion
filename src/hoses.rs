@@ -1,9 +1,9 @@
 use crate::battle::Battle;
 use crate::bricks::Bricks;
 use crate::colors::blend;
-use crate::scene::{ARM, BLOB, GOO, HATCH, HOSE, Instance, MIXED, NOZZLE, POOL, PUFF, TORCH, tall};
+use crate::scene::{ARM, BLOB, GOO, HATCH, HOSE, Instance, MIXED, NOZZLE, POOL, PUFF, RIM, TORCH, VAT_WIDE, brim, tall};
 use kit::math::{Quat, Vec3, vec3};
-use sim::{ARMIES, Flow, LOAD, ONE, SITE, Site, TANK};
+use sim::{ARMIES, Flow, LOAD, Make, ONE, SITE, Site, TANK};
 use std::f32::consts::PI;
 
 const MOUNT: Vec3 = vec3(0.0, 3.25, 0.75);
@@ -163,6 +163,19 @@ impl Hoses {
                     let left = 1.0 - s.melted as f32 / s.most() as f32;
                     flame = Some(wall(s, base, 0.4) + vec3(0.0, (tall(s.make, s.level) * left * 0.6).clamp(0.4, 2.6), 0.0));
                     puddle = Some(tints[s.army as usize]);
+                }
+                Some(Flow::Fill(n) | Flow::Empty(n)) if site(n).is_some_and(|s| s.make == Make::Depot && s.ready()) => {
+                    let s = site(n).unwrap();
+                    suck = matches!(state.flow, Some(Flow::Fill(_)));
+                    let real = |v: i32| v as f32 / ONE as f32;
+                    let middle = vec3(real(s.at[0]), 0.0, real(s.at[1]));
+                    let way = (middle - vec3(base.x, 0.0, base.z)).normalize();
+                    let side = vec3(way.z, 0.0, -way.x);
+                    let level = brim(board.plastic[s.army as usize] as f32);
+                    let over = middle - way * (VAT_WIDE - if suck { 1.0 } else { 0.7 }) + side * (sway * 0.3);
+                    let tip = over + vec3(0.0, if suck { level + 0.15 } else { RIM + 0.35 }, 0.0);
+                    goal = (tip, (way * 0.25 + vec3(0.0, -1.0, 0.0)).normalize());
+                    target = Some(over + way * 0.3 + vec3(0.0, level, 0.0));
                 }
                 Some(Flow::Fill(n)) if site(n).is_some() => {
                     let point = wall(site(n).unwrap(), base, 0.4);

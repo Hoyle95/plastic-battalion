@@ -2,7 +2,7 @@ use crate::battle::Battle;
 use crate::bricks::{Bricks, Strays};
 use crate::colors::{USUAL, blend, tints};
 use crate::hoses::{Hoses, toward};
-use crate::scene::{ANNEX, ANNEX_TALL, BLOB, BOMB, BUILDING, FIRST_FIGURE, FIRST_PART, FLAG, GRENADE, Instance, MESHES, MOUNT, PARTS as PIECES, POOL, PUFF, ROCKET, SHARD, TOWERS, TRACK, TURRET, tall};
+use crate::scene::{ANNEX, ANNEX_TALL, BLOB, BOMB, BUILDING, FIRST_FIGURE, FIRST_PART, FLAG, GRENADE, Instance, MESHES, MOUNT, PARTS as PIECES, POOL, PUFF, ROCKET, SHARD, TOWERS, TRACK, TURRET, VAT, brim, tall};
 use crate::sound::Noise;
 use kit::math::{Quat, Vec3, vec3};
 use sim::{ARMIES, BEHIND, DECK, Event, HALF_X, HALF_Z, Kind, MOUNTED, Make, ONE, Obstacle, Pile, SITE};
@@ -147,7 +147,9 @@ pub struct Effects {
     trails_key: Vec<(u16, [i32; 2])>,
     march: f32,
     mounts: Vec<[f32; 2]>,
-    pub chosen: [f32; 3],
+    brims: [f32; sim::ARMIES],
+    stir: f32,
+    pub chosen: Vec<[f32; 3]>,
     pub pieces: Vec<Instance>,
     pub sparks: Vec<Spark>,
     pub version: u64,
@@ -240,7 +242,9 @@ impl Effects {
             trails_key: Vec::new(),
             march: 0.0,
             mounts: Vec::new(),
-            chosen: [0.0; 3],
+            brims: [3.0; sim::ARMIES],
+            stir: 0.0,
+            chosen: Vec::new(),
             pieces: Vec::new(),
             sparks: Vec::with_capacity(MAX_SPARKS),
             version: 1,
@@ -263,6 +267,7 @@ impl Effects {
         self.trails.clear();
         self.trails_key.clear();
         self.mounts.clear();
+        self.brims = [3.0; sim::ARMIES];
         self.bodies.clear();
         self.shots.clear();
         self.flashes.clear();
@@ -274,9 +279,9 @@ impl Effects {
         self.version += 1;
     }
 
-    pub fn stand(&mut self, battle: &Battle, picked: Option<u16>, ghost: Option<(sim::Make, [f32; 2], bool)>) {
+    pub fn stand(&mut self, battle: &Battle, picked: &[u16], ghost: Option<(sim::Make, [f32; 2], bool)>) {
         self.fixtures.clear();
-        self.chosen = [0.0; 3];
+        self.chosen.clear();
         let dt = std::mem::take(&mut self.pace);
         self.turrets(battle);
         if !battle.based {
@@ -288,7 +293,11 @@ impl Effects {
         let real = |v: i32| v as f32 / ONE as f32;
         self.obstacles.clear();
         self.obstacles.extend_from_slice(&self.scenery);
+        self.stir = (self.stir + dt) % (std::f32::consts::TAU * 20.0);
         let board = &battle.board;
+        for (now, stock) in self.brims.iter_mut().zip(&board.plastic) {
+            *now += (brim(*stock as f32) - *now) * (1.0 - (-dt * 0.8).exp());
+        }
         for (n, s) in board.sites.iter().enumerate().filter(|(_, s)| s.alive()) {
             let plan = s.make.plan();
             let make = s.make as usize;
@@ -299,8 +308,8 @@ impl Effects {
             let height = if s.melted > 0 { sunk(high) } else if s.built < plan.ticks { ((high * s.built as f32 / plan.ticks as f32 + 0.45) * 100.0) as u32 } else { 0 };
             let next = if s.make == Make::Tower { tall(s.make, s.level + 1) } else { ANNEX_TALL };
             let taller = if s.melted > 0 { sunk(next) } else if s.rising { ((next * s.extra as f32 / s.price() as f32 + 0.45) * 100.0) as u32 } else { 0 };
-            if picked == Some(n as u16) {
-                self.chosen = [real(s.at[0]), real(s.at[1]), real(plan.half[0]).hypot(real(plan.half[1])) + 0.9];
+            if picked.contains(&(n as u16)) {
+                self.chosen.push([real(s.at[0]), real(s.at[1]), real(plan.half[0]).hypot(real(plan.half[1])) + 0.9]);
             }
             let part = (s.health + s.melted) as f32 / s.most() as f32;
             let stage = if !s.ready() || part >= 0.75 { 0 } else if part >= 0.5 { 1 } else if part >= 0.25 { 2 } else { 3 };
@@ -308,7 +317,7 @@ impl Effects {
             let whole = if s.make != Make::Tower && s.level > 1 { ANNEX_TALL } else { high };
             let broken = |cut: u32| if stage > 0 && cut == 0 { ((whole + 0.5) * 100.0) as u32 } else { cut };
             let (height, taller) = (broken(height), if s.level > 1 { broken(taller) } else { taller });
-            let mark = if picked == Some(n as u16) { 2 } else { 0 } | stage << 2 | if s.make == Make::Tower { 15 } else { (((half[0] + half[1]) * 0.5) as u32).min(14) } << 4;
+            let mark = if picked.contains(&(n as u16)) { 2 } else { 0 } | stage << 2 | if s.make == Make::Tower { 15 } else { (((half[0] + half[1]) * 0.5) as u32).min(14) } << 4;
             if self.chance().abs() < SMOKE[stage as usize] * dt {
                 let side = [self.chance(), self.chance()].map(|v| if v < 0.0 { -0.5 } else { 0.5 });
                 let at = vec3(real(s.at[0]) + side[0] * half[0], if s.make == Make::Tower { UP_THERE + 1.2 } else { high * (0.95 - 0.2 * stage as f32) }, real(s.at[1]) + side[1] * half[1]);
@@ -322,6 +331,18 @@ impl Effects {
                 tint: battle.tints[s.army as usize],
                 kind: if s.make == Make::Tower { TOWERS[s.level as usize - 1] } else { BUILDING + make as u32 } | mark << 8 | height << 16,
             });
+            if s.make == Make::Depot && s.ready() {
+                let (army, clock) = (s.army as usize, self.stir);
+                let level = self.brims[army].min(high * left - 1.2);
+                let swell = 0.05 * (clock * 1.3 + n as f32).sin();
+                self.fixtures.push(Instance {
+                    position: vec3(real(s.at[0]), level.max(0.3) + swell, real(s.at[1])),
+                    scale: 1.0,
+                    rotation: Quat::axis_angle(Vec3::UP, clock * 0.5),
+                    tint: battle.tints[army] * 3.6 + vec3(0.05, 0.06, 0.02),
+                    kind: VAT,
+                });
+            }
             if s.make == Make::Tower {
                 let house = *self.fixtures.last().unwrap();
                 if s.rising {
@@ -369,7 +390,7 @@ impl Effects {
         self.strays.update(&self.obstacles, walkers.map(|(i, u)| (battle.place(i), if matches!(u.figure & 15, 7 | 8) { 3.4 } else { 0.9 })));
         self.strays.draw(&mut self.fixtures);
         self.point(battle);
-        for (_, trail) in self.trails.iter().filter(|t| picked == Some(t.0)) {
+        for (_, trail) in self.trails.iter().filter(|t| picked.contains(&t.0)) {
             let end = *trail.last().unwrap();
             self.fixtures.push(Instance {
                 position: end,
