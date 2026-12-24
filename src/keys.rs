@@ -31,6 +31,7 @@ pub enum Deed {
     Melt,
     Duty(usize),
     Again,
+    Chat,
     Pause,
     Keys,
     Stats,
@@ -54,7 +55,7 @@ const fn entry(deed: Deed, name: &'static str, label: &'static str, tab: usize, 
     Entry { deed, name, label, tab, usual }
 }
 
-pub const COUNT: usize = 51;
+pub const COUNT: usize = 52;
 pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Up, "camera:up", "Move up", 0, "W, Up"),
     entry(Deed::Down, "camera:down", "Move down", 0, "S, Down"),
@@ -94,7 +95,8 @@ pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Train(4), "train:sniper", "Make a sniper", 2, "O"),
     entry(Deed::Train(5), "train:mortar", "Make a mortar", 2, "P"),
     entry(Deed::Undo, "cancel", "Cancel one", 2, "G"),
-    entry(Deed::Again, "battle:new", "Play again, once it is over", 3, "Return"),
+    entry(Deed::Again, "battle:new", "Play again, once it is over", 3, "F5"),
+    entry(Deed::Chat, "battle:chat", "Chat", 3, "Return, Keypad Enter"),
     entry(Deed::Pause, "battle:pause", "Ask a friend for a pause", 3, "Pause"),
     entry(Deed::Keys, "screen:keys", "Change keybinds", 3, "K, F1"),
     entry(Deed::Stats, "screen:stats", "Stats", 3, "F3"),
@@ -224,6 +226,7 @@ impl Keys {
     fn read(&mut self, text: &str) -> Vec<String> {
         let mut problems = Vec::new();
         let older = !text.contains("screen:hide");
+        let silent = !text.contains("battle:chat");
         for (n, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -235,7 +238,7 @@ impl Keys {
                 continue;
             };
             let name = name.trim();
-            if RETIRED.contains(&name) || older && MOVED.contains(&(name, list.trim())) {
+            if RETIRED.contains(&name) || older && MOVED.contains(&(name, list.trim())) || silent && (name, list.trim()) == ("battle:new", "Return") {
                 continue;
             }
             match named(name) {
@@ -405,6 +408,8 @@ mod tests {
         let mut keys = Keys::usual();
         assert!(keys.read("screen:stats = F1\nscreen:screenshot = F12\nscreen:vsync = V\nscreen:keys = K").is_empty());
         assert_eq!([Deed::Stats, Deed::Screenshot, Deed::Vsync].map(|d| keys.first(d)), ["F3", "F2", "V"]);
+        assert!(keys.read("battle:new = Return").is_empty());
+        assert_eq!([Deed::Again, Deed::Chat].map(|d| keys.first(d)), ["F5", "Enter"]);
         assert!(keys.read("screen:hide = Alt+Z\nscreen:stats = F1").is_empty());
         assert_eq!(keys.first(Deed::Stats), "F1");
     }

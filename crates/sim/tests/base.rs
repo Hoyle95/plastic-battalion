@@ -306,6 +306,7 @@ fn the_computer_wins_against_a_weak_player() {
     let b = world.board();
     println!("over {:?}, {} made, now {:?}, {trucks} trucks, plastic {:?}, {} sites, {:?}", b.over, world.len(), b.count, b.plastic, b.sites.len(), start.elapsed());
     assert_eq!(b.over, Some(1));
+    assert_eq!(b.out[..2], [true, false]);
 }
 
 #[test]

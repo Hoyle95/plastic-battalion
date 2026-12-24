@@ -50,6 +50,7 @@ const DATA: u8 = 0xD5;
 const REFUSED: u64 = 0;
 const BARRED: u64 = 1;
 const MOST_BARRED: usize = 64;
+const BOOTED: Duration = Duration::from_secs(600);
 const HAILS: u32 = 100;
 const HOLE: [u8; 9] = [0xD0; 9];
 
@@ -69,7 +70,7 @@ pub fn sorry(why: u8) -> &'static str {
     match why {
         FULL => "That battle is full",
         STARTED => "That battle has already started",
-        REMOVED => "The host has removed you",
+        REMOVED => "You were booted by the host. You can come back after 10 minutes",
         DIFFERS => "Your game stopped matching the others, so your battle has ended",
         _ => "That game can't be joined",
     }
@@ -233,7 +234,7 @@ struct State {
     shown: Option<Shown>,
     holes: Vec<(SocketAddrV4, Instant)>,
     dug: Option<Instant>,
-    barred: Vec<Ipv4Addr>,
+    barred: VecDeque<(Ipv4Addr, Instant)>,
     passes: VecDeque<(u64, Ipv4Addr)>,
 }
 
@@ -293,9 +294,15 @@ impl State {
     }
 
     fn bar(&mut self, ip: Ipv4Addr) {
-        if self.barred.len() < MOST_BARRED && !self.barred.contains(&ip) {
-            self.barred.push(ip);
+        self.barred.retain(|b| b.0 != ip);
+        self.barred.push_back((ip, Instant::now() + BOOTED));
+        if self.barred.len() > MOST_BARRED {
+            self.barred.pop_front();
         }
+    }
+
+    fn kept_out(&self, ip: Ipv4Addr) -> bool {
+        self.barred.iter().any(|b| b.0 == ip && Instant::now() < b.1)
     }
 
     fn hear(&mut self, socket: &UdpSocket, from: SocketAddrV4, data: &[u8]) {
@@ -371,7 +378,7 @@ impl State {
                 let Some((listening, said)) = seal::listen(key, body).filter(|(_, said)| said.len() == CARD) else { return };
                 let own = match self.whose(path) {
                     _ if said[..8 + VERSION] != card(version, "")[..8 + VERSION] => REFUSED,
-                    Some(ip) if self.barred.contains(&ip) => BARRED,
+                    Some(ip) if self.kept_out(ip) => BARRED,
                     _ => meet::random(),
                 };
                 let Some((seal, reply)) = listening.answer(&own.to_le_bytes()) else { return };
@@ -536,6 +543,10 @@ impl Line {
         let fine = left >= 1.0;
         self.spare = (left - fine as u32 as f32, Instant::now());
         fine
+    }
+
+    pub fn ping(&self) -> Option<u16> {
+        self.trips.iter().min().map(|t| (*t).min(u16::MAX as u32) as u16)
     }
 
     pub fn trip(&self) -> u32 {
@@ -752,7 +763,8 @@ impl Door {
     fn hide(&self) {
         let mut state = self.hub.state();
         if let Some(Shown { notice, desk: Some(mut desk), .. }) = state.shown.take() {
-            Post { socket: &self.hub.socket, server: state.server }.ask(&Ask::Close(notice.key), &mut desk);
+            let post = Post { socket: &self.hub.socket, server: state.server };
+            (0..3).for_each(|_| post.ask(&Ask::Close(notice.key), &mut desk));
         }
     }
 
@@ -1164,6 +1176,21 @@ pub mod tests {
         let door = Door::at(0, 1, true).unwrap();
         let to = format!("127.0.0.1:{}", door.port());
         assert_eq!(enter(&Call { to, far: true, ..Call::default() }, "1.0", "Sam").err().as_deref(), Some(UNREACHED));
+    }
+
+    #[test]
+    fn being_booted_wears_off() {
+        let mut state = State::default();
+        let [eve, sam] = [7, 8].map(|n| Ipv4Addr::new(203, 0, 113, n));
+        state.bar(eve);
+        assert!(state.kept_out(eve) && !state.kept_out(sam));
+        assert!(state.barred[0].1 > Instant::now() + Duration::from_secs(590));
+        state.barred[0].1 = Instant::now();
+        assert!(!state.kept_out(eve));
+        state.bar(eve);
+        assert!(state.kept_out(eve) && state.barred.len() == 1);
+        (0..MOST_BARRED as u8).for_each(|n| state.bar(Ipv4Addr::new(198, 51, 100, n)));
+        assert!(!state.kept_out(eve) && state.barred.len() == MOST_BARRED);
     }
 
     #[test]

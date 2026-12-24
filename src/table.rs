@@ -10,11 +10,14 @@ pub const LOBBY: usize = 16;
 pub const PLACES: usize = ARMIES + LOBBY;
 pub const HOST: u8 = 0;
 pub const TEAMS: [&str; 27] = [
-    "None", "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett", "Kilo", "Lima", "Mike",
+    "None", "Alfa", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett", "Kilo", "Lima", "Mike",
     "November", "Oscar", "Papa", "Quebec", "Romeo", "Sierra", "Tango", "Uniform", "Victor", "Whiskey", "X-ray", "Yankee", "Zulu",
 ];
 pub const LONGEST_NAME: usize = 16;
 pub const LONGEST_CHAT: usize = 100;
+pub const EVERYONE: u8 = 0;
+pub const TEAM: u8 = 1;
+pub const SPECTATORS: u8 = 2;
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Seat {
@@ -227,7 +230,7 @@ impl Table {
         }
     }
 
-    fn sides(&self) -> [u8; ARMIES] {
+    pub fn sides(&self) -> [u8; ARMIES] {
         std::array::from_fn(|n| match self.seats[n].team {
             0 => n as u8,
             team => self.seats.iter().position(|s| s.team == team).unwrap_or(n) as u8,

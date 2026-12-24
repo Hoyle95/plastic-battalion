@@ -19,7 +19,7 @@
     <div repeat="mods.problems" class="message bad">{text}</div>
     <div class="message">{mods.message}</div>
     <div class="ends">
-      <button action="mods:folder">Open the mods folder</button>
+      <button action="game:folder">Open game folder</button>
       <button action="mods:new">Make a new one</button>
     </div>
     <div class="part stamp">Shadows</div>
@@ -30,10 +30,14 @@
     <div class="part stamp">Sound</div>
     <div class="row">
       <button class="step" action="sound:step -1">-</button>
-      <div class="meter does"><div class="health {sound.state}" width="{sound.volume}%"></div></div>
+      <input class="slider volume {sound.state}" type="range" min="0" max="100" step="1" value="{sound.volume}" action="sound:volume"/>
       <button class="step" action="sound:step 1">+</button>
       <input type="number" min="0" max="100" step="5" value="{sound.volume}" action="sound:volume"/>
       <button class="mute {sound.state}" action="sound:mute">{sound.button}</button>
+    </div>
+    <div class="row">
+      <span class="does small">Music in the menus</span>
+      <button class="mute {music.state}" enabled="!silent" action="sound:music">{music.button}</button>
     </div>
     <div class="row">
       <span class="does small">Background battle in the menus</span>
@@ -43,19 +47,10 @@
       <span class="does small">Sounds in the game</span>
       <button class="mute {effects.state}" enabled="!silent" action="sound:effects">{effects.button}</button>
     </div>
-    <div class="row">
-      <span class="does small">Music in the menus</span>
-      <button class="mute {music.state}" enabled="!silent" action="sound:music">{music.button}</button>
-    </div>
     <div class="part stamp">Keybinds</div>
     <div class="row">
       <span class="does small">Every key can be changed</span>
       <button action="screen:keys">Change keybinds</button>
-    </div>
-    <div class="part stamp">Files</div>
-    <div class="row">
-      <span class="does small">Screenshots, benchmark results and the log</span>
-      <button action="game:folder">Open the game folder</button>
     </div>
     <div class="ends"><button action="menu:back">Done</button></div>
   </div>

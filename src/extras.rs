@@ -28,7 +28,7 @@ pub fn icon(values: &mut Values, list: &str, row: usize, name: &str) {
 }
 
 fn mine(name: &str) -> bool {
-    matches!(name, "sound:volume" | "battle:size" | "lobby:name" | "lobby:chat" | "lobby:title" | "lobby:password" | "lobby:plastic" | "lobby:most")
+    matches!(name, "sound:volume" | "battle:size" | "lobby:name" | "lobby:chat" | "battle:speech" | "lobby:title" | "lobby:password" | "lobby:plastic" | "lobby:most")
 }
 
 impl Screen {

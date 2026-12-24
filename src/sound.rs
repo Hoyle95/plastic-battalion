@@ -428,7 +428,7 @@ impl Sound {
         if ready {
             self.play(Noise::Ready);
         }
-        if let Some(won) = won.filter(|_| !self.seen.3) {
+        if let Some(won) = won.filter(|_| !self.seen.3 && !battle.beaten) {
             self.play(if won { Noise::Won } else { Noise::Lost });
         }
         self.seen = (started, board.sites.len(), count, won.is_some());
