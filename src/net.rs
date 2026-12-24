@@ -1,6 +1,7 @@
 use crate::stream::Stream;
 use crate::table::{HOST, LONGEST_NAME, Table, tidy};
 use crate::wire::{Message, decode, encode};
+use meet::seal::{self, Desk, Key, Public, Seal};
 use meet::talk::{self, Ask, Notice, Tell};
 use meet::{LONGEST_LOBBY, LONGEST_PASSWORD};
 use std::collections::VecDeque;
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 24680;
 pub const SERVER: &str = "play.plasticbattalion.com";
+const SERVER_KEY: &str = "214eed58180efa2b3464eb4c3e5e44ce3417ed0c198ba47a7869ff071b945f23";
 pub const GONE: Duration = Duration::from_secs(20);
 const HELLO: &[u8; 8] = b"PLASTICB";
 const CALL: &[u8; 8] = b"PLASTIC?";
@@ -39,10 +41,13 @@ const MISSES: u32 = 4;
 
 const KNOCK: u8 = 0xD1;
 const WELCOME: u8 = 0xD2;
+const HAIL: u8 = 0xD3;
+const HEED: u8 = 0xD4;
 const DATA: u8 = 0xD5;
 const REFUSED: u64 = 0;
 const BARRED: u64 = 1;
 const MOST_BARRED: usize = 64;
+const HAILS: u32 = 100;
 const HOLE: [u8; 9] = [0xD0; 9];
 
 pub const FULL: u8 = 0;
@@ -50,7 +55,10 @@ pub const STARTED: u8 = 1;
 pub const REMOVED: u8 = 2;
 pub const DIFFERS: u8 = 3;
 
-const SAME_VERSION: &str = "You both need the same version of the game";
+pub const SAME_VERSION: &str = "You have different versions of the game. You both need the newest one";
+pub const TOO_OLD: &str = "Your game is out of date. Update it to play online";
+pub const BEHIND: &str = "Your game is older than the host's. Update it to join";
+pub const AHEAD_OF: &str = "The host's game is older than yours. They need to update";
 const LOST: &str = "The connection was lost";
 const UNREACHED: &str = "The online service can't be reached. Playing on your own network still works";
 
@@ -89,6 +97,7 @@ struct Peer {
     own: u64,
     their: u64,
     path: Path,
+    seal: Seal,
     stream: Stream,
     partial: Vec<u8>,
     inbox: VecDeque<Message>,
@@ -98,19 +107,19 @@ struct Peer {
 }
 
 impl Peer {
-    fn new(own: u64, their: u64, path: Path) -> Peer {
+    fn new(own: u64, their: u64, path: Path, seal: Seal) -> Peer {
         let now = Instant::now();
-        Peer { own, their, path, stream: Stream::new(now), partial: Vec::new(), inbox: VecDeque::new(), begun: now, left: None, dead: false }
+        Peer { own, their, path, seal, stream: Stream::new(now), partial: Vec::new(), inbox: VecDeque::new(), begun: now, left: None, dead: false }
     }
 
     fn flush(&mut self, now: Instant, post: &Post) {
-        let (their, path) = (self.their, self.path);
-        self.stream.packets(now, &mut |data| post.send(path, &sealed(their, data)));
+        let (their, path, seal) = (self.their, self.path, &mut self.seal);
+        self.stream.packets(now, &mut |data| post.send(path, &sealed(their, seal, data)));
     }
 
     fn part(&mut self, post: &Post) {
-        let (their, path) = (self.their, self.path);
-        self.stream.farewell(&mut |data| post.send(path, &sealed(their, data)));
+        let (their, path, seal) = (self.their, self.path, &mut self.seal);
+        self.stream.farewell(&mut |data| post.send(path, &sealed(their, seal, data)));
     }
 
     fn hear(&mut self, now: Instant, data: &[u8]) {
@@ -141,12 +150,16 @@ impl Peer {
     }
 }
 
-fn sealed(token: u64, data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(9 + data.len());
-    out.push(DATA);
+fn headed(kind: u8, token: u64, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(9 + body.len());
+    out.push(kind);
     out.extend(token.to_le_bytes());
-    out.extend(data);
+    out.extend(body);
     out
+}
+
+fn sealed(token: u64, seal: &mut Seal, data: &[u8]) -> Vec<u8> {
+    headed(DATA, token, &seal.close(data))
 }
 
 struct Post<'a> {
@@ -163,9 +176,9 @@ impl Post<'_> {
         };
     }
 
-    fn ask(&self, ask: &Ask, cookie: u64) {
+    fn ask(&self, ask: &Ask, desk: &mut Desk) {
         if let Some(server) = self.server {
-            let _ = self.socket.send_to(&ask.encode(cookie), server);
+            let _ = self.socket.send_to(&desk.ask(ask), server);
         }
     }
 }
@@ -175,6 +188,8 @@ struct Greet {
     their: u64,
     name: String,
     since: Instant,
+    seal: Seal,
+    reply: Vec<u8>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -187,14 +202,24 @@ pub enum Online {
 
 struct Shown {
     notice: Notice,
-    cookie: u64,
+    desk: Option<Desk>,
     asked: Option<Instant>,
     misses: u32,
     how: Online,
 }
 
+impl Shown {
+    fn ask(&mut self, post: &Post) {
+        if let Some(desk) = &mut self.desk {
+            post.ask(&Ask::Open(self.notice.clone()), desk);
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
+    key: Option<Key>,
+    hails: Option<(Instant, u32)>,
     peers: Vec<Peer>,
     door: Option<(&'static str, String)>,
     hosted: bool,
@@ -270,7 +295,7 @@ impl State {
             if let Some((pass, inner)) = talk::unwrap(data) {
                 return self.meet(&post, Path::Relay(pass), inner);
             }
-            if let Some(tell) = Tell::decode(data) {
+            if let Some(tell) = self.shown.as_mut().and_then(|s| s.desk.as_mut()).and_then(|d| d.hear(data)) {
                 return self.told(&post, tell);
             }
         }
@@ -289,38 +314,63 @@ impl State {
         match data[0] {
             DATA => {
                 if let Some(n) = self.greets.iter().position(|g| g.own == token) {
+                    let Some((data, _)) = self.greets[n].seal.open(body) else { return };
                     let greet = self.greets.remove(n);
-                    self.peers.push(Peer::new(greet.own, greet.their, path));
+                    let mut peer = Peer::new(greet.own, greet.their, path, greet.seal);
+                    peer.hear(now, &data);
+                    self.peers.push(peer);
                     self.arrivals.push_back((greet.own, greet.name));
-                }
-                if let Some(peer) = self.peers.iter_mut().find(|p| p.own == token) {
-                    peer.path = path;
-                    peer.hear(now, body);
+                } else if let Some(peer) = self.peers.iter_mut().find(|p| p.own == token)
+                    && let Some((data, latest)) = peer.seal.open(body)
+                {
+                    if latest {
+                        peer.path = path;
+                    }
+                    peer.hear(now, &data);
                 }
             }
             KNOCK if data.len() == KNOCK_SIZE => {
-                let Some((version, name)) = &self.door else { return };
-                let own = card(version, name);
+                let (Some((version, _)), Some(key)) = (&self.door, &self.key) else { return };
+                let mut own = card(version, "");
                 let same = body[..8 + VERSION] == own[..8 + VERSION];
-                let known = self.peers.iter().map(|p| (p.own, p.their)).chain(self.greets.iter().map(|g| (g.own, g.their))).find(|k| k.1 == token);
-                let answer = match known {
-                    _ if !same => REFUSED,
-                    None if self.whose(path).is_some_and(|ip| self.barred.contains(&ip)) => BARRED,
-                    Some((own, _)) => own,
-                    None => {
-                        if self.greets.len() >= GREETS {
-                            self.greets.remove(0);
-                        }
-                        let own = meet::random();
-                        self.greets.push(Greet { own, their: token, name: name_on(&body[..CARD]), since: now });
-                        own
-                    }
-                };
-                let mut reply = vec![WELCOME];
-                reply.extend(token.to_le_bytes());
-                reply.extend(answer.to_le_bytes());
+                if same {
+                    own[8 + VERSION..][..32].copy_from_slice(&key.public);
+                }
+                let mut reply = headed(WELCOME, token, &(same as u64).to_le_bytes());
                 reply.extend(own);
                 post.send(path, &reply);
+            }
+            HAIL => {
+                if let Some(greet) = self.greets.iter().find(|g| g.their == token) {
+                    return post.send(path, &greet.reply);
+                }
+                let (Some((version, _)), Some(key)) = (&self.door, &self.key) else { return };
+                if self.peers.iter().any(|p| p.their == token) {
+                    return;
+                }
+                let hails = self.hails.get_or_insert((now, 0));
+                if now - hails.0 > BEAT {
+                    *hails = (now, 0);
+                }
+                hails.1 += 1;
+                if hails.1 > HAILS {
+                    return;
+                }
+                let Some((listening, said)) = seal::listen(key, body).filter(|(_, said)| said.len() == CARD) else { return };
+                let own = match self.whose(path) {
+                    _ if said[..8 + VERSION] != card(version, "")[..8 + VERSION] => REFUSED,
+                    Some(ip) if self.barred.contains(&ip) => BARRED,
+                    _ => meet::random(),
+                };
+                let Some((seal, reply)) = listening.answer(&own.to_le_bytes()) else { return };
+                let reply = headed(HEED, token, &reply);
+                post.send(path, &reply);
+                if own > BARRED {
+                    if self.greets.len() >= GREETS {
+                        self.greets.remove(0);
+                    }
+                    self.greets.push(Greet { own, their: token, name: name_on(&said), since: now, seal, reply });
+                }
             }
             _ => {}
         }
@@ -329,10 +379,15 @@ impl State {
     fn told(&mut self, post: &Post, tell: Tell) {
         let now = Instant::now();
         match tell {
-            Tell::Cookie(cookie) => {
-                if let Some(shown) = self.shown.as_mut().filter(|s| s.cookie != cookie) {
-                    (shown.cookie, shown.asked) = (cookie, Some(now));
-                    post.ask(&Ask::Open(shown.notice.clone()), cookie);
+            Tell::Cookie(_) => {
+                if let Some(shown) = &mut self.shown {
+                    shown.asked = Some(now);
+                    shown.ask(post);
+                }
+            }
+            Tell::Outdated => {
+                if let Some(shown) = &mut self.shown {
+                    shown.how = Online::Refused(TOO_OLD);
                 }
             }
             Tell::Opened(key, how) => {
@@ -394,7 +449,7 @@ impl State {
                 if shown.misses > MISSES {
                     shown.how = Online::Silent;
                 }
-                post.ask(&Ask::Open(shown.notice.clone()), shown.cookie);
+                shown.ask(&post);
             }
         }
     }
@@ -514,29 +569,32 @@ fn name_on(card: &[u8]) -> String {
 
 const KNOCK_SIZE: usize = 1 + 8 + CARD + 8;
 
-fn find_server(address: &str) -> Option<SocketAddrV4> {
+fn find_server(service: &str) -> Option<(SocketAddrV4, Public)> {
+    let mut words = service.split_whitespace();
+    let address = words.next()?;
+    let key = seal::unhex(words.next().or((address == SERVER).then_some(SERVER_KEY))?)?;
     let full = if address.contains(':') { address.to_string() } else { format!("{address}:{}", meet::PORT) };
-    lookup(&full)
+    lookup(&full).map(|at| (at, key))
 }
 
-pub fn newest(server: &str) -> Receiver<String> {
+pub fn newest(server: &str) -> Receiver<Option<String>> {
     let (tell, answer) = channel();
     let address = server.to_string();
     std::thread::spawn(move || ask_newest(&address).map(|version| tell.send(version)));
     answer
 }
 
-fn ask_newest(address: &str) -> Option<String> {
-    let server = find_server(address)?;
+fn ask_newest(address: &str) -> Option<Option<String>> {
+    let (server, key) = find_server(address)?;
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     socket.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-    let (mut cookie, mut data) = (0, [0; 256]);
+    let (mut desk, mut data) = (Desk::new(key), [0; 256]);
     for _ in 0..5 {
-        socket.send_to(&Ask::Newest.encode(cookie), server).ok()?;
+        socket.send_to(&desk.ask(&Ask::Newest), server).ok()?;
         match socket.recv_from(&mut data) {
-            Ok((size, from)) if from == SocketAddr::V4(server) => match Tell::decode(&data[..size]) {
-                Some(Tell::Cookie(new)) => cookie = new,
-                Some(Tell::Newest(version)) => return Some(version),
+            Ok((size, from)) if from == SocketAddr::V4(server) => match desk.hear(&data[..size]) {
+                Some(Tell::Newest(version)) => return Some(Some(version)),
+                Some(Tell::Outdated) => return Some(None),
                 _ => {}
             },
             _ => {}
@@ -573,7 +631,7 @@ impl Door {
                 other => break other.map_err(failed)?,
             }
         };
-        Ok(Door { hub: Hub::start(socket, State { hosted: true, ..State::default() }).map_err(failed)?, stamp, private })
+        Ok(Door { hub: Hub::start(socket, State { hosted: true, key: Some(Key::fresh()), ..State::default() }).map_err(failed)?, stamp, private })
     }
 
     #[cfg(test)]
@@ -632,8 +690,10 @@ impl Door {
     pub fn show(&self, server: &str, version: &str, name: &str, password: &str, listed: bool, people: usize, places: usize) {
         let near = if self.private { Some(Ipv4Addr::LOCALHOST) } else { own_ip() };
         let near = near.zip(self.hub.socket.local_addr().ok()).map(|(ip, own)| SocketAddrV4::new(ip, own.port()));
+        let door = self.hub.state().key.as_ref().map(|k| k.public).unwrap_or_default();
         let notice = Notice {
             key: meet::random(),
+            door,
             games: 0,
             version: version.into(),
             name: meet::tidy(name, LONGEST_LOBBY),
@@ -645,7 +705,7 @@ impl Door {
             near,
         };
         let key = notice.key;
-        self.hub.state().shown = Some(Shown { notice, cookie: 0, asked: None, misses: 0, how: Online::Asking });
+        self.hub.state().shown = Some(Shown { notice, desk: None, asked: None, misses: 0, how: Online::Asking });
         let (hub, server) = (Arc::downgrade(&self.hub), server.to_string());
         std::thread::spawn(move || {
             loop {
@@ -653,8 +713,9 @@ impl Door {
                 let Some(hub) = hub.upgrade() else { return };
                 let mut state = hub.state();
                 let Some(shown) = state.shown.as_mut().filter(|s| s.notice.key == key) else { return };
-                if found.is_some() {
-                    state.server = found;
+                if let Some((at, key)) = found {
+                    shown.desk = Some(Desk::new(key));
+                    state.server = Some(at);
                     return;
                 }
                 shown.how = Online::Silent;
@@ -667,8 +728,8 @@ impl Door {
 
     pub fn hide(&self) {
         let mut state = self.hub.state();
-        if let Some(shown) = state.shown.take() {
-            Post { socket: &self.hub.socket, server: state.server }.ask(&Ask::Close(shown.notice.key), shown.cookie);
+        if let Some(Shown { notice, desk: Some(mut desk), .. }) = state.shown.take() {
+            Post { socket: &self.hub.socket, server: state.server }.ask(&Ask::Close(notice.key), &mut desk);
         }
     }
 
@@ -704,12 +765,12 @@ pub struct Search {
     socket: Option<UdpSocket>,
     asked: Option<Instant>,
     wrote: Option<Instant>,
-    cookie: u64,
     address: String,
     sought: Option<Instant>,
-    looking: Option<Receiver<Option<SocketAddrV4>>>,
-    server: Option<SocketAddrV4>,
+    looking: Option<Receiver<Option<(SocketAddrV4, Public)>>>,
+    server: Option<(SocketAddrV4, Desk)>,
     pub silent: bool,
+    pub outdated: bool,
     misses: u32,
     pub found: Vec<Found>,
 }
@@ -726,7 +787,7 @@ impl Search {
         if let Some(s) = &socket {
             let _ = s.set_broadcast(true);
         }
-        Search { socket, asked: None, wrote: None, cookie: 0, address: server.to_string(), sought: None, looking: None, server: None, silent: false, misses: 0, found: Vec::new() }
+        Search { socket, asked: None, wrote: None, address: server.to_string(), sought: None, looking: None, server: None, silent: false, outdated: false, misses: 0, found: Vec::new() }
     }
 
     pub fn look(&mut self, version: &str) {
@@ -742,7 +803,8 @@ impl Search {
             (self.looking, self.sought) = (Some(answer), Some(Instant::now()));
         }
         if let Some(found) = self.looking.as_ref().and_then(|l| l.try_recv().ok()) {
-            (self.server, self.silent, self.looking) = (found, found.is_none(), None);
+            self.server = found.map(|(at, key)| (at, Desk::new(key)));
+            (self.silent, self.looking) = (found.is_none(), None);
         }
         if self.asked.is_none_or(|a| a.elapsed() > BEAT) {
             self.asked = Some(Instant::now());
@@ -754,12 +816,11 @@ impl Search {
             }
         }
         let list = Ask::List(version.to_string());
-        let post = Post { socket, server: self.server };
-        if self.server.is_some() && self.wrote.is_none_or(|w| w.elapsed() > BEAT * 3) {
+        if let Some((at, desk)) = self.server.as_mut().filter(|_| self.wrote.is_none_or(|w| w.elapsed() > BEAT * 3)) {
             self.wrote = Some(Instant::now());
             self.misses += 1;
             self.silent = self.misses > 2;
-            post.ask(&list, self.cookie);
+            Post { socket, server: Some(*at) }.ask(&list, desk);
         }
         let mut data = [0; 2048];
         for _ in 0..32 {
@@ -768,14 +829,12 @@ impl Search {
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 _ => continue,
             };
-            if self.server == Some(from) {
-                match Tell::decode(&data[..size]) {
-                    Some(Tell::Cookie(cookie)) if cookie != self.cookie => {
-                        self.cookie = cookie;
-                        post.ask(&list, cookie);
-                    }
+            if let Some((_, desk)) = self.server.as_mut().filter(|s| s.0 == from) {
+                match desk.hear(&data[..size]) {
+                    Some(Tell::Cookie(_)) => Post { socket, server: Some(from) }.ask(&list, desk),
+                    Some(Tell::Outdated) => (self.misses, self.silent, self.outdated) = (0, false, true),
                     Some(Tell::List(_, lobbies)) => {
-                        (self.misses, self.silent) = (0, false);
+                        (self.misses, self.silent, self.outdated) = (0, false, false);
                         for l in lobbies.into_iter().filter(|l| !l.name.is_empty() && meet::decent(&l.name)) {
                             let new = Found { address: l.name.clone(), name: l.name, people: l.people, places: l.places, same: l.version == version, started: l.started, far: true, locked: l.locked, stamp: 0, seen: Instant::now() };
                             let room = self.found.len() < MOST_FAR + MOST_FOUND;
@@ -836,10 +895,11 @@ pub fn join(call: Call, version: &'static str, name: &str) -> Receiver<Joined> {
 struct Visit {
     socket: UdpSocket,
     server: Option<SocketAddrV4>,
-    cookie: u64,
+    desk: Option<Desk>,
     knock: Option<Ask>,
     to: Vec<SocketAddrV4>,
     pass: Option<u64>,
+    door: Option<Public>,
 }
 
 impl Visit {
@@ -854,31 +914,36 @@ impl Visit {
         }
     }
 
-    fn ask(&mut self, call: &Call, version: &str) -> Result<(), &'static str> {
-        self.server = find_server(&call.server).filter(|_| !call.server.is_empty());
-        if self.server.is_none() {
-            return Err(UNREACHED);
+    fn wonder(&mut self) {
+        if let (Some(knock), Some(desk)) = (&self.knock, &mut self.desk) {
+            Post { socket: &self.socket, server: self.server }.ask(knock, desk);
         }
+    }
+
+    fn told(&mut self, from: SocketAddrV4, data: &[u8]) -> Option<Tell> {
+        self.desk.as_mut().filter(|_| self.server == Some(from))?.hear(data)
+    }
+
+    fn ask(&mut self, call: &Call, version: &str) -> Result<(), &'static str> {
+        let (server, key) = find_server(&call.server).ok_or(UNREACHED)?;
+        (self.server, self.desk) = (Some(server), Some(Desk::new(key)));
         let near = own_ip().zip(self.socket.local_addr().ok()).map(|(ip, own)| SocketAddrV4::new(ip, own.port()));
         let name = meet::tidy(&call.to, LONGEST_LOBBY);
-        let knock = Ask::Knock { nonce: meet::random(), version: version.into(), name, password: meet::tidy(&call.password, LONGEST_PASSWORD), near };
-        self.knock = Some(knock.clone());
+        self.knock = Some(Ask::Knock { nonce: meet::random(), version: version.into(), name, password: meet::tidy(&call.password, LONGEST_PASSWORD), near });
         let (start, mut asked) = (Instant::now(), None::<Instant>);
         let mut data = [0; 2048];
         while start.elapsed() < PATIENCE / 2 {
             if asked.is_none_or(|a| a.elapsed() > AGAIN * 4) {
                 asked = Some(Instant::now());
-                self.post().ask(&knock, self.cookie);
+                self.wonder();
             }
             let Some((size, from)) = self.hear(&mut data) else { continue };
-            match Tell::decode(&data[..size]).filter(|_| self.server == Some(from)) {
-                Some(Tell::Cookie(cookie)) if cookie != self.cookie => {
-                    self.cookie = cookie;
-                    self.post().ask(&knock, cookie);
-                }
-                Some(Tell::Meet { pass, to, near, .. }) => {
+            match self.told(from, &data[..size]) {
+                Some(Tell::Cookie(_)) => self.wonder(),
+                Some(Tell::Outdated) => return Err(TOO_OLD),
+                Some(Tell::Meet { pass, to, near, door, .. }) => {
                     self.to = [Some(to), near].into_iter().flatten().collect();
-                    self.pass = Some(pass);
+                    (self.pass, self.door) = (Some(pass), Some(door));
                     return Ok(());
                 }
                 Some(Tell::Sorry(_, why)) => return Err(refusal(why)),
@@ -890,48 +955,71 @@ impl Visit {
 
     fn greet(&mut self, version: &str, name: &str) -> Result<Peer, &'static str> {
         let own = meet::random();
-        let mut hello = vec![KNOCK];
-        hello.extend(own.to_le_bytes());
-        hello.extend(card(version, name));
-        hello.resize(KNOCK_SIZE, 0);
+        let hail = |door: &Public| seal::call(door, &card(version, name)).map(|(calling, hello)| (calling, headed(HAIL, own, &hello)));
+        let mut calling = self.door.as_ref().and_then(hail);
+        let mut knock = headed(KNOCK, own, &card(version, ""));
+        knock.resize(KNOCK_SIZE, 0);
         let (start, mut asked, mut again) = (Instant::now(), None::<Instant>, Instant::now());
         let mut data = [0; 2048];
         while start.elapsed() < PATIENCE {
             if asked.is_none_or(|a| a.elapsed() > AGAIN) {
                 asked = Some(Instant::now());
+                let hello = calling.as_ref().map_or(&knock, |c| &c.1);
                 let post = self.post();
-                self.to.iter().for_each(|to| post.send(Path::Straight(*to), &hello));
+                self.to.iter().for_each(|to| post.send(Path::Straight(*to), hello));
                 if let Some(pass) = self.pass.filter(|_| start.elapsed() > STRAIGHT) {
-                    post.send(Path::Relay(pass), &hello);
+                    post.send(Path::Relay(pass), hello);
                 }
             }
-            if let Some(knock) = self.knock.as_ref().filter(|_| again.elapsed() > BEAT) {
+            if again.elapsed() > BEAT {
                 again = Instant::now();
-                self.post().ask(knock, self.cookie);
+                self.wonder();
             }
             let Some((size, from)) = self.hear(&mut data) else { continue };
             let (path, inner) = match talk::unwrap(&data[..size]).filter(|_| self.server == Some(from)) {
                 Some((pass, inner)) => (Path::Relay(pass), inner),
                 None => (Path::Straight(from), &data[..size]),
             };
-            if let Some(Tell::Cookie(cookie)) = Tell::decode(inner).filter(|_| self.server == Some(from)) {
-                self.cookie = cookie;
-            }
-            if inner.len() != KNOCK_SIZE || inner[0] != WELCOME || inner[1..9] != own.to_le_bytes() {
+            self.told(from, inner);
+            if inner.len() < 9 || inner[1..9] != own.to_le_bytes() {
                 continue;
             }
-            let their = u64::from_le_bytes(inner[9..17].try_into().unwrap());
-            let wanted = card(version, "");
-            if inner[17..17 + 8 + VERSION] != wanted[..8 + VERSION] || their == REFUSED {
-                return Err(SAME_VERSION);
+            if calling.is_none() && inner.len() == KNOCK_SIZE && inner[0] == WELCOME {
+                let theirs = &inner[17..];
+                if theirs[..8 + VERSION] != card(version, "")[..8 + VERSION] {
+                    return Err(differs(&theirs[8..8 + VERSION], version));
+                }
+                calling = theirs[8 + VERSION..].first_chunk::<32>().and_then(hail);
+                (asked, self.to) = (None, vec![from]);
+            } else if inner[0] == HEED
+                && let Some(answer) = calling.as_mut().and_then(|c| c.0.hear(&inner[9..]))
+            {
+                let their = answer.try_into().map(u64::from_le_bytes).map_err(|_| LOST)?;
+                match their {
+                    REFUSED => return Err(SAME_VERSION),
+                    BARRED => return Err(sorry(REMOVED)),
+                    _ => {}
+                }
+                let seal = calling.and_then(|c| c.0.seal()).ok_or(LOST)?;
+                return Ok(Peer::new(own, their, path, seal));
             }
-            if their == BARRED {
-                return Err(sorry(REMOVED));
-            }
-            return Ok(Peer::new(own, their, path));
         }
         Err(if self.pass.is_some() { "Your friend's game didn't answer. Try again" } else { "No game found at that address" })
     }
+}
+
+fn differs(theirs: &[u8], own: &str) -> &'static str {
+    let theirs = String::from_utf8_lossy(theirs);
+    let theirs = theirs.trim_end_matches('\0');
+    match (meet::newer(theirs, own), meet::newer(own, theirs)) {
+        (true, _) => BEHIND,
+        (_, true) => AHEAD_OF,
+        _ => SAME_VERSION,
+    }
+}
+
+pub fn outdated(why: &str) -> bool {
+    [SAME_VERSION, TOO_OLD, BEHIND].contains(&why)
 }
 
 fn typed_address(text: &str) -> Option<SocketAddrV4> {
@@ -942,7 +1030,7 @@ pub fn enter(call: &Call, version: &str, name: &str) -> Joined {
     let to = call.to.trim();
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|_| LOST)?;
     socket.set_read_timeout(Some(Duration::from_millis(20))).map_err(|_| LOST)?;
-    let mut visit = Visit { socket, server: None, cookie: 0, knock: None, to: Vec::new(), pass: None };
+    let mut visit = Visit { socket, server: None, desk: None, knock: None, to: Vec::new(), pass: None, door: None };
     match typed_address(to) {
         Some(at) => visit.to.push(at),
         None => {
@@ -950,7 +1038,7 @@ pub fn enter(call: &Call, version: &str, name: &str) -> Joined {
                 let site = !to.contains(' ') && (to.contains('.') || to.contains(':'));
                 let full = if to.contains(':') { to.to_string() } else { format!("{to}:{PORT}") };
                 visit.to.push(site.then_some(full).and_then(|f| lookup(&f)).ok_or(why)?);
-                (visit.knock, visit.pass) = (None, None);
+                (visit.knock, visit.pass, visit.door) = (None, None, None);
             }
         }
     }
@@ -1011,27 +1099,31 @@ pub mod tests {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         socket.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
         let (stop, wall) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-        let at = socket.local_addr().unwrap().to_string();
+        let key = Key::fresh();
+        let at = format!("{} {}", socket.local_addr().unwrap(), seal::hex(&key.public));
         let (end, behind) = (stop.clone(), wall.clone());
         std::thread::spawn(move || {
-            let mut server = Server::new(Limits::default(), Instant::now());
+            let mut server = Server::new(Limits::default(), key, Instant::now());
             server.newest = "9.9.9".into();
             let (mut data, mut out) = ([0; 2048], Vec::new());
             while !end.load(Ordering::Relaxed) {
                 let Ok((size, SocketAddr::V4(from))) = socket.recv_from(&mut data) else { continue };
+                server.limits.direct = !behind.load(Ordering::Relaxed);
                 server.hear(Instant::now(), from, &data[..size], &mut out);
                 for (to, message) in out.drain(..) {
-                    let nowhere = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9);
-                    let message = match Tell::decode(&message) {
-                        Some(Tell::Meet { nonce, pass, .. }) if behind.load(Ordering::Relaxed) => Tell::Meet { nonce, pass, to: nowhere, near: None }.encode(),
-                        Some(Tell::Guest { pass, .. }) if behind.load(Ordering::Relaxed) => Tell::Guest { pass, to: nowhere, near: None }.encode(),
-                        _ => message,
-                    };
                     let _ = socket.send_to(&message, to);
                 }
             }
         });
         Middle { at, stop, wall }
+    }
+
+    fn seals() -> (Seal, Seal) {
+        let key = Key::fresh();
+        let (mut calling, hello) = seal::call(&key.public, b"").unwrap();
+        let (seal, reply) = seal::listen(&key, &hello).unwrap().0.answer(b"").unwrap();
+        calling.hear(&reply).unwrap();
+        (calling.seal().unwrap(), seal)
     }
 
     fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -1069,7 +1161,7 @@ pub mod tests {
     #[test]
     fn the_newest_version_is_told() {
         let middle = middle();
-        assert_eq!(newest(&middle.at).recv_timeout(Duration::from_secs(8)).as_deref(), Ok("9.9.9"));
+        assert_eq!(newest(&middle.at).recv_timeout(Duration::from_secs(8)), Ok(Some("9.9.9".into())));
     }
 
     #[test]
@@ -1110,14 +1202,15 @@ pub mod tests {
             assert!(door.knock("1.0", "Host").is_none());
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(guest.join().unwrap().unwrap().contains("same version"));
+        assert_eq!(guest.join().unwrap().as_deref(), Some(AHEAD_OF));
+        assert_eq!([("1.2", "1.1"), ("1.1+a", "1.1+b"), ("junk", "1.1")].map(|(theirs, own)| differs(theirs.as_bytes(), own)), [BEHIND, SAME_VERSION, SAME_VERSION]);
     }
 
     #[test]
     fn hosting_again_straight_away_works() {
         let door = Door::at(0, 1, true).unwrap();
         let port = door.port();
-        door.hub.state().peers.push(Peer::new(1, 2, Path::Straight(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9))));
+        door.hub.state().peers.push(Peer::new(1, 2, Path::Straight(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9)), seals().0));
         let line = Line::new(door.hub.clone(), 1);
         line.send(&Message::Ping(1));
         drop((door, line));
@@ -1133,18 +1226,60 @@ pub mod tests {
         door.knock("1.0", "Host");
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         let to = ("127.0.0.1", door.port());
+        let key = door.hub.state().key.as_ref().unwrap().public;
         for n in 0..200u64 {
-            let mut hello = vec![KNOCK];
-            hello.extend(n.to_le_bytes());
-            hello.extend(card("1.0", "Sam"));
-            hello.resize(KNOCK_SIZE, 0);
+            if n % 50 == 0 {
+                door.hub.state().hails = None;
+            }
+            let hello = headed(HAIL, n, &seal::call(&key, &card("1.0", "Sam")).unwrap().1);
             socket.send_to(&hello, to).unwrap();
             socket.send_to(&hello[..(n as usize * 7) % hello.len()], to).unwrap();
-            socket.send_to(&sealed(n, &[1; 30]), to).unwrap();
+            socket.send_to(&sealed(n, &mut seals().0, &[1; 30]), to).unwrap();
             std::thread::sleep(Duration::from_micros(200));
         }
         until("greeted", || door.hub.state().greets.len() == GREETS);
         assert!(door.knock("1.0", "Host").is_none() && door.hub.state().peers.is_empty());
+    }
+
+    #[test]
+    fn a_battle_can_not_be_taken_over_from_outside() {
+        let (mut guest, host) = seals();
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let [home, away] = [5, 6].map(|n| Path::Straight(SocketAddrV4::new(Ipv4Addr::LOCALHOST, n)));
+        let post = Post { socket: &socket, server: None };
+        let mut state = State { peers: vec![Peer::new(1, 2, home, host)], ..State::default() };
+        let first = sealed(1, &mut guest, b"");
+        let second = sealed(1, &mut guest, b"");
+        state.meet(&post, away, &sealed(1, &mut seals().0, b""));
+        assert_eq!(state.peers[0].path, home);
+        state.meet(&post, home, &second);
+        state.meet(&post, away, &second);
+        state.meet(&post, away, &first);
+        assert_eq!(state.peers[0].path, home);
+        state.meet(&post, away, &sealed(1, &mut guest, b""));
+        assert_eq!(state.peers[0].path, away);
+    }
+
+    #[test]
+    fn a_game_too_old_for_the_service_is_told() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let at = format!("{} {}", socket.local_addr().unwrap(), seal::hex(&Key::fresh().public));
+        std::thread::spawn(move || {
+            let mut data = [0; 2048];
+            while let Ok((_, from)) = socket.recv_from(&mut data) {
+                let _ = socket.send_to(talk::OUTDATED, from);
+            }
+        });
+        assert_eq!(newest(&at).recv_timeout(Duration::from_secs(8)), Ok(None));
+        assert_eq!(enter(&Call { to: "Friday".into(), server: at.clone(), ..Call::default() }, "1.0", "Sam").err().as_deref(), Some(TOO_OLD));
+        let door = Door::at(0, 1, true).unwrap();
+        door.show(&at, "1.0", "Friday", "", true, 1, 2);
+        until("told", || door.online() == Some(Online::Refused(TOO_OLD)));
+        let mut search = Search::new(&at);
+        until("told in the list", || {
+            search.look_at("1.0", 9);
+            search.outdated && !search.silent
+        });
     }
 
     #[test]

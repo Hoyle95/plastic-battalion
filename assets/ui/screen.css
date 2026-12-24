@@ -216,10 +216,12 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .call .message { height: 18px; }
 .call .lamp { margin: 0 4px 0 2px; }
 .row .wide { width: 130px; height: 30px; }
+.row .newest { width: 230px; }
 #create { width: 660px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 10px; }
 #create .message { height: 18px; }
 .window .line { display: flex; align-items: center; gap: 10px; height: 34px; }
 .window .line > .part { width: 150px; }
+.window .line > .wide { width: 230px; height: 30px; }
 .window .line > input { flex-grow: 1; height: 32px; font-size: 16px; }
 .spot { position: absolute; width: 104px; height: 26px; padding: 0 7px; gap: 7px; justify-content: start; font-size: 13px; }
 .spot:active { padding: 0 7px; }

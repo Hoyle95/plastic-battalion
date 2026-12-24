@@ -17,11 +17,13 @@ Then, in the game's folder:
 
 The small program that introduces players to each other is here too. It needs one open UDP port, 24681, and keeps everything in memory only.
 
-    cargo run --release -p meet
+    cargo run --release -p meet -- --key service.key
+
+The first start makes the key file. Keep that file private: anyone who has it can pretend to be your service. The program then prints a line starting `Key:`, which is the half you share. Without `--key` it makes a new key every time it starts.
 
 Add `--port` for another port, or `--no-relay` so it only makes introductions. Everyone who wants to use it adds this line to `settings.txt`, in the same folder as `keys.txt`:
 
-    server = your.address.example
+    server = your.address.example the-key-it-printed
 
 The names it refuses are in `crates/meet/blocked-names.txt`.
 

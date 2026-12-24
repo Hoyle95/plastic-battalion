@@ -2,7 +2,7 @@ use crate::colors::{COLORS, Colors, NAMES, TITLES};
 use crate::keys::Keys;
 use crate::link::Said;
 use crate::mods::Mods;
-use crate::net::{Call, Found, Online};
+use crate::net::{self, Call, Found, Online};
 use crate::panel::Screen;
 use crate::table::{Ask, FRIEND, HOST, LOBBY, LONGEST_CHAT, NORMAL, PLACES, Table, tidy};
 use crate::window::{Input, copy};
@@ -59,6 +59,7 @@ pub struct Menu {
     pub side: usize,
     pub found: Vec<Found>,
     pub silent: bool,
+    pub outdated: bool,
     pub draft: String,
     pub lobby: String,
     pub password: String,
@@ -104,6 +105,7 @@ impl Menu {
             side: 0,
             found: Vec::new(),
             silent: false,
+            outdated: false,
             draft: String::new(),
             lobby: String::new(),
             password: String::new(),
@@ -554,6 +556,14 @@ impl Menu {
         }
         values.flag("found", !self.found.is_empty());
         values.flag("silent.online", self.silent);
+        let told = net::outdated(&self.message);
+        let odd = self.found.iter().any(|f| !f.same);
+        values.flag("old", self.outdated || told || odd);
+        values.set("old.says", format_args!("{}", match (told, self.outdated) {
+            (true, _) => "The newest version is on our download page",
+            (_, true) => net::TOO_OLD,
+            _ => "Version mismatch? You both need the newest version of the game",
+        }));
         values.set("lobby.plastic", format_args!("{}", table.plastic));
         values.set("lobby.most", format_args!("{}", table.most));
         let mut list = |list: &str, chosen: usize, names: &mut dyn Iterator<Item = String>| {
@@ -602,6 +612,7 @@ impl Menu {
         values.set("friend.address", format_args!("{}", self.address));
         let refused = matches!(self.online, Some(Online::Refused(_)));
         let shown = self.online.is_some() && !refused;
+        values.flag("old.host", self.online == Some(Online::Refused(net::TOO_OLD)));
         values.set("lobby.name", format_args!("{}", self.lobby));
         values.set("lobby.password", format_args!("{}", self.password));
         values.flag("lobby.offline", host && self.shared && !shown);

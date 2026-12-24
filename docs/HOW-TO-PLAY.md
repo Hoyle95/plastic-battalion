@@ -76,12 +76,16 @@ The map sets how many can play. The table has four places, and everyone else wat
 
 **Keeping it private:** give your lobby a password when you create it. It stays in the list, but people online need the password to join. The names of online lobbies, and how many people are in them, also show on the public page at https://play.plasticbattalion.com. Players' names don't. The page also counts how many online battles were finished each day, and nothing about who played. Games on your own network don't show or count.
 
+**Different versions:** if yours is too old, the game says so and shows a **Get the newest version** button.
+
+**Encryption:** everything sent online is encrypted. When a battle goes through our service, the service can't read it. Joining by network address, or on your own network, is encrypted too, but the game can't prove that the computer answering is your friend's.
+
 **Names:** offensive names are blocked, for players and lobbies.
 
 **How it connects:** our small online service introduces your computers, then they talk to each other directly. If a router blocks that, the battle goes through the service instead. It keeps lobby names and addresses only while they are needed, and never saves them.
 
 > [!WARNING]
-> Only play with people you trust. The game connects you directly, so you can see each other's internet address. Nothing you send is encrypted, so don't use a lobby password you use anywhere else.
+> Only play with people you trust. The game connects you directly, so you can see each other's internet address. Our online service has to see your lobby's password to check it, so don't use one you use anywhere else.
 
 ## Controls
 

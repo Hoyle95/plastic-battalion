@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-const FILES: [&str; 11] = ["src/battle.rs", "src/link.rs", "src/net.rs", "src/scene.rs", "src/stream.rs", "src/table.rs", "src/wire.rs", "crates/meet/src/lib.rs", "crates/meet/src/talk.rs", "crates/meet/src/words.rs", "crates/meet/blocked-names.txt"];
+const FILES: [&str; 12] = ["src/battle.rs", "src/link.rs", "src/net.rs", "src/scene.rs", "src/stream.rs", "src/table.rs", "src/wire.rs", "crates/meet/src/lib.rs", "crates/meet/src/seal.rs", "crates/meet/src/talk.rs", "crates/meet/src/words.rs", "crates/meet/blocked-names.txt"];
 
 fn gather(folder: &Path, all: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {

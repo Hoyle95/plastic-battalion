@@ -1,7 +1,9 @@
+use crate::seal::{self, Public};
 use crate::{LONGEST_LOBBY, LONGEST_PASSWORD, LONGEST_VERSION, tidy};
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-pub const MARK: &[u8; 4] = b"PBM1";
+pub const MARK: &[u8; 4] = b"PBM2";
+pub const OUTDATED: &[u8; 4] = b"PBM!";
 pub const RELAY: u8 = 0xD6;
 pub const RELAY_HEAD: usize = 9;
 pub const LARGEST: usize = 1200;
@@ -29,6 +31,7 @@ pub struct Notice {
     pub people: u8,
     pub places: u8,
     pub near: Option<SocketAddrV4>,
+    pub door: Public,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -53,9 +56,10 @@ pub struct Listed {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Tell {
     Cookie(u64),
+    Outdated,
     Opened(u64, u8),
     List(u8, Vec<Listed>),
-    Meet { nonce: u64, pass: u64, to: SocketAddrV4, near: Option<SocketAddrV4> },
+    Meet { nonce: u64, pass: u64, to: SocketAddrV4, near: Option<SocketAddrV4>, door: Public },
     Sorry(u64, u8),
     Guest { pass: u64, to: SocketAddrV4, near: Option<SocketAddrV4> },
     Newest(String),
@@ -114,14 +118,8 @@ fn near(out: &mut Vec<u8>, at: Option<SocketAddrV4>) {
     place(out, at.unwrap_or(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)));
 }
 
-fn start(kind: u8) -> Vec<u8> {
-    let mut out = MARK.to_vec();
-    out.push(kind);
-    out
-}
-
 impl Ask {
-    pub fn encode(&self, cookie: u64) -> Vec<u8> {
+    pub fn encode(&self) -> Vec<u8> {
         let kind = match self {
             Ask::Open(_) => 1,
             Ask::Close(_) => 2,
@@ -129,8 +127,7 @@ impl Ask {
             Ask::Knock { .. } => 4,
             Ask::Newest => 5,
         };
-        let mut out = start(kind);
-        out.extend(cookie.to_le_bytes());
+        let mut out = vec![kind];
         match self {
             Ask::Open(n) => {
                 out.extend(n.key.to_le_bytes());
@@ -139,6 +136,7 @@ impl Ask {
                 text(&mut out, &n.password, LONGEST_PASSWORD);
                 out.extend([n.listed as u8 | (n.started as u8) << 1 | n.games << 2, n.people, n.places]);
                 near(&mut out, n.near);
+                out.extend(n.door);
             }
             Ask::Close(key) => out.extend(key.to_le_bytes()),
             Ask::List(version) => text(&mut out, version, LONGEST_VERSION),
@@ -154,16 +152,14 @@ impl Ask {
         out
     }
 
-    pub fn decode(data: &[u8]) -> Option<(Ask, u64)> {
-        let mut r = Reader(data.strip_prefix(MARK)?);
-        let kind = r.byte()?;
-        let cookie = r.long()?;
-        let ask = match kind {
+    pub fn decode(data: &[u8]) -> Option<Ask> {
+        let mut r = Reader(data);
+        let ask = match r.byte()? {
             1 => {
                 let key = r.long()?;
                 let [version, name, password] = [r.text(LONGEST_VERSION)?, r.text(LONGEST_LOBBY)?, r.text(LONGEST_PASSWORD)?];
                 let [flags, people, places] = r.take()?;
-                Ask::Open(Notice { key, games: flags >> 2, version, name, password, listed: flags & 1 == 1, started: flags & 2 == 2, people, places, near: r.near()? })
+                Ask::Open(Notice { key, games: flags >> 2, version, name, password, listed: flags & 1 == 1, started: flags & 2 == 2, people, places, near: r.near()?, door: r.take()? })
             }
             2 => Ask::Close(r.long()?),
             3 => Ask::List(r.text(LONGEST_VERSION)?),
@@ -171,26 +167,23 @@ impl Ask {
             5 => Ask::Newest,
             _ => return None,
         };
-        r.0.is_empty().then_some((ask, cookie))
+        r.0.is_empty().then_some(ask)
     }
 }
 
 impl Tell {
     pub fn encode(&self) -> Vec<u8> {
         match self {
-            Tell::Cookie(cookie) => {
-                let mut out = start(65);
-                out.extend(cookie.to_le_bytes());
-                out
-            }
+            Tell::Cookie(cookie) => seal::cookie(*cookie),
+            Tell::Outdated => OUTDATED.to_vec(),
             Tell::Opened(key, how) => {
-                let mut out = start(66);
+                let mut out = vec![66];
                 out.extend(key.to_le_bytes());
                 out.push(*how);
                 out
             }
             Tell::List(page, lobbies) => {
-                let mut out = start(71);
+                let mut out = vec![71];
                 out.extend([*page, lobbies.len() as u8]);
                 for l in lobbies {
                     text(&mut out, &l.name, LONGEST_LOBBY);
@@ -199,29 +192,30 @@ impl Tell {
                 }
                 out
             }
-            Tell::Meet { nonce, pass, to, near: at } => {
-                let mut out = start(68);
+            Tell::Meet { nonce, pass, to, near: at, door } => {
+                let mut out = vec![68];
                 out.extend(nonce.to_le_bytes());
                 out.extend(pass.to_le_bytes());
                 place(&mut out, *to);
                 near(&mut out, *at);
+                out.extend(door);
                 out
             }
             Tell::Sorry(nonce, why) => {
-                let mut out = start(69);
+                let mut out = vec![69];
                 out.extend(nonce.to_le_bytes());
                 out.push(*why);
                 out
             }
             Tell::Guest { pass, to, near: at } => {
-                let mut out = start(70);
+                let mut out = vec![70];
                 out.extend(pass.to_le_bytes());
                 place(&mut out, *to);
                 near(&mut out, *at);
                 out
             }
             Tell::Newest(version) => {
-                let mut out = start(72);
+                let mut out = vec![72];
                 text(&mut out, version, LONGEST_VERSION);
                 out
             }
@@ -229,9 +223,8 @@ impl Tell {
     }
 
     pub fn decode(data: &[u8]) -> Option<Tell> {
-        let mut r = Reader(data.strip_prefix(MARK)?);
+        let mut r = Reader(data);
         let tell = match r.byte()? {
-            65 => Tell::Cookie(r.long()?),
             66 => Tell::Opened(r.long()?, r.byte()?),
             71 => {
                 let [page, count] = r.take()?;
@@ -244,7 +237,7 @@ impl Tell {
                 }
                 Tell::List(page, lobbies)
             }
-            68 => Tell::Meet { nonce: r.long()?, pass: r.long()?, to: r.place()?, near: r.near()? },
+            68 => Tell::Meet { nonce: r.long()?, pass: r.long()?, to: r.place()?, near: r.near()?, door: r.take()? },
             69 => Tell::Sorry(r.long()?, r.byte()?),
             70 => Tell::Guest { pass: r.long()?, to: r.place()?, near: r.near()? },
             72 => Tell::Newest(r.text(LONGEST_VERSION)?),
@@ -277,7 +270,7 @@ mod tests {
 
     #[test]
     fn messages_survive_the_trip() {
-        let notice = Notice { key: 7, games: 63, version: "1.0".into(), name: "Zoë's table".into(), password: "x".into(), listed: true, started: false, people: 1, places: 3, near: Some(at(1)) };
+        let notice = Notice { key: 7, games: 63, version: "1.0".into(), name: "Zoë's table".into(), password: "x".into(), listed: true, started: false, people: 1, places: 3, near: Some(at(1)), door: [7; 32] };
         let asks = [
             Ask::Open(notice.clone()),
             Ask::Open(Notice { near: None, listed: false, started: true, ..notice }),
@@ -287,17 +280,16 @@ mod tests {
             Ask::Newest,
         ];
         let tells = [
-            Tell::Cookie(5),
             Tell::Opened(7, TAKEN),
             Tell::List(2, vec![Listed { name: "Zoë".into(), version: "1.0+ab".into(), locked: true, started: true, people: 1, places: 4 }; 3]),
-            Tell::Meet { nonce: 1, pass: 2, to: at(3), near: None },
+            Tell::Meet { nonce: 1, pass: 2, to: at(3), near: None, door: [9; 32] },
             Tell::Sorry(4, LOCKED),
             Tell::Guest { pass: 8, to: at(4), near: Some(at(5)) },
             Tell::Newest("1.0-beta".into()),
         ];
         for ask in asks {
-            let data = ask.encode(77);
-            assert_eq!(Ask::decode(&data), Some((ask, 77)));
+            let data = ask.encode();
+            assert_eq!(Ask::decode(&data), Some(ask));
             (0..data.len()).for_each(|n| assert!(Ask::decode(&data[..n]).is_none()));
         }
         for tell in tells {

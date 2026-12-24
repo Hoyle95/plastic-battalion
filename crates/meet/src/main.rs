@@ -1,7 +1,8 @@
 use meet::{LONGEST_VERSION, PORT};
+use meet::seal::{Key, hex};
 use meet::tally::Tally;
 use meet::server::{Limits, Server, numbered};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -24,6 +25,21 @@ fn newest(path: &Path) -> String {
     if text.len() <= LONGEST_VERSION && numbered(&text) { text } else { String::new() }
 }
 
+fn unlock(path: &Path) -> std::io::Result<Key> {
+    match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            let key = Key::fresh();
+            let mut how = std::fs::OpenOptions::new();
+            how.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
+            how.open(path)?.write_all(key.write().as_bytes())?;
+            Ok(key)
+        }
+        text => Key::read(&text?).ok_or_else(|| std::io::Error::new(ErrorKind::InvalidData, "the key file is damaged")),
+    }
+}
+
 fn recall(path: &Path) -> std::io::Result<Tally> {
     let text = match std::fs::read_to_string(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Tally::default()),
@@ -37,25 +53,28 @@ fn recall(path: &Path) -> std::io::Result<Tally> {
 }
 
 fn main() -> std::io::Result<()> {
-    let (mut port, mut limits, mut board, mut games, mut latest) = (PORT, Limits::default(), None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
+    let (mut port, mut limits, mut board, mut games, mut latest, mut lock) = (PORT, Limits::default(), None::<PathBuf>, None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--port" => port = args.next().and_then(|v| v.parse().ok()).unwrap_or(PORT),
             "--no-relay" => limits.relay = false,
             "--board" => board = args.next().map(PathBuf::from),
+            "--key" => lock = args.next().map(PathBuf::from),
             "--newest" => latest = args.next().map(PathBuf::from),
             "--games" => games = args.next().map(PathBuf::from),
             _ => {
-                println!("Usage: meeting-server [--port {PORT}] [--no-relay] [--board FILE] [--games FILE] [--newest FILE]");
+                println!("Usage: meeting-server [--port {PORT}] [--no-relay] [--key FILE] [--board FILE] [--games FILE] [--newest FILE]");
                 return Ok(());
             }
         }
     }
+    let key = lock.as_deref().map_or_else(|| Ok(Key::fresh()), unlock)?;
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
     socket.set_read_timeout(Some(Duration::from_secs(1)))?;
     println!("Listening on UDP port {}, relay {}", socket.local_addr()?.port(), if limits.relay { "on" } else { "off" });
-    let mut server = Server::new(limits, Instant::now());
+    println!("Key: {}", hex(&key.public));
+    let mut server = Server::new(limits, key, Instant::now());
     server.newest = latest.as_deref().map(newest).unwrap_or_default();
     let (mut swept, mut told, mut last) = (Instant::now(), Instant::now(), server.count());
     let mut tally = Tally::default();
