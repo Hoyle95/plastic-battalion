@@ -4,8 +4,15 @@ What changed in each version of Plastic Battalion, newest first.
 
 ## Next version (not released yet)
 
+### Added
+
+- **Open the game folder**, in Settings: your screenshots, benchmark results and the log are there.
+
 ### Changed
 
+- Every online lobby is in the list, always. To keep one private, give it a password.
+- Only the latest release can play online. Any other version is asked to download it. Playing on your own network still works with any version, as long as everyone has the same one.
+- Join a game is simpler: click a lobby to join it, and lobbies with a password have a padlock, and the password box only appears when you pick one. The box for typing a name or network address is gone.
 - Much faster on computers without a gaming graphics card. On built-in graphics, big battles run nearly three times as fast as before on Low, twice as fast on Medium, and over one and a half times as fast on High. Gaming graphics cards gain about a fifth in big battles.
 - Low and Medium use lighter models for soldiers sooner, and Low smooths edges less. Buildings, vehicles and bricks keep their detail.
 - Screenshots save about four times faster.

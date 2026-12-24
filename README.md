@@ -28,13 +28,18 @@ Play against the computer, or with up to three friends, on your own network or o
 
 You need a graphics card with Vulkan 1.3 and an up to date driver.
 
-## Help test it
+## Feedback wanted
 
-Choose **Benchmark** in the menu, then **Run it** (about 25 seconds), and **[tell us how it went](https://github.com/Hoyle95/plastic-battalion/issues)**, good or bad. Include:
+All feedback is welcome: ideas, frustrations, bugs, or what you enjoyed. **[Open an issue](https://github.com/Hoyle95/plastic-battalion/issues)** or **[join our Discord](https://discord.gg/MxaGPbFKxK)** and tell us.
 
-- `plastic-battalion-benchmark.txt`, saved next to the game
-- a screenshot (**F2**) with the stats showing (**F3**), if something looks wrong or runs slowly
-- `plastic-battalion-log.txt`, also next to the game, if it crashed or won't start. If you have started it again since, send `plastic-battalion-log-before.txt`
+**Something went wrong?** Tell us what happened, and upload these from the game's folder:
+
+- `plastic-battalion-log.txt`. If you have started the game again since, send `plastic-battalion-log-before.txt` instead
+- a screenshot, if something looks wrong. Press **F2** in the game, then look in `screenshots`
+
+**Running slowly?** Choose **Benchmark** in the menu, then **Run it** (about 25 seconds), and send `plastic-battalion-benchmark.txt` from the same folder.
+
+**Where is the game's folder?** On Windows, paste `%LOCALAPPDATA%\Programs\Plastic Battalion` into File Explorer's address bar and press Enter. On Linux, it's the folder you unpacked.
 
 The log has no names, folders, chat or network addresses in it.
 

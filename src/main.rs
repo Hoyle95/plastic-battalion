@@ -248,7 +248,7 @@ fn run() -> Result<(), String> {
     let mut settings = settings::Settings::default();
     let mut notice = (problems.iter().take(8).cloned().collect::<Vec<_>>().join("\n"), if problems.is_empty() { 0.0f32 } else { 20.0 });
     if broke {
-        notice = (format!("The game didn't close properly last time.\nIf it crashed, please send us {}. It is next to the game", log::BEFORE), 20.0);
+        notice = (format!("The game didn't close properly last time.\nIf it crashed, please send us {}.\nTo find it: Settings, Open the game folder", log::BEFORE), 20.0);
     }
     let mut lobby = Lobby::Idle;
     let mut search: Option<net::Search> = None;
@@ -258,12 +258,11 @@ fn run() -> Result<(), String> {
     let mut news = menu.open().then(|| net::newest(&menu.server));
     if let Some(private) = o.host {
         menu.invite();
-        menu.address = net::own_address();
         lobby = Lobby::Open(link::Link::host(net::Door::new(battle::SEED ^ std::process::id() as u64, private)?, &menu.table, BUILD));
     }
     if let (Some(name), Lobby::Open(link)) = (&o.lobby, &lobby) {
         (menu.lobby, menu.password) = (name.clone(), o.password.clone().unwrap_or_default());
-        link.show(&menu.server, name, &menu.password, true);
+        link.show(&menu.server, name, &menu.password);
     }
     if let Some(to) = &o.join {
         (menu.page, menu.waiting) = (Page::Join, true);
@@ -402,13 +401,12 @@ fn run() -> Result<(), String> {
         }
         match &choice {
             Some(Choice::Host) => {
-                menu.address = net::own_address();
                 match net::Door::new(battle::SEED ^ started.elapsed().as_nanos() as u64 ^ std::process::id() as u64, false) {
                     Ok(door) => {
                         let link = link::Link::host(door, &menu.table, BUILD);
                         if menu.reach == 0 {
                             log::note("Lobby goes online");
-                            link.show(&menu.server, &menu.lobby, &menu.password, true);
+                            link.show(&menu.server, &menu.lobby, &menu.password);
                         }
                         lobby = Lobby::Open(link);
                     }
@@ -428,7 +426,7 @@ fn run() -> Result<(), String> {
                 if let Lobby::Open(link) = &lobby {
                     log::note(if *on { "Lobby goes online" } else { "Lobby goes offline" });
                     match link.door() {
-                        Some(_) if *on => link.show(&menu.server, &menu.lobby, &menu.password, true),
+                        Some(_) if *on => link.show(&menu.server, &menu.lobby, &menu.password),
                         Some(door) => door.hide(),
                         None => {}
                     }
@@ -693,7 +691,7 @@ fn run() -> Result<(), String> {
             menu.message.clear();
             if finished {
                 menu.message = match std::fs::write(log::beside(benchmark::FILE).unwrap_or(benchmark::FILE.into()), &run.report) {
-                    Ok(()) => format!("Saved as {}, next to the game", benchmark::FILE),
+                    Ok(()) => format!("Saved as {}. To find it: Settings, Open the game folder", benchmark::FILE),
                     Err(e) => format!("Could not be saved: {e}"),
                 };
                 menu.report = run.report;
@@ -831,7 +829,7 @@ fn run() -> Result<(), String> {
             values.set(button, format_args!("{}", if on { "Mute" } else { "Muted" }));
         }
         values.flag("update", !newest.is_empty() || menu.outdated);
-        values.set("update.text", format_args!("{}{}", if newest.is_empty() { "Update the game to play online" } else { "New version available: " }, meet::release(&newest)));
+        values.set("update.text", format_args!("{}{}", if newest.is_empty() { "Download the latest release to play online" } else { "New version available: " }, meet::release(&newest)));
         values.set("update.version", format_args!("{}", meet::release(&newest)));
         values.rows("graphics", LOOKS.len());
         for (n, name) in LOOKS.iter().enumerate() {

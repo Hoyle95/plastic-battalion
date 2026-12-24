@@ -53,7 +53,7 @@ pub struct Menu {
     pub pause: &'static str,
     pub waiting: bool,
     pub message: String,
-    pub address: String,
+    wanted: Option<String>,
     pub report: String,
     pub table: Table,
     pub side: usize,
@@ -73,7 +73,7 @@ pub struct Menu {
     picking: Option<usize>,
     pub online: Option<Online>,
     pub server: String,
-    fresh: bool,
+    focus: Option<&'static str>,
 }
 
 const TITLE: [(&str, &str); 6] = [("Play alone", "menu:play"), ("Host a game", "menu:host"), ("Join a game", "menu:join"), ("Benchmark", "menu:benchmark"), ("Settings", "menu:settings"), ("Quit", "menu:quit")];
@@ -99,7 +99,7 @@ impl Menu {
             pause: "",
             waiting: false,
             message: String::new(),
-            address: String::new(),
+            wanted: None,
             report: String::new(),
             table: Table::new(""),
             side: 0,
@@ -119,7 +119,7 @@ impl Menu {
             picking: None,
             online: None,
             server: String::new(),
-            fresh: false,
+            focus: None,
         }
     }
 
@@ -179,7 +179,8 @@ impl Menu {
 
     fn turn(&mut self, page: Page) {
         self.page = page;
-        self.fresh = page == Page::Join;
+        self.focus = (page == Page::Join && self.nick.is_empty()).then_some("nick");
+        self.wanted = None;
         (self.moving, self.trading, self.picking) = (None, None, None);
         self.message.clear();
         if page == Page::Main {
@@ -244,8 +245,11 @@ impl Menu {
 
     fn call(&mut self, to: &str, locked: bool, screen: &Screen) -> Option<Choice> {
         let password = screen.ui.values.field("password").trim().to_string();
-        if locked && password.is_empty() {
-            self.message = "That lobby has a password. Type it below, then choose the lobby again".into();
+        let again = self.wanted.as_deref() == Some(to);
+        self.wanted = locked.then(|| to.to_string());
+        if locked && !(again && !password.is_empty()) {
+            self.message = format!("Type the password for {to}");
+            self.focus = Some("secret");
             return None;
         }
         self.message = "Joining...".into();
@@ -309,9 +313,9 @@ impl Menu {
         if !self.open() {
             return None;
         }
-        if self.fresh && screen.ui.place("join").is_some() {
-            self.fresh = false;
-            screen.ui.begin_in(if self.nick.is_empty() { "nick" } else { "find" });
+        if let Some(field) = self.focus.filter(|f| screen.ui.place(f).is_some()) {
+            self.focus = None;
+            screen.ui.begin_in(field);
         }
         let mut choice = None;
         let mut join = input.enter && self.page == Page::Join;
@@ -343,7 +347,6 @@ impl Menu {
                 "menu:pause" if self.playing && self.linked => choice = Some(Choice::Pause),
                 "menu:leave" if self.playing => choice = Some(Choice::Leave),
                 "lobby:say" if self.page == Page::Lobby => choice = Some(Choice::Say),
-                "lobby:copy" => copy(&self.address),
                 _ if name.starts_with("lobby:") && self.page == Page::Lobby => {
                     choice = if !self.guest { self.host_pick(name, pick) } else { self.guest_pick(name, pick) };
                 }
@@ -375,16 +378,12 @@ impl Menu {
                 }
                 "mods:new" => mods.create(screen),
                 "mods:folder" => mods.show_folder(),
+                "game:folder" => mods.show_game(),
                 _ => {}
             }
         }
-        if join && choice.is_none() && self.page == Page::Join && !self.waiting {
-            let to = screen.ui.values.field("address").trim().to_string();
-            if to.is_empty() {
-                self.message = "Type the lobby's name first, or choose one above".into();
-            } else {
-                choice = self.call(&to, false, screen);
-            }
+        if join && choice.is_none() && self.page == Page::Join && !self.waiting && let Some(to) = self.wanted.clone() {
+            choice = self.call(&to, true, screen);
         }
         *input = Input {
             quit: input.quit,
@@ -547,15 +546,14 @@ impl Menu {
                 _ => format!("{} people here", f.people),
             }));
             values.put("found", n, "odd", format_args!("{}", if f.same { "" } else { "odd" }));
-            values.put("found", n, "where", format_args!("{}", match (f.far, f.locked) {
-                (false, _) => "LAN",
-                (true, false) => "Online",
-                (true, true) => "Online, password",
-            }));
+            values.put("found", n, "where", format_args!("{}", if f.far { "Online" } else { "LAN" }));
+            values.put("found", n, "lock", format_args!("{}", yes(f.locked)));
+            values.put("found", n, "state", format_args!("{}", if self.wanted.as_ref() == Some(&f.address) { "on" } else { "" }));
             values.put("found", n, "open", format_args!("{}", yes(f.open() && !self.waiting)));
         }
         values.flag("found", !self.found.is_empty());
         values.flag("silent.online", self.silent);
+        values.flag("wanted", self.wanted.is_some());
         let told = net::outdated(&self.message);
         let odd = self.found.iter().any(|f| !f.same);
         values.flag("old", self.outdated || told || odd);
@@ -609,7 +607,6 @@ impl Menu {
         values.set("start.button", format_args!("{}", if !host || table.agreed() { "Start" } else { "Waiting for everyone to be ready" }));
         values.flag("wide", wide);
         values.set("chat.draft", format_args!("{}", self.draft));
-        values.set("friend.address", format_args!("{}", self.address));
         let refused = matches!(self.online, Some(Online::Refused(_)));
         let shown = self.online.is_some() && !refused;
         values.flag("old.host", self.online == Some(Online::Refused(net::TOO_OLD)));
@@ -809,6 +806,31 @@ mod tests {
         click(&mut menu, &mut screen, "menu:benchmark");
         assert_eq!(click(&mut menu, &mut screen, "benchmark:crowd 3"), Some(Choice::Crowd(5000)));
         assert_eq!(click(&mut menu, &mut screen, "benchmark:run"), Some(Choice::Measure));
+    }
+
+    #[test]
+    fn a_locked_lobby_asks_for_its_password() {
+        let mut screen = Screen::new().unwrap();
+        let mut menu = Menu::new(true);
+        menu.nick = "Al".into();
+        click(&mut menu, &mut screen, "menu:join");
+        menu.found = vec![Found::online("Open", false), Found::online("Locked", true)];
+        show(&menu, &mut screen);
+        assert!(screen.ui.place("secret").is_none());
+        let call = |to: &str, password: &str| Some(Choice::Join(Call { to: to.into(), password: password.into(), ..Call::default() }));
+        assert_eq!(click(&mut menu, &mut screen, "join:found 0"), call("Open", ""));
+        assert_eq!(click(&mut menu, &mut screen, "join:found 1"), None);
+        assert_eq!(click(&mut menu, &mut screen, "join:go"), None);
+        assert!(screen.ui.place("secret").is_some() && menu.message.contains("Locked"));
+        assert_eq!(menu.wanted.as_deref(), Some("Locked"));
+        show(&menu, &mut screen);
+        menu.update(&mut Input::default(), &mut screen, (1600, 900), &mut Mods::default());
+        assert!(screen.ui.typing_in("secret"));
+        for key in "hush".chars().map(ui::edit::Stroke::Type).chain([ui::edit::Stroke::Enter]) {
+            screen.ui.stroke(key, false, false);
+        }
+        assert_eq!(click(&mut menu, &mut screen, "join:go"), call("Locked", "hush"));
+        assert_eq!(click(&mut menu, &mut screen, "join:found 0").map(|_| menu.wanted.is_some()), Some(false));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SWEEP: Duration = Duration::from_secs(5);
 const WRITE: Duration = Duration::from_secs(1);
+const FRESH: Duration = Duration::from_secs(60);
 const REPORT: Duration = Duration::from_secs(600);
 
 fn today() -> u64 {
@@ -20,9 +21,30 @@ fn save(path: &Path, text: &str) -> bool {
     std::fs::write(&fresh, text).and_then(|()| std::fs::rename(&fresh, path)).is_ok()
 }
 
-fn newest(path: &Path) -> String {
-    let text = std::fs::read_to_string(path).unwrap_or_default().trim().to_string();
-    if text.len() <= LONGEST_VERSION && numbered(&text) { text } else { String::new() }
+fn clock() -> Duration {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
+}
+
+fn hold(path: &Path, text: &str) -> std::io::Result<()> {
+    let fresh = path.with_extension("new");
+    let mut how = std::fs::OpenOptions::new();
+    how.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
+    how.open(&fresh)?.write_all(format!("{}\n{text}", clock().as_millis()).as_bytes())?;
+    std::fs::rename(&fresh, path)
+}
+
+fn held(path: &Path) -> Option<(Duration, String)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let (when, rest) = text.split_once('\n')?;
+    let away = clock().saturating_sub(Duration::from_millis(when.parse().ok()?));
+    (away < FRESH).then(|| (away, rest.to_string()))
+}
+
+fn newest(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?.trim().to_string();
+    (text.len() <= LONGEST_VERSION && numbered(&text)).then_some(text)
 }
 
 fn unlock(path: &Path) -> std::io::Result<Key> {
@@ -53,18 +75,20 @@ fn recall(path: &Path) -> std::io::Result<Tally> {
 }
 
 fn main() -> std::io::Result<()> {
-    let (mut port, mut limits, mut board, mut games, mut latest, mut lock) = (PORT, Limits::default(), None::<PathBuf>, None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
+    let (mut port, mut limits, mut board, mut games, mut latest, mut lock, mut state) = (PORT, Limits::default(), None::<PathBuf>, None::<PathBuf>, None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--port" => port = args.next().and_then(|v| v.parse().ok()).unwrap_or(PORT),
             "--no-relay" => limits.relay = false,
+            "--only-relay" => limits.direct = false,
+            "--state" => state = args.next().map(PathBuf::from),
             "--board" => board = args.next().map(PathBuf::from),
             "--key" => lock = args.next().map(PathBuf::from),
             "--newest" => latest = args.next().map(PathBuf::from),
             "--games" => games = args.next().map(PathBuf::from),
             _ => {
-                println!("Usage: meeting-server [--port {PORT}] [--no-relay] [--key FILE] [--board FILE] [--games FILE] [--newest FILE]");
+                println!("Usage: meeting-server [--port {PORT}] [--no-relay] [--only-relay] [--state FILE] [--key FILE] [--board FILE] [--games FILE] [--newest FILE]");
                 return Ok(());
             }
         }
@@ -75,7 +99,15 @@ fn main() -> std::io::Result<()> {
     println!("Listening on UDP port {}, relay {}", socket.local_addr()?.port(), if limits.relay { "on" } else { "off" });
     println!("Key: {}", hex(&key.public));
     let mut server = Server::new(limits, key, Instant::now());
-    server.newest = latest.as_deref().map(newest).unwrap_or_default();
+    if let Some(path) = &latest {
+        server.newest = newest(path).ok_or_else(|| std::io::Error::new(ErrorKind::InvalidData, "the file with the newest version can't be read"))?;
+        println!("Only {} can play online", server.newest);
+    }
+    if let Some((away, text)) = state.as_deref().and_then(held) {
+        server.recall(Instant::now(), away, &text);
+        println!("Carrying on after {:.1} seconds away, {} lobbies open", away.as_secs_f32(), server.count().lobbies);
+    }
+    let mut holding = Instant::now();
     let (mut swept, mut told, mut last) = (Instant::now(), Instant::now(), server.count());
     let mut tally = Tally::default();
     if let Some(path) = &games {
@@ -115,10 +147,20 @@ fn main() -> std::io::Result<()> {
             tried = now;
             unsaved = !games.as_ref().is_some_and(|path| save(path, &tally.write()));
         }
+        if let Some(path) = state.as_ref().filter(|_| now - holding > WRITE) {
+            holding = now;
+            if let Err(e) = hold(path, &server.keep(now)) {
+                eprintln!("The state could not be saved, so a restart would end relayed battles: {}", e.kind());
+                state = None;
+            }
+        }
         if now - swept > SWEEP {
             swept = now;
             server.sweep(now);
-            server.newest = latest.as_deref().map(newest).unwrap_or_default();
+            if let Some(new) = latest.as_deref().and_then(newest).filter(|n| *n != server.newest) {
+                println!("Only {new} can play online now");
+                server.newest = new;
+            }
         }
         if let Some(path) = board.as_ref().filter(|_| shown.is_empty() || now - written > WRITE) {
             written = now;

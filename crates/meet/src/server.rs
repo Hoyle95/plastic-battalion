@@ -163,18 +163,37 @@ impl Server {
             return;
         }
         let Some((_, hello)) = sealed else {
-            return out.extend(old::answer(data, &self.newest).map(|d| (from, d)));
+            return out.extend(old::answer(data, release(&self.newest)).map(|d| (from, d)));
         };
         if let Some((channel, ask)) = Channel::open(&self.key, hello) {
             self.act(now, from, channel, ask, out);
         }
     }
 
+    fn latest(&self, version: &str) -> bool {
+        let own = if self.newest.contains('+') { version } else { release(version) };
+        self.newest.is_empty() || own == self.newest
+    }
+
     fn act(&mut self, now: Instant, from: SocketAddrV4, mut channel: Channel, ask: Ask, out: &mut Out) {
+        let version = match &ask {
+            Ask::List(version) | Ask::Knock { version, .. } => Some(version),
+            Ask::Open(_) | Ask::Close(_) | Ask::Newest => None,
+        };
+        if version.is_some_and(|v| !self.latest(v)) {
+            self.count.refused += 1;
+            return out.push((from, OUTDATED.to_vec()));
+        }
         match ask {
             Ask::Open(notice) => {
                 let key = notice.key;
-                let how = self.open(now, from, notice);
+                let late = !notice.started && !self.latest(&notice.version);
+                let how = if late && !self.lobbies.contains_key(&key) { OTHER } else { self.open(now, from, notice) };
+                if late {
+                    self.close(key);
+                    self.count.refused += 1;
+                    return out.push((from, OUTDATED.to_vec()));
+                }
                 out.push((from, channel.say(&Tell::Opened(key, how))));
                 if let Some(lobby) = self.lobbies.get_mut(&key).filter(|_| how == UP) {
                     lobby.channel = Some(channel);
@@ -182,7 +201,7 @@ impl Server {
             }
             Ask::Close(key) => self.close(key),
             Ask::List(version) => self.list(from, &version, &mut channel, out),
-            Ask::Newest => out.push((from, channel.say(&Tell::Newest(self.newest.clone())))),
+            Ask::Newest => out.push((from, channel.say(&Tell::Newest(release(&self.newest).to_string())))),
             Ask::Knock { nonce, version, name, password, near } => {
                 if let Err(why) = self.knock(now, from, nonce, &version, &name, &password, near, &mut channel, out) {
                     self.count.refused += 1;
@@ -246,7 +265,7 @@ impl Server {
 
     fn list(&self, from: SocketAddrV4, version: &str, channel: &mut Channel, out: &mut Out) {
         let open = |n: &Notice| !n.started && n.version == version && n.people < n.places;
-        let mut found: Vec<&Lobby> = self.lobbies.values().filter(|l| l.notice.listed).collect();
+        let mut found: Vec<&Lobby> = self.lobbies.values().filter(|l| self.latest(&l.notice.version)).collect();
         found.sort_unstable_by_key(|l| (!open(&l.notice), std::cmp::Reverse(l.order)));
         found.truncate(PAGE * PAGES);
         let pages = found.chunks(PAGE).enumerate().map(|(n, page)| {
@@ -339,8 +358,52 @@ impl Server {
         self.guesses.retain(|_, g| now - g.1 < PENANCE);
     }
 
+    pub fn keep(&self, now: Instant) -> String {
+        let mut out = String::new();
+        for l in self.lobbies.values() {
+            let notice: String = Ask::Open(l.notice.clone()).encode().iter().map(|b| format!("{b:02x}")).collect();
+            out += &format!("lobby {} {} {} {} {notice}\n", l.at, (now - l.begun).as_secs(), l.over, l.order);
+        }
+        for (pass, w) in &self.ways {
+            out += &format!("way {pass} {} {} {} {} {}\n", w.here, w.there, w.lobby, w.host, w.nonce);
+        }
+        out
+    }
+
+    pub fn recall(&mut self, now: Instant, away: Duration, text: &str) {
+        for line in text.lines() {
+            let words: Vec<&str> = line.split(' ').collect();
+            let _ = match words[..] {
+                ["lobby", at, begun, over, order, notice] => self.recall_lobby(now, away, [at, begun, over, order, notice]),
+                ["way", pass, here, there, lobby, host, nonce] => self.recall_way(now, [pass, here, there, lobby, host, nonce]),
+                _ => None,
+            };
+        }
+    }
+
+    fn recall_lobby(&mut self, now: Instant, away: Duration, [at, begun, over, order, notice]: [&str; 5]) -> Option<()> {
+        let data: Vec<u8> = notice.as_bytes().chunks(2).map(|b| u8::from_str_radix(std::str::from_utf8(b).ok()?, 16).ok()).collect::<Option<_>>()?;
+        let Ask::Open(notice) = Ask::decode(&data)? else { return None };
+        let begun = now.checked_sub(away.saturating_add(Duration::from_secs(begun.parse().ok()?))).unwrap_or(now);
+        let (at, over, order) = (at.parse().ok()?, over.parse().ok()?, order.parse().ok()?);
+        self.order = self.order.max(order);
+        self.names.insert(squash(&notice.name), notice.key);
+        self.lobbies.insert(notice.key, Lobby { notice, at, seen: now, begun, over, order, channel: None });
+        Some(())
+    }
+
+    fn recall_way(&mut self, now: Instant, [pass, here, there, lobby, host, nonce]: [&str; 6]) -> Option<()> {
+        let (pass, here, host, nonce) = (pass.parse().ok()?, here.parse().ok()?, host.parse().ok()?, nonce.parse().ok()?);
+        let bucket = Bucket::full(self.limits.way_bytes, now);
+        self.ways.insert(pass, Way { here, there: there.parse().ok()?, lobby: lobby.parse().ok()?, host, nonce, seen: now, bucket });
+        if !host {
+            self.knocks.insert((here, nonce), pass);
+        }
+        Some(())
+    }
+
     pub fn board(&self, [today, week, month, all]: [u64; 4]) -> String {
-        let mut found: Vec<&Lobby> = self.lobbies.values().filter(|l| l.notice.listed).collect();
+        let mut found: Vec<&Lobby> = self.lobbies.values().collect();
         found.sort_unstable_by_key(|l| std::cmp::Reverse(l.order));
         let people = |fighting| found.iter().filter(|l| (l.notice.started && !l.over) == fighting).map(|l| l.notice.people as usize).sum::<usize>();
         let battles = found.iter().filter(|l| l.notice.started).count();
@@ -373,7 +436,7 @@ mod tests {
 
     fn notice(key: u64, name: &str) -> Notice {
         let near = Some(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 5), 24680));
-        Notice { key, games: 0, version: "1.0".into(), name: name.into(), password: String::new(), listed: true, started: false, people: 1, places: 2, near, door: [key as u8; 32] }
+        Notice { key, games: 0, version: "1.0".into(), name: name.into(), password: String::new(), started: false, people: 1, places: 2, near, door: [key as u8; 32] }
     }
 
     impl World {
@@ -481,8 +544,8 @@ mod tests {
         assert_eq!(w.why(at(2, 1), "One", ""), FULL);
         w.open(at(1, 10), Notice { version: "0.9".into(), ..notice(5, "One") });
         assert_eq!((w.why(at(2, 1), "One", ""), w.list().len()), (OTHER, 1));
-        w.open(at(1, 10), Notice { password: "secret".into(), listed: false, ..notice(5, "One") });
-        assert_eq!((w.why(at(2, 1), "One", ""), w.list().len()), (LOCKED, 0));
+        w.open(at(1, 10), Notice { password: "secret".into(), ..notice(5, "One") });
+        assert_eq!((w.why(at(2, 1), "One", ""), w.list().len()), (LOCKED, 1));
         assert_eq!(w.why(at(2, 1), "One", "secret"), UP);
         (0..GUESSES).for_each(|_| assert_eq!(w.why(at(3, 1), "One", "guess"), LOCKED));
         assert_eq!((w.why(at(3, 1), "One", "guess"), w.why(at(3, 2), "One", "secret"), w.why(at(4, 1), "One", "secret")), (TOO_MANY, TOO_MANY, UP));
@@ -567,12 +630,11 @@ mod tests {
         w.open(at(1, 11), Notice { password: "secret".into(), ..notice(2, "Locked") });
         w.open(at(1, 12), Notice { version: "0.9+ab".into(), ..notice(3, "Older") });
         w.open(at(1, 13), Notice { started: true, people: 9, ..notice(4, "It's \"on\" <b>") });
-        w.open(at(1, 14), Notice { listed: false, ..notice(5, "Hidden") });
         assert_eq!(w.list(), ["Locked", "Open", "It's \"on\" <b>", "Older"]);
         let board = w.server.board([1, 2, 3, 4]);
         assert!(board.starts_with("{\"waiting\":3,\"playing\":2,\"lobbies\":3,\"battles\":1,\"finished\":{\"today\":1,\"week\":2,\"month\":3,\"all\":4},"), "{board}");
         assert!(board.contains("{\"name\":\"Older\",\"version\":\"0.9\",\"locked\":false,\"started\":false,\"over\":false,\"people\":1,\"places\":2}"), "{board}");
-        assert!(board.contains("It\\u0027s \\u0022on\\u0022 \\u003cb\\u003e") && !board.contains("secret") && !board.contains("Hidden") && !board.contains("203.0"), "{board}");
+        assert!(board.contains("It\\u0027s \\u0022on\\u0022 \\u003cb\\u003e") && !board.contains("secret") && !board.contains("203.0"), "{board}");
         for version in ["", "v1", "1.0 <b>", "1.0-nazi", "1.0\u{e9}"] {
             assert_eq!(w.open(at(2, 10), Notice { version: version.into(), ..notice(9, "Odd") }), OTHER);
         }
@@ -624,8 +686,8 @@ mod tests {
     #[test]
     fn older_games_are_told_to_update() {
         let mut w = World::new(Limits::default());
-        w.server.newest = "9.9.9".into();
         w.open(at(1, 10), notice(5, "Bob"));
+        w.server.newest = "9.9.9+ab12cd".into();
         let old = |kind: u8, cookie: &[u8], rest: &[u8]| [b"PBM1", &[kind][..], cookie, rest].concat();
         let asked = w.raw(at(2, 10), &old(3, &[0; 8], b"\x031.0"));
         let cookie = asked[0].1.strip_prefix(b"PBM1\x41").unwrap().to_vec();
@@ -644,6 +706,66 @@ mod tests {
             assert!(w.raw(at(2, 10), &ours).is_empty());
         }
         assert!(w.raw(at(2, 10), b"hello").is_empty() && w.raw(at(2, 10), b"PBM2").is_empty());
+    }
+
+    #[test]
+    fn only_the_latest_build_gets_in() {
+        let mut w = World::new(Limits::default());
+        let build = |version: &str| Notice { version: version.into(), ..notice(5, "Bob") };
+        w.server.newest = "1.1+aa".into();
+        for version in ["1.0", "1.1", "1.1+bb", "1.2+aa"] {
+            for ask in [Ask::Open(build(version)), Ask::List(version.into()), Ask::Knock { nonce: 1, version: version.into(), name: "Bob".into(), password: String::new(), near: None }] {
+                assert_eq!(w.ask(at(1, 10), ask), [(at(1, 10), Tell::Outdated)], "{version}");
+            }
+        }
+        assert_eq!(w.open(at(1, 10), build("1.1+aa")), UP);
+        assert!(matches!(w.ask(at(2, 10), Ask::List("1.1+aa".into()))[..], [(_, Tell::List(0, ref l))] if l.len() == 1));
+        assert_eq!(w.ask(at(3, 10), Ask::Newest), [(at(3, 10), Tell::Newest("1.1".into()))]);
+        w.server.newest = "1.1".into();
+        assert_eq!(w.open(at(1, 10), build("1.1+bb")), UP);
+        assert_eq!(w.ask(at(1, 10), Ask::Open(build("1.0+aa"))), [(at(1, 10), Tell::Outdated)]);
+    }
+
+    #[test]
+    fn a_battle_outlives_a_restart_and_a_new_release() {
+        let mut w = World::new(Limits::default());
+        w.server.newest = "1.0".into();
+        let bob = |games, started| Notice { games, started, password: "hush".into(), people: 2, places: 4, ..notice(5, "Bob's table") };
+        w.open(at(1, 10), bob(0, false));
+        let met = w.knock(at(2, 20), "Bob's table", "hush");
+        let [(_, Tell::Meet { pass, .. }), (_, Tell::Guest { pass: other, .. })] = met[..] else { panic!("{met:?}") };
+        w.open(at(1, 10), bob(0, true));
+        w.now += Duration::from_secs(30);
+        w.open(at(1, 10), bob(0, true));
+        let (before, kept) = (w.server.board([0; 4]), w.server.keep(w.now));
+
+        let mut w = World::new(Limits::default());
+        w.server.newest = "2.0".into();
+        w.server.recall(w.now, Duration::from_secs(2), &kept);
+        assert_eq!(w.server.board([0; 4]), before);
+        assert_eq!(w.raw(at(2, 20), &wrap(pass, b"hi")), [(at(1, 10), wrap(other, b"hi"))]);
+        assert_eq!(w.raw(at(1, 10), &wrap(other, b"yo")), [(at(2, 20), wrap(pass, b"yo"))]);
+        w.now += Duration::from_secs(29);
+        assert_eq!(w.open(at(1, 10), bob(0, true)), UP);
+        assert_eq!(w.server.board([0; 4]), before);
+        assert!(matches!(w.ask(at(9, 1), Ask::List("2.0".into()))[..], [(_, Tell::List(0, ref l))] if l.is_empty()));
+        assert_eq!((w.open(at(1, 10), bob(1, true)), w.server.count().finished), (UP, 1));
+        assert_eq!(w.ask(at(1, 10), Ask::Open(bob(1, false))), [(at(1, 10), Tell::Outdated)]);
+        assert_eq!((w.server.count().finished, w.server.count().lobbies), (1, 0));
+        for (n, _) in kept.char_indices() {
+            World::new(Limits::default()).server.recall(w.now, Duration::ZERO, &kept[..n]);
+        }
+        World::new(Limits::default()).server.recall(w.now, Duration::MAX / 4, &kept.replace(' ', "  "));
+    }
+
+    #[test]
+    fn a_battle_ends_and_counts_after_a_new_release() {
+        let mut w = World::new(Limits::default());
+        assert_eq!(w.open(at(1, 10), Notice { started: true, ..notice(5, "Bob") }), UP);
+        w.server.newest = "2.0".into();
+        w.now += SHORTEST;
+        assert_eq!(w.ask(at(1, 10), Ask::Open(Notice { games: 1, ..notice(5, "Bob") })), [(at(1, 10), Tell::Outdated)]);
+        assert_eq!((w.server.count().finished, w.server.count().lobbies), (1, 0));
     }
 
     #[test]

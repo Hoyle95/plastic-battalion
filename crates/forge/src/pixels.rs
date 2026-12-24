@@ -337,10 +337,28 @@ kkkkkkkkkkkkkkkk
 ................
 ................";
 
+const LOCK: &str = "
+................
+.....kkkkkk.....
+....kwwwwwsk....
+...kwwkkkkssk...
+...kwsk..kssk...
+...kwsk..kssk...
+...kwsk..kssk...
+..kkkkkkkkkkkk..
+..kyyyyyyyyyyk..
+..kyyyykkyyytk..
+..kyyyykkyyytk..
+..kyyyyykyyytk..
+..kyyyyykyyytk..
+..kyyyyyyyyytk..
+..kttttttttttk..
+..kkkkkkkkkkkk..";
+
 const SHEET: [&[&str]; 3] = [
     &[SOLDIER, GRENADIER, BAZOOKA, GUNNER, SNIPER, MORTAR, TRUCK, TANK],
     &[QUARTERS, BARRACKS, DEPOT, TOWER, GARAGE],
-    &[PLASTIC, CANCEL, UPGRADE, EYE, HELMET],
+    &[PLASTIC, CANCEL, UPGRADE, EYE, HELMET, LOCK],
 ];
 
 const LETTERS: [[u8; 7]; 64] = [

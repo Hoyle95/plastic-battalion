@@ -15,13 +15,15 @@ Then, in the game's folder:
 
 ## Running your own online service
 
-The small program that introduces players to each other is here too. It needs one open UDP port, 24681, and keeps everything in memory only.
+The small program that introduces players to each other is here too. It needs one open UDP port, 24681, and keeps everything in memory only, unless you use `--state` below.
 
     cargo run --release -p meet -- --key service.key
 
 The first start makes the key file. Keep that file private: anyone who has it can pretend to be your service. The program then prints a line starting `Key:`, which is the half you share. Without `--key` it makes a new key every time it starts.
 
-Add `--port` for another port, or `--no-relay` so it only makes introductions. Everyone who wants to use it adds this line to `settings.txt`, in the same folder as `keys.txt`:
+Our own service only accepts the latest release, so a game you have changed needs your own service, or your own network. Yours accepts every version, unless you add `--newest` and a file with the one build to allow, such as `0.8.0-pre-alpha+1feab0`.
+
+Add `--port` for another port, `--no-relay` so it only makes introductions, or `--state` and a file so battles carry on when you restart it. That file holds players' addresses and lobby passwords: keep it private and in memory, in `/run` for example. Everyone who wants to use it adds this line to `settings.txt`, in the same folder as `keys.txt`:
 
     server = your.address.example the-key-it-printed
 

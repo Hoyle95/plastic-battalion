@@ -26,7 +26,6 @@ pub struct Notice {
     pub version: String,
     pub name: String,
     pub password: String,
-    pub listed: bool,
     pub started: bool,
     pub people: u8,
     pub places: u8,
@@ -134,7 +133,7 @@ impl Ask {
                 text(&mut out, &n.version, LONGEST_VERSION);
                 text(&mut out, &n.name, LONGEST_LOBBY);
                 text(&mut out, &n.password, LONGEST_PASSWORD);
-                out.extend([n.listed as u8 | (n.started as u8) << 1 | n.games << 2, n.people, n.places]);
+                out.extend([1 | (n.started as u8) << 1 | n.games << 2, n.people, n.places]);
                 near(&mut out, n.near);
                 out.extend(n.door);
             }
@@ -159,7 +158,7 @@ impl Ask {
                 let key = r.long()?;
                 let [version, name, password] = [r.text(LONGEST_VERSION)?, r.text(LONGEST_LOBBY)?, r.text(LONGEST_PASSWORD)?];
                 let [flags, people, places] = r.take()?;
-                Ask::Open(Notice { key, games: flags >> 2, version, name, password, listed: flags & 1 == 1, started: flags & 2 == 2, people, places, near: r.near()?, door: r.take()? })
+                Ask::Open(Notice { key, games: flags >> 2, version, name, password, started: flags & 2 == 2, people, places, near: r.near()?, door: r.take()? })
             }
             2 => Ask::Close(r.long()?),
             3 => Ask::List(r.text(LONGEST_VERSION)?),
@@ -270,10 +269,10 @@ mod tests {
 
     #[test]
     fn messages_survive_the_trip() {
-        let notice = Notice { key: 7, games: 63, version: "1.0".into(), name: "Zoë's table".into(), password: "x".into(), listed: true, started: false, people: 1, places: 3, near: Some(at(1)), door: [7; 32] };
+        let notice = Notice { key: 7, games: 63, version: "1.0".into(), name: "Zoë's table".into(), password: "x".into(), started: false, people: 1, places: 3, near: Some(at(1)), door: [7; 32] };
         let asks = [
             Ask::Open(notice.clone()),
-            Ask::Open(Notice { near: None, listed: false, started: true, ..notice }),
+            Ask::Open(Notice { near: None, started: true, ..notice }),
             Ask::Close(9),
             Ask::List("1.0".into()),
             Ask::Knock { nonce: 3, version: "1.0".into(), name: "a".into(), password: String::new(), near: Some(at(2)) },

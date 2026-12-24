@@ -270,6 +270,14 @@ impl Mods {
         }
     }
 
+    pub fn show_game(&mut self) {
+        self.message.clear();
+        let Some(folder) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) else { return };
+        if !visit(&address(&folder.to_string_lossy())) {
+            self.message = format!("The game is in {}", folder.display());
+        }
+    }
+
     pub fn watch(&mut self, screen: &mut Screen, looking: bool, dt: f32) {
         self.clock += dt;
         if self.clock < 0.5 {
