@@ -587,7 +587,7 @@ mod tests {
         mods.watch(&mut screen, false, 1.0);
         assert!(screen.ui.atlas().is_some());
         screen.ui.update([1600.0, 900.0], 1.0, None, false);
-        assert_eq!(screen.ui.place("a").unwrap()[2..], [128.0, 48.0]);
+        assert_eq!(screen.ui.place("a").unwrap()[2..], [128.0, 64.0]);
         picture(&place, "units/tank.png", b"not a picture");
         mods.watch(&mut screen, false, 1.0);
         assert!(mods.problems[0].starts_with("units/tank.png: "), "{:?}", mods.problems);

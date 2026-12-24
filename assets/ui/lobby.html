@@ -6,35 +6,32 @@
       <button action="menu:back">×</button>
     </div>
     <div repeat="seats" class="seat {color}">
-      <button class="flag" action="lobby:color {n}" enabled="used"><div class="dot"></div><span>{name}</span></button>
+      <button class="paint" action="lobby:color {n}" enabled="used"><div class="dot"></div></button>
       <div class="who" show="you">
         <input value="{nick}" placeholder="Type your name" maxlength="16" action="lobby:name"/>
+        <img class="icon" show="set" src="icons.png" frame="13"/>
         <span class="does small">You</span>
         <span class="small">{mark}</span>
-        <button enabled="watch" action="lobby:watch {n}">Watch</button>
+        <button action="lobby:move {n}">Move</button>
       </div>
       <div class="who" show="choose">
-        <button class="pickone {empty}" action="lobby:seat {n} 0">Empty</button>
-        <button class="pickone {easy}" action="lobby:seat {n} 1">Easy</button>
-        <button class="pickone {normal}" action="lobby:seat {n} 2">Normal</button>
-        <button class="pickone {hard}" action="lobby:seat {n} 3">Hard</button>
-        <button class="pickone {friend}" show="open" action="lobby:seat {n} 4">Open</button>
-        <button show="me" action="lobby:me {n}">You</button>
+        <button class="pickone {free}" action="lobby:open {n}">Open</button>
+        <button class="pickone {ai}" action="lobby:ai {n}">AI</button>
+        <button class="level {level.state}" show="computer" action="lobby:ai {n}"><div class="label">{level}</div><canvas class="tip"><polygon points="0,0 8,0 4,5"/></canvas></button>
+        <button class="here" show="back" action="lobby:put {n}">Move here</button>
       </div>
       <div class="who" show="friend.here">
-        <div class="lamp {lamp}"></div>
+        <div class="set"><img class="icon" show="set" src="icons.png" frame="13"/></div>
         <span class="does">{title}</span>
         <span class="small">{mark}</span>
-        <button show="remove" enabled="watch" action="lobby:watch {n}">Watch</button>
+        <button show="remove" action="lobby:move {n}">Move</button>
         <button show="remove" class="{remove.state}" action="lobby:remove {n}">{remove.name}</button>
       </div>
       <div class="who" show="put"><button class="put" action="lobby:put {n}">{put.name}</button></div>
+      <div class="who" show="leave"><button class="put" action="lobby:watch {n}">Move to spectators</button><button action="lobby:move {n}">Cancel</button></div>
       <div class="who" show="told"><span class="does small">{says}</span></div>
       <span class="side small">Team</span>
-      <button class="team pickone {team1}" enabled="used" action="lobby:team {n} 0">1</button>
-      <button class="team pickone {team2}" enabled="used" action="lobby:team {n} 1">2</button>
-      <button class="team pickone {team3}" enabled="used" action="lobby:team {n} 2">3</button>
-      <button class="team pickone {team4}" enabled="used" action="lobby:team {n} 3">4</button>
+      <button class="team {team.state}" enabled="used" action="lobby:teams {n}"><div class="label">{team}</div><canvas class="tip" show="used"><polygon points="0,0 8,0 4,5"/></canvas></button>
     </div>
     <div class="message">{seats.say}</div>
     <div class="row call" show="inviting">
@@ -57,14 +54,19 @@
       </div>
       <div id="where" class="half">
         <div id="picture">
-          <img show="!wide" src="table.png"/>
-          <img show="wide" src="corners.png"/>
+          <img src="corners.png"/>
           <button repeat="spots" class="spot at{n} {color} {state}" enabled="host" action="lobby:spot {n}"><div class="dot"></div><div class="label">{name}</div><canvas class="tip" show="host"><polygon points="0,0 8,0 4,5"/></canvas></button>
           <div class="drop at{spots.open}" show="placing">
             <button repeat="placing" class="stand {color} {state}" action="lobby:stand {n}"><div class="dot"></div><div class="label">{name}</div></button>
           </div>
         </div>
-        <div class="small">{spots.say}</div>
+        <div id="map" class="row">
+          <span class="part stamp">Map</span>
+          <button class="pickmap {map.state}" enabled="host" action="lobby:maps"><div class="label">{map.name}</div><canvas class="tip" show="host"><polygon points="0,0 8,0 4,5"/></canvas></button>
+          <div class="drop" show="mapping">
+            <button repeat="maps" class="stand {state}" action="lobby:map {n}"><div class="label">{name}</div></button>
+          </div>
+        </div>
       </div>
     </div>
     <div id="talk" show="sharing">
@@ -73,9 +75,11 @@
       </div>
       <div id="people">
         <div class="small">In the lobby: {people.count}</div>
-        <div repeat="people" class="person {color}">
+        <div repeat="people" class="person {color} {room}">
           <img class="icon" src="icons.png" frame="{frame}"/>
           <div class="called"><b>{name}</b></div>
+          <img class="icon" show="set" src="icons.png" frame="13"/>
+          <div class="does"></div>
           <span class="small" show="host">Host</span>
           <button show="move" class="pickone {state}" action="lobby:move {n}">{button}</button>
           <button show="remove" class="x {cross.state}" action="lobby:remove {n}">{cross}</button>
@@ -92,6 +96,12 @@
       <button class="go stamp" show="host" enabled="ready" action="lobby:start">{start.button}</button>
       <button class="go stamp" show="onlooker" enabled="no">Watching</button>
       <button class="go stamp pickone {ready.state}" show="guest" action="lobby:ready"><div class="lamp on" show="set"></div>{ready.button}</button>
+    </div>
+    <div id="teams" class="drop row{team.row}" show="teaming">
+      <button repeat="teams" class="stand {state}" action="lobby:team {n}"><div class="label">{name}</div></button>
+    </div>
+    <div class="drop row{level.row}" show="leveling">
+      <button repeat="levels" class="stand {state}" action="lobby:level {n}"><div class="label">{name}</div></button>
     </div>
   </div>
 </div>
@@ -113,7 +123,7 @@
 <div class="shade" show="create">
   <div id="create" class="window">
     <div class="title">
-      <span class="stamp">Host a game</span>
+      <span class="stamp">Host</span>
       <div class="stripes"></div>
       <button action="menu:back">×</button>
     </div>
@@ -133,7 +143,7 @@
 <div class="shade" show="join">
   <div id="join" class="window">
     <div class="title">
-      <span class="stamp">Join a game</span>
+      <span class="stamp">Join</span>
       <div class="stripes"></div>
       <button action="menu:back">×</button>
     </div>

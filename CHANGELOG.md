@@ -12,9 +12,16 @@ What changed in each version of Plastic Battalion, newest first.
 
 - Every online lobby is in the list, always. To keep one private, give it a password.
 - Only the latest release can play online. Any other version is asked to download it. Playing on your own network still works with any version, as long as everyone has the same one.
-- Join a game is simpler: click a lobby to join it, and lobbies with a password have a padlock, and the password box only appears when you pick one. The box for typing a name or network address is gone.
-- Host a game: "My network only" is now **LAN**. A lobby stays online or LAN once it's made, and its title says which. To switch, make a new one.
-- Choosing where everyone starts: click a place on the lobby's little map and pick a name from the list. The two swap places.
+- The main menu says **Play Offline**, **Join** and **Host**, with little icons.
+- Join is simpler: click a lobby to join it, and lobbies with a password have a padlock, and the password box only appears when you pick one. The box for typing a name or network address is gone.
+- Host: "My network only" is now **LAN**. A lobby stays online or LAN once it's made, and its title says which. To switch, make a new one.
+- Choosing where everyone starts: click a place on the lobby's little map and pick a name from the list. The two swap places, or they move if it's empty.
+- Every battle is on the table with four places, even with two armies, and any of them can be left empty. The lobby has a list to choose the map from, with one map so far. The number after its name is how many can play on it.
+- Every place in the lobby is either Open or AI, and an AI's difficulty is a list. Open places can stay empty.
+- Teams are a list: None, or Alpha to Zulu. Everyone starts on None, which means on their own.
+- One **Move** button puts people into places, swaps them or makes them spectators. It replaces Play and Watch.
+- A green tick by a player's name once they are ready. A new colour or team takes it away.
+- The host can change anyone's colour and team. Everyone else only changes their own.
 - Removing someone asks "Sure?" first, as they can't come back to that lobby.
 - New icons in the lobby: a server for the host, a person for players and eyes for people watching.
 - The light in an online lobby is amber while it connects, green once it's online, and red if it failed or your game needs an update.

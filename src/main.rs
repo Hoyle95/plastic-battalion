@@ -224,7 +224,7 @@ fn run() -> Result<(), String> {
     let mut renderer = renderer::Renderer::new(gpu, screen.ui.font(), o.vsync, quality)?;
     let loaded = started.elapsed().as_secs_f32() * 1000.0;
     log::note("Graphics ready");
-    let scenes = [scene::Scene::arena(), scene::Scene::tabletop(), scene::Scene::corners()];
+    let scenes = [scene::Scene::tabletop(), scene::Scene::corners()];
     let direct = o.crowd > 0 || o.skip > 0 || o.benchmark || o.bench.is_some() || o.capture.is_some() || o.pose.is_some() || !o.play.is_empty();
     let mut menu = Menu::new(o.menu.unwrap_or(!direct || o.host.is_some() || o.join.is_some()));
     let mut game = Setup::new(o.crowd, if o.both { BACKDROP } else { GAME });
@@ -653,7 +653,7 @@ fn run() -> Result<(), String> {
             benchmark = Some((Benchmark::new(title), renderer.vsync()));
             renderer.set_vsync(false);
             camera.jump(benchmark::VIEW);
-            scene = &scenes[1];
+            scene = &scenes[0];
             command.forget();
             effects.clear(&scene.obstacles);
             battle = Battle::new(Setup::new(ARMIES[0], SHOW), scene, battle.version + 1, None);

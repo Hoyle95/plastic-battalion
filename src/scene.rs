@@ -233,22 +233,6 @@ impl Scene {
         s
     }
 
-    pub fn arena() -> Scene {
-        let mut s = Scene::table();
-        let half = std::f32::consts::PI;
-        for (k, turn) in [(1.0, 0.0), (-1.0, half)] {
-            s.books(k * 22.0, k * -22.0, 0.2 + turn, if k > 0.0 { &[RED, BLUE, YELLOW] } else { &[TEAL, YELLOW, RED] });
-            s.books(k * -76.0, k * -46.0, 0.9 + turn, if k > 0.0 { &[YELLOW, TEAL] } else { &[BLUE, RED] });
-            s.blocks(k * -48.0, k * 22.0, 0.35 + turn, true);
-            s.blocks(k * -18.0, k * 70.0, 1.2 + turn, k > 0.0);
-            s.mug(k * 26.0, k * -66.0, 0.7 + turn);
-            s.pencil(k * -52.0, k * -8.0, 0.9 + turn);
-        }
-        s.heaps = HEAPS.iter().flat_map(|p| [p.map(|v| v * ONE), p.map(|v| -v * ONE)]).collect();
-        s.home = [-118 * ONE, 36 * ONE];
-        s
-    }
-
     pub fn tabletop() -> Scene {
         let mut s = Scene::table();
         s.blocks(-14.0, -10.0, 0.25, true);
@@ -268,5 +252,4 @@ impl Scene {
     }
 }
 
-const HEAPS: [[i32; 2]; 5] = [[-132, -2], [-94, 74], [-108, -70], [-46, 52], [-12, -58]];
 const CORNER: [[i32; 2]; 4] = [[-138, 20], [-80, 78], [-78, 34], [-24, 30]];

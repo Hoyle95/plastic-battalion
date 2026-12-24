@@ -1,5 +1,5 @@
 use crate::colors::COLORS;
-use crate::table::{Ask, FRIEND, HOST, LOBBY, LONGEST_CHAT, LONGEST_NAME, MOST, PLACES, PLASTIC, Seat, Table, Watcher, tidy};
+use crate::table::{Ask, FRIEND, HOST, LOBBY, LONGEST_CHAT, LONGEST_NAME, MOST, PLACES, PLASTIC, Seat, TEAMS, Table, Watcher, tidy};
 use sim::{ARMIES, Act, Order};
 
 pub const MOST_ORDERS: usize = 64;
@@ -190,7 +190,7 @@ fn table_in(r: &mut Reader) -> Option<Table> {
     let (mut seen, mut spots) = (0u32, 0u32);
     for s in &mut table.seats {
         let [who, flags, id, color, team, spot] = r.take()?;
-        if who > FRIEND || color as usize >= COLORS || team as usize >= ARMIES || spot as usize >= ARMIES {
+        if who > FRIEND || color as usize >= COLORS || team as usize >= TEAMS.len() || spot as usize >= ARMIES {
             return None;
         }
         seen |= 1 << color;

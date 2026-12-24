@@ -636,9 +636,11 @@ mod tests {
         let mut room = gather(guests);
         let table = room[0].1.clone();
         room[0].0.begin(9, &table);
-        for (link, table) in &mut room[1..] {
+        let (host, guests) = room.split_at_mut(1);
+        for (link, table) in guests {
             let seed = (0..200).find_map(|_| {
                 std::thread::sleep(Duration::from_millis(5));
+                host[0].0.listen();
                 link.lobby(table)
             });
             assert_eq!(seed, Some(9));
