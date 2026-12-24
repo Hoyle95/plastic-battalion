@@ -7,6 +7,8 @@ What changed in each version of Plastic Battalion, newest first.
 ### Added
 
 - Play with friends over the internet, with no account and nothing to change on your router. Choose Host a game, name your lobby, and friends pick it under Join a game.
+- Join a game lists every online lobby: open ones first, then full ones, battles already under way, and lobbies on a different version, with the reason you can't join.
+- See who's playing right now at https://play.plasticbattalion.com, updated live, and how many online battles have been finished today, in the last 7 and 30 days, and in total.
 - A lobby can have a password. It still shows in the list, marked as needing one.
 - A lobby holds up to 16 people. The map sets how many can play, four on the table, and everyone else watches. Everyone joins as a spectator, and the host gives them a place or swaps people around.
 - The lobby lists everyone beside the chat. Players have a helmet and their army's colour, and spectators are white with an eye.
@@ -21,6 +23,7 @@ What changed in each version of Plastic Battalion, newest first.
 
 ### Changed
 
+- The battle behind the menus never ends. Mixed groups of soldiers and tanks keep charging in from both sides, and it no longer starts again when one side wins.
 - Every army starts with just its headquarters and one truck.
 - The ready-made battle types are gone. Set each place to a computer, Open or Empty, and pick the teams yourself.
 - Computers build fewer towers and trucks when armies are small, so they still have soldiers to attack with, and send bigger attacks when armies are large.
@@ -35,7 +38,10 @@ What changed in each version of Plastic Battalion, newest first.
 ### Fixed
 
 - If you were knocked out of a battle with friends while others fought on, pressing Enter threw you into a new battle against computers. If you were the host, it ended the battle for everyone.
+- Moving or resizing the window, or just holding its title bar, froze the game. In a battle with friends everyone had to wait, and you could be dropped. The game now carries on.
+- The stats box (F3) covered the main menu.
 - In a short window, the lobby ran off the screen and Start couldn't be reached. Menus now shrink to fit.
+- If you were minimised when a battle ended and the host started another, you got stuck or were thrown out of it. Your game now follows along.
 - If you watched your battle, left the lobby and made another, your place could be mixed up.
 - After you were knocked out, the game could say your friend was still fighting when only computers were left.
 - A new building was never started if your only truck on Build had been told to stop. Another truck now takes the job.

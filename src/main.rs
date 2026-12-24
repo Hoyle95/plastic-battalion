@@ -48,7 +48,6 @@ const HELP: [(&str, Deed); 3] = [("stats", Deed::Stats), ("screenshot", Deed::Sc
 const GAME: sim::Rules = sim::Rules { roam: [false, true], fight: true };
 const BACKDROP: sim::Rules = sim::Rules { roam: [true, true], fight: true };
 const LOOKS: [&str; 3] = ["Low", "Medium", "High"];
-const CROWD: usize = 500;
 const SHOW: sim::Rules = sim::Rules { roam: [true, true], fight: false };
 
 enum Lobby {
@@ -214,7 +213,7 @@ fn run() -> Result<(), String> {
         game.start.ai = [Skill::Normal; sim::ARMIES];
     }
     game.start.ai[0] = if o.both { Skill::Normal } else { Skill::Person };
-    let first = if menu.open() { Setup::new(CROWD, BACKDROP) } else { game };
+    let first = if menu.open() { Setup::backdrop(battle::SEED) } else { game };
     let mut scene = first.stage(&scenes);
     let mut battle = Battle::new(first, scene, 0, None);
     battle.skip(o.skip);
@@ -284,7 +283,30 @@ fn run() -> Result<(), String> {
         for (_, act, x, y) in o.play.iter().filter(|p| p.0 == frames) {
             window.pretend(act, *x, *y);
         }
-        let mut input = window.input(&mut keys);
+        let still = settings.open || menu.open() && menu.playing;
+        let mut input = window.input(&mut keys, &mut |size| {
+            if benchmark.is_some() {
+                return;
+            }
+            let dt = std::mem::replace(&mut last, Instant::now()).elapsed().as_secs_f32();
+            if let Lobby::Open(link) = &mut lobby {
+                early = link.lobby(&mut menu.table).or(early);
+            }
+            let flow = if still && !battle.shared() || battle.paused() { 0.0 } else { dt };
+            battle.update(flow);
+            for event in std::mem::take(&mut battle.events) {
+                effects.take(event, &battle);
+            }
+            effects.update(flow);
+            effects.stand(&battle, command.picked_site(), None);
+            sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
+            if !menu.playing {
+                camera.jump(drift(started.elapsed().as_secs_f32()));
+            }
+            if frames > 0 && size.0 > 0 && size.1 > 0 {
+                let _ = renderer.draw(size, scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), None);
+            }
+        });
         if let Some(at) = input.press.map(|p| p.0).or(input.release).or(input.mouse) {
             pointer = Some(at);
         }
@@ -428,8 +450,10 @@ fn run() -> Result<(), String> {
         last = Instant::now();
         smooth += (dt - smooth) * 0.05;
         paces[frames as usize % extras::TIMES] = dt * 1000.0;
-        let size = window.pixels();
-        if size.0 == 0 || size.1 == 0 {
+        let shown = window.pixels();
+        let small = shown.0 == 0 || shown.1 == 0;
+        let size = if small { (1280, 720) } else { shown };
+        if small && early.is_none() && battle.link.as_ref().is_none_or(|l| l.playing()) {
             window.rest();
             if let Lobby::Open(link) = &mut lobby {
                 early = link.lobby(&mut menu.table).or(early);
@@ -512,7 +536,7 @@ fn run() -> Result<(), String> {
             menu.visit(link.table.clone(), link.side, !link.hosting());
             menu.shared = link.hosting();
             lobby = Lobby::Open(link);
-            change = Some((Setup { seed, ..Setup::new(CROWD, BACKDROP) }, None));
+            change = Some((Setup::backdrop(seed), None));
         }
         let over = battle.trouble().is_some() || battle.won().is_some();
         if over && !told_over && menu.playing {
@@ -576,13 +600,13 @@ fn run() -> Result<(), String> {
             if let Some(mut setup) = next {
                 setup.start.ai[!setup.watch as usize..].iter_mut().filter(|a| **a == Skill::Person).for_each(|a| *a = Skill::Normal);
                 change = Some((Setup { seed, ..setup }, None));
-            } else if choice == Some(Choice::Leave) || (!menu.playing && battle.winner().is_some()) {
+            } else if choice == Some(Choice::Leave) {
                 menu.playing = false;
-                change = Some((Setup { seed, ..Setup::new(CROWD, BACKDROP) }, None));
+                change = Some((Setup::backdrop(seed), None));
             }
         }
         if let Some((setup, link)) = change {
-            if setup.rules.roam != BACKDROP.roam {
+            if !setup.waves {
                 (menu.playing, menu.page) = (true, Page::Shut);
                 log::note(&format!("Battle begins: {:?}, teams {:?}, {} soldiers, seed {:x}, {}", setup.start.ai, setup.start.team, setup.count, setup.seed, link.as_ref().map_or("alone".into(), |l| format!("{} people, place {}", l.table.people(), l.side))));
                 game = setup;
@@ -650,7 +674,7 @@ fn run() -> Result<(), String> {
                 break;
             }
             effects.clear(&scene.obstacles);
-            battle = Battle::new(Setup::new(CROWD, BACKDROP), scene, battle.version + 1, None);
+            battle = Battle::new(Setup::backdrop(seed), scene, battle.version + 1, None);
         }
         let covered = settings.open || menu.open();
         let flow = if (settings.open || menu.open() && menu.playing) && !battle.shared() || battle.paused() { 0.0 } else { dt };
@@ -839,7 +863,9 @@ fn run() -> Result<(), String> {
             screen.ui.undress();
             notice = (format!("The pictures could not be used: {e}"), 10.0);
         }
-        if !renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), capture.as_deref())? {
+        if small {
+            missed = capture;
+        } else if !renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), capture.as_deref())? {
             missed = capture;
         } else if frames < 9 {
             log::note("First picture drawn");

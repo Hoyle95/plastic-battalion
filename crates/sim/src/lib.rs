@@ -4,6 +4,7 @@ mod burner;
 mod chase;
 mod field;
 mod tower;
+mod waves;
 
 pub use arms::Class;
 pub use burner::ALARM;
@@ -221,6 +222,7 @@ pub struct World {
     rank: Vec<u16>,
     kind: Vec<Kind>,
     based: bool,
+    waves: Option<waves::Waves>,
     base: Base,
     hits: Vec<Hit>,
     shells: Vec<Shell>,
@@ -291,6 +293,7 @@ impl World {
             rank: (0..count as u16).collect(),
             kind: vec![Kind::Soldier; count],
             based: false,
+            waves: None,
             base: Base::default(),
             hits: Vec::new(),
             shells: Vec::new(),
@@ -681,6 +684,7 @@ impl World {
             self.gait[i] = [0; 2];
             self.events.push(Event::Fall { unit: i as u16, by, kind: self.kind[i], blast });
             self.lost(i);
+            self.bury(i);
         }
     }
 
@@ -1112,6 +1116,7 @@ impl World {
         if self.based {
             self.manage();
         }
+        self.surge();
         self.sort();
         std::mem::swap(&mut self.previous, &mut self.position);
         let mut resting = std::mem::take(&mut self.rest_next);

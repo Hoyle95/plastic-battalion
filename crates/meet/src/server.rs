@@ -1,5 +1,5 @@
 use crate::talk::{ABSENT, Ask, BUSY, FULL, LARGEST, LOCKED, Listed, Notice, OTHER, RELAY_HEAD, RUDE, STARTED, TAKEN, TOO_MANY, Tell, UP, unwrap, wrap};
-use crate::{decent, random, tidy};
+use crate::{decent, random, release, tidy};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -10,8 +10,10 @@ const FORGET: Duration = Duration::from_secs(35);
 const IDLE: Duration = Duration::from_secs(40);
 const PENANCE: Duration = Duration::from_secs(300);
 const GUESSES: u32 = 8;
-const PAGE: usize = 10;
-const PAGES: usize = 4;
+const SHORTEST: Duration = Duration::from_secs(60);
+const PAGE: usize = 9;
+const PAGES: usize = 5;
+const SHOWN: usize = 200;
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -53,6 +55,8 @@ struct Lobby {
     notice: Notice,
     at: SocketAddrV4,
     seen: Instant,
+    begun: Instant,
+    over: bool,
     order: u64,
 }
 
@@ -69,6 +73,7 @@ struct Way {
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub struct Count {
     pub lobbies: usize,
+    pub finished: u64,
     pub introduced: u64,
     pub relayed: u64,
     pub refused: u64,
@@ -90,6 +95,16 @@ pub struct Server {
 }
 
 pub type Out = Vec<(SocketAddrV4, Vec<u8>)>;
+
+fn numbered(version: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || ".-+".contains(c);
+    version.starts_with(|c: char| c.is_ascii_digit()) && version.chars().all(plain) && decent(release(version))
+}
+
+fn quoted(text: &str) -> String {
+    let safe = |c: char| if c.is_alphanumeric() || " .-+".contains(c) { c.to_string() } else { c.encode_utf16(&mut [0; 2]).iter().map(|u| format!("\\u{u:04x}")).collect() };
+    format!("\"{}\"", text.chars().map(safe).collect::<String>())
+}
 
 fn squash(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
@@ -153,6 +168,10 @@ impl Server {
         if notice.key == 0 || name.is_empty() || tidy(&notice.name, crate::LONGEST_LOBBY) != notice.name || !decent(&notice.name) {
             return RUDE;
         }
+        if !numbered(&notice.version) {
+            return OTHER;
+        }
+        notice.people = notice.people.min(notice.places);
         if let Some(key) = self.names.get(&name).copied().filter(|key| *key != notice.key) {
             if self.lobbies.get(&key).is_some_and(|l| l.at != from) {
                 return TAKEN;
@@ -170,6 +189,13 @@ impl Server {
             if old.at != from {
                 self.ways.values_mut().filter(|w| w.host && w.lobby == key).for_each(|w| w.here = from);
             }
+            if notice.games != old.notice.games && old.notice.started && !old.over {
+                self.count.finished += (now - old.begun >= SHORTEST) as u64;
+                old.over = true;
+            }
+            if !(notice.started && old.notice.started) {
+                (old.begun, old.over) = (now, false);
+            }
             (old.notice, old.at, old.seen) = (notice, from, now);
             return UP;
         }
@@ -179,7 +205,7 @@ impl Server {
         }
         self.order += 1;
         self.names.insert(name, key);
-        self.lobbies.insert(key, Lobby { notice, at: from, seen: now, order: self.order });
+        self.lobbies.insert(key, Lobby { notice, at: from, seen: now, begun: now, over: false, order: self.order });
         UP
     }
 
@@ -190,12 +216,12 @@ impl Server {
     }
 
     fn list(&self, from: SocketAddrV4, version: &str, out: &mut Out) {
-        let open = |n: &Notice| n.listed && !n.started && n.version == version && n.people < n.places;
-        let mut found: Vec<&Lobby> = self.lobbies.values().filter(|l| open(&l.notice)).collect();
-        found.sort_unstable_by_key(|l| std::cmp::Reverse(l.order));
+        let open = |n: &Notice| !n.started && n.version == version && n.people < n.places;
+        let mut found: Vec<&Lobby> = self.lobbies.values().filter(|l| l.notice.listed).collect();
+        found.sort_unstable_by_key(|l| (!open(&l.notice), std::cmp::Reverse(l.order)));
         found.truncate(PAGE * PAGES);
         let mut pages = found.chunks(PAGE).enumerate().map(|(n, page)| {
-            let lobbies = page.iter().map(|l| &l.notice).map(|n| Listed { name: n.name.clone(), locked: !n.password.is_empty(), people: n.people, places: n.places });
+            let lobbies = page.iter().map(|l| &l.notice).map(|n| Listed { name: n.name.clone(), version: n.version.clone(), locked: !n.password.is_empty(), started: n.started, people: n.people, places: n.places });
             Tell::List(n as u8, lobbies.collect()).encode()
         });
         out.push((from, pages.next().unwrap_or_else(|| Tell::List(0, Vec::new()).encode())));
@@ -279,6 +305,17 @@ impl Server {
         self.guesses.retain(|_, g| now - g.1 < PENANCE);
     }
 
+    pub fn board(&self, [today, week, month, all]: [u64; 4]) -> String {
+        let mut found: Vec<&Lobby> = self.lobbies.values().filter(|l| l.notice.listed).collect();
+        found.sort_unstable_by_key(|l| std::cmp::Reverse(l.order));
+        let people = |fighting| found.iter().filter(|l| (l.notice.started && !l.over) == fighting).map(|l| l.notice.people as usize).sum::<usize>();
+        let battles = found.iter().filter(|l| l.notice.started).count();
+        let rows: Vec<String> = found.iter().take(SHOWN).map(|l| (&l.notice, l.over)).map(|(n, over)| {
+            format!("{{\"name\":{},\"version\":{},\"locked\":{},\"started\":{},\"over\":{over},\"people\":{},\"places\":{}}}", quoted(&n.name), quoted(release(&n.version)), !n.password.is_empty(), n.started, n.people, n.places)
+        }).collect();
+        format!("{{\"waiting\":{},\"playing\":{},\"lobbies\":{},\"battles\":{battles},\"finished\":{{\"today\":{today},\"week\":{week},\"month\":{month},\"all\":{all}}},\"list\":[{}]}}\n", people(false), people(true), found.len() - battles, rows.join(","))
+    }
+
     pub fn count(&self) -> Count {
         Count { lobbies: self.lobbies.len(), ..self.count }
     }
@@ -300,7 +337,7 @@ mod tests {
 
     fn notice(key: u64, name: &str) -> Notice {
         let near = Some(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 5), 24680));
-        Notice { key, version: "1.0".into(), name: name.into(), password: String::new(), listed: true, started: false, people: 1, places: 2, near }
+        Notice { key, games: 0, version: "1.0".into(), name: name.into(), password: String::new(), listed: true, started: false, people: 1, places: 2, near }
     }
 
     impl World {
@@ -387,11 +424,11 @@ mod tests {
         w.open(at(1, 10), notice(5, "One"));
         assert_eq!(w.why(at(2, 1), "Two", ""), ABSENT);
         w.open(at(1, 10), Notice { started: true, ..notice(5, "One") });
-        assert_eq!((w.why(at(2, 1), "One", ""), w.list().len()), (STARTED, 0));
+        assert_eq!((w.why(at(2, 1), "One", ""), w.list().len()), (STARTED, 1));
         w.open(at(1, 10), Notice { people: 2, ..notice(5, "One") });
         assert_eq!(w.why(at(2, 1), "One", ""), FULL);
         w.open(at(1, 10), Notice { version: "0.9".into(), ..notice(5, "One") });
-        assert_eq!((w.why(at(2, 1), "One", ""), w.list().len()), (OTHER, 0));
+        assert_eq!((w.why(at(2, 1), "One", ""), w.list().len()), (OTHER, 1));
         w.open(at(1, 10), Notice { password: "secret".into(), listed: false, ..notice(5, "One") });
         assert_eq!((w.why(at(2, 1), "One", ""), w.list().len()), (LOCKED, 0));
         assert_eq!(w.why(at(2, 1), "One", "secret"), UP);
@@ -453,12 +490,55 @@ mod tests {
     fn the_list_fits_in_small_packets() {
         let mut w = World::new(Limits { each: 100, ..Limits::default() });
         for n in 0..60 {
-            assert_eq!(w.open(at(1, 10), notice(n + 1, &format!("{n:02}{}", "\u{4e16}".repeat(22)))), UP);
+            assert_eq!(w.open(at(1, 10), Notice { version: "1.0+34567890123456789012".into(), ..notice(n + 1, &format!("{n:02}{}", "\u{20000}".repeat(22))) }), UP);
         }
         let list = w.list();
         assert!(list.len() == PAGE * PAGES && list[0].starts_with("59"));
         let data = Ask::List("1.0".into()).encode(w.cookies[&at(99, 1)]);
         assert!(w.raw(at(99, 1), &data).iter().all(|(_, d)| d.len() <= LARGEST));
+    }
+
+    #[test]
+    fn every_lobby_is_listed_and_the_open_ones_come_first() {
+        let mut w = World::new(Limits::default());
+        w.open(at(1, 10), notice(1, "Open"));
+        w.open(at(1, 11), Notice { password: "secret".into(), ..notice(2, "Locked") });
+        w.open(at(1, 12), Notice { version: "0.9+ab".into(), ..notice(3, "Older") });
+        w.open(at(1, 13), Notice { started: true, people: 9, ..notice(4, "It's \"on\" <b>") });
+        w.open(at(1, 14), Notice { listed: false, ..notice(5, "Hidden") });
+        assert_eq!(w.list(), ["Locked", "Open", "It's \"on\" <b>", "Older"]);
+        let board = w.server.board([1, 2, 3, 4]);
+        assert!(board.starts_with("{\"waiting\":3,\"playing\":2,\"lobbies\":3,\"battles\":1,\"finished\":{\"today\":1,\"week\":2,\"month\":3,\"all\":4},"), "{board}");
+        assert!(board.contains("{\"name\":\"Older\",\"version\":\"0.9\",\"locked\":false,\"started\":false,\"over\":false,\"people\":1,\"places\":2}"), "{board}");
+        assert!(board.contains("It\\u0027s \\u0022on\\u0022 \\u003cb\\u003e") && !board.contains("secret") && !board.contains("Hidden") && !board.contains("203.0"), "{board}");
+        for version in ["", "v1", "1.0 <b>", "1.0-nazi", "1.0\u{e9}"] {
+            assert_eq!(w.open(at(2, 10), Notice { version: version.into(), ..notice(9, "Odd") }), OTHER);
+        }
+    }
+
+    #[test]
+    fn finished_battles_are_counted_once() {
+        let mut w = World::new(Limits::default());
+        let mut tell = |wait: u64, games, started| {
+            w.now += Duration::from_secs(wait);
+            assert_eq!(w.open(at(1, 10), Notice { games, started, ..notice(1, "Bob") }), UP);
+            w.server.count().finished
+        };
+        assert_eq!([tell(0, 5, false), tell(90, 5, true), tell(10, 6, true), tell(5, 5, false)], [0; 4]);
+        assert_eq!([tell(5, 5, true), tell(300, 5, true), tell(10, 6, true), tell(10, 6, true), tell(10, 6, false)], [0, 0, 1, 1, 1]);
+        assert_eq!([tell(10, 6, true), tell(200, 6, false), tell(5, 6, true), tell(90, 7, false)], [1, 1, 1, 2]);
+        assert_eq!([tell(5, 7, true), tell(20, 8, true), tell(300, 9, true)], [2; 3]);
+    }
+
+    #[test]
+    fn a_finished_battle_says_so() {
+        let mut w = World::new(Limits::default());
+        for (games, started, says) in [(0, true, "\"waiting\":0,\"playing\":2"), (1, true, "\"waiting\":2,\"playing\":0"), (1, false, "\"waiting\":2"), (1, true, "\"playing\":2")] {
+            w.now += Duration::from_secs(9);
+            w.open(at(1, 10), Notice { games, started, people: 2, ..notice(1, "Bob") });
+            let board = w.server.board([0; 4]);
+            assert!(board.contains(says) && board.contains(&format!("\"over\":{}", says.contains(":2,\"playing\""))), "{board}");
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 pub mod server;
 pub mod talk;
+pub mod tally;
 pub mod words;
 
 pub use words::{decent, proper, tidy};
@@ -10,6 +11,10 @@ pub const PORT: u16 = 24681;
 pub const LONGEST_LOBBY: usize = 24;
 pub const LONGEST_PASSWORD: usize = 24;
 pub const LONGEST_VERSION: usize = 24;
+
+pub fn release(version: &str) -> &str {
+    version.split('+').next().unwrap_or("")
+}
 
 pub fn random() -> u64 {
     let mut hasher = RandomState::new().build_hasher();

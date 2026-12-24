@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Who's playing Plastic Battalion</title>
+<meta name="description" content="Live lobbies and battles in Plastic Battalion, a free strategy game with plastic army men.">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="live.css">
+<script src="live.js" defer></script>
+</head>
+<body>
+<main>
+	<header>
+		<h1><img src="name.svg" alt="Plastic Battalion" width="420" height="96"></h1>
+		<p id="state" role="status">Looking</p>
+	</header>
+	<div class="stripes"></div>
+	<dl>
+		<div><dt>People online</dt><dd id="people">-</dd></div>
+		<div><dt>In battle</dt><dd id="playing">-</dd></div>
+		<div><dt>Waiting in lobbies</dt><dd id="waiting">-</dd></div>
+	</dl>
+	<section>
+		<h2>Battles finished</h2>
+		<dl class="four">
+			<div><dt>Today</dt><dd id="today">-</dd></div>
+			<div><dt>Last 7 days</dt><dd id="week">-</dd></div>
+			<div><dt>Last 30 days</dt><dd id="month">-</dd></div>
+			<div><dt>All time</dt><dd id="all">-</dd></div>
+		</dl>
+	</section>
+	<section>
+		<h2>Open lobbies <span id="lobbies"></span></h2>
+		<ul id="open"></ul>
+	</section>
+	<section>
+		<h2>Battles <span id="battles"></span></h2>
+		<ul id="fights"></ul>
+	</section>
+	<footer>
+		<p>To join one, open the game and choose Join a game. You need the same version as the host.</p>
+		<p><a href="https://github.com/Hoyle95/plastic-battalion/releases">Get the game, it's free</a> <a href="https://discord.gg/MxaGPbFKxK">Discord</a></p>
+		<p>Only online battles are counted, from 23 December 2026. Playing alone against computers and home network games aren't. A battle counts as finished when someone wins it after at least a minute. Days start at midnight UTC. All that's kept is how many battles finished each day.</p>
+	</footer>
+</main>
+<noscript><p class="plain">This page needs JavaScript to show live lobbies.</p></noscript>
+</body>
+</html>

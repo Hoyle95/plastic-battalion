@@ -641,7 +641,7 @@ impl World {
         ways(self.base.board.spot[army as usize])
     }
 
-    fn spawn(&mut self, army: u8, kind: Kind, at: [i32; 2]) -> Option<usize> {
+    pub(crate) fn spawn(&mut self, army: u8, kind: Kind, at: [i32; 2]) -> Option<usize> {
         let i = self.position.len();
         if i >= MAX_UNITS {
             return None;

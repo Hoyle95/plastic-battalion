@@ -146,7 +146,7 @@
     <div class="line"><span class="part stamp">Your name</span><input id="nick" value="{nick}" placeholder="Type your name" maxlength="16" action="lobby:name"/></div>
     <div class="message">Pick a lobby. You join as a spectator, and the host gives you a place</div>
     <div id="found">
-      <button repeat="found" class="mod" enabled="open" action="join:found {n}"><b class="does">{name}</b><span class="small">{detail}</span><span class="small">{where}</span></button>
+      <button repeat="found" class="mod" enabled="open" action="join:found {n}"><b class="does">{name}</b><span class="small {odd}">{detail}</span><span class="small">{where}</span></button>
       <div class="small" show="!found">Looking for battles...</div>
     </div>
     <div class="message bad" show="silent.online">The online service isn't answering, so only your own network is listed</div>

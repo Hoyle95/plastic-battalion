@@ -1,0 +1,28 @@
+:root { --face: #434c39; --steel: #59654a; --well: #262c20; --dark: #1a1f16; --ink: #dfe4d9; --quiet: #a9b39e; --bright: #d8c862; color-scheme: dark; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--dark); color: var(--ink); font: 17px/1.5 "Segoe UI", system-ui, sans-serif; padding: 28px 16px; }
+main { max-width: 820px; margin: 0 auto; padding: 24px 26px; display: grid; gap: 22px; background: var(--face); border: 10px solid var(--steel); box-shadow: 0 0 0 2px #14170f, inset 0 0 0 2px #14170f; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; }
+h1 img { display: block; width: 420px; max-width: 100%; height: auto; }
+#state { padding: 3px 12px; font-weight: 700; background: var(--well); border: 1px solid #14170f; color: var(--quiet); }
+#state.live { color: #b6e05a; }
+#state.off { color: #ff9c80; }
+.stripes { height: 11px; background: repeating-linear-gradient(-45deg, #23261d 0 12px, #b59a2c 12px 24px); }
+dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+dl.four { grid-template-columns: repeat(4, 1fr); }
+dl div { padding: 12px 16px; background: var(--well); border: 1px solid; border-color: #14170f var(--steel) var(--steel) #14170f; }
+dt { color: var(--quiet); font-size: 15px; }
+dd { font-size: 40px; line-height: 1.15; font-weight: 700; color: var(--bright); font-variant-numeric: tabular-nums; }
+dl.four dd { font-size: 28px; }
+h2 { font-size: 20px; color: var(--bright); margin-bottom: 8px; }
+h2 span { color: var(--quiet); font-weight: 400; }
+ul { list-style: none; display: grid; gap: 6px; }
+li { padding: 9px 14px; background: var(--well); border: 1px solid; border-color: #14170f var(--steel) var(--steel) #14170f; display: flex; flex-wrap: wrap; gap: 2px 16px; align-items: baseline; }
+li b { flex: 1 1 220px; overflow-wrap: anywhere; }
+li span { color: var(--quiet); font-size: 15px; }
+li.none { color: var(--quiet); }
+footer { display: grid; gap: 6px; font-size: 15px; color: #c3cbb9; }
+a { color: var(--bright); text-underline-offset: 3px; margin-right: 16px; }
+a:focus-visible { outline: 3px solid var(--bright); outline-offset: 3px; }
+.plain { text-align: center; padding: 16px; }
+@media (max-width: 560px) { body { padding: 0; } main { padding: 18px 14px; border-width: 6px; } dl, dl.four { grid-template-columns: 1fr; gap: 6px; } dl div { display: flex; justify-content: space-between; align-items: center; } dd { font-size: 28px; } }

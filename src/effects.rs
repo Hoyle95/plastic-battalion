@@ -19,6 +19,7 @@ const TOUCH: f32 = 1.5;
 const MELT: f32 = 1.7;
 const RUN: f32 = 1.3;
 const SPILLS: usize = 500;
+const DRY: f32 = 0.6;
 const MAX_PUFFS: usize = 700;
 const BUSY: usize = 1400;
 const SMOKE: [f32; 4] = [0.0, 0.0, 7.0, 16.0];
@@ -140,6 +141,7 @@ pub struct Effects {
     pools: Vec<Pool>,
     spills: Vec<Pile>,
     spilt: usize,
+    dry: f32,
     pace: f32,
     trails: Vec<(u16, Vec<Vec3>)>,
     trails_key: Vec<(u16, [i32; 2])>,
@@ -232,6 +234,7 @@ impl Effects {
             pools: Vec::new(),
             spills: Vec::new(),
             spilt: 0,
+            dry: 0.0,
             pace: 0.0,
             trails: Vec::new(),
             trails_key: Vec::new(),
@@ -519,6 +522,11 @@ impl Effects {
     }
 
     fn puddles(&mut self, battle: &Battle, dt: f32) {
+        self.dry += if battle.waves { dt } else { 0.0 };
+        if self.dry > DRY {
+            self.dry -= DRY;
+            self.spills.iter_mut().for_each(|p| p.amount = (p.amount - 1).max(0));
+        }
         let piles = if battle.based { &battle.board.piles } else { &self.spills };
         let real = |p: [i32; 2]| vec3(p[0] as f32 / ONE as f32, 0.0, p[1] as f32 / ONE as f32);
         let wide = |p: &Pile| (0.6 * (p.amount as f32).sqrt()).min(7.5);
@@ -564,7 +572,7 @@ impl Effects {
 
     fn spill(&mut self, at: [f32; 2], army: usize) {
         let at = at.map(|v| (v * ONE as f32) as i32);
-        let near = |p: &&mut Pile| (p.at[0] - at[0]).abs().max((p.at[1] - at[1]).abs()) < sim::MERGE;
+        let near = |p: &&mut Pile| p.amount > 0 && (p.at[0] - at[0]).abs().max((p.at[1] - at[1]).abs()) < sim::MERGE;
         let worth = sim::SCRAP;
         let mut mix = [0; ARMIES];
         mix[army] = worth;
@@ -574,7 +582,9 @@ impl Effects {
             return;
         }
         let new = Pile { at, amount: worth, full: worth, scrap: true, mix, ripe: 0 };
-        if self.spills.len() < SPILLS {
+        if let Some(p) = self.spills.iter_mut().find(|p| p.amount == 0) {
+            *p = new;
+        } else if self.spills.len() < SPILLS {
             self.spills.push(new);
         } else {
             self.spills[self.spilt % SPILLS] = new;
