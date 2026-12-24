@@ -438,7 +438,7 @@ pub(crate) struct Truck {
     pub chore: Option<usize>,
     pub duty: Duty,
     pub store: Option<usize>,
-    flowing: bool,
+    pub(crate) flowing: bool,
     pub prey: u16,
     pub bidden: bool,
     pub flame: Option<u16>,
@@ -660,13 +660,8 @@ impl World {
         ways(self.base.board.spot[army as usize])
     }
 
-    pub(crate) fn spawn(&mut self, army: u8, kind: Kind, at: [i32; 2]) -> Option<usize> {
+    pub(crate) fn enlist(&mut self, army: u8, kind: Kind, at: [i32; 2], facing: [i32; 2]) -> usize {
         let i = self.position.len();
-        if i >= MAX_UNITS {
-            return None;
-        }
-        let at = self.open_spot(at, 0);
-        let facing = [self.ways(army)[0] * ONE, 0];
         self.position.push(at);
         self.previous.push(at);
         self.velocity.push([0; 2]);
@@ -708,14 +703,7 @@ impl World {
             list.push(0);
         }
         self.kind.push(kind);
-        if kind == Kind::Tank {
-            self.base.board.guns.push(Gun { unit: i as u16, from: facing, to: facing });
-        }
-        self.base.board.count[army as usize] += 1;
-        if kind == Kind::Truck {
-            self.base.trucks.push(Truck { unit: i as u16, job: Job::Look, pile: None, load: 0, since: 0, work: None, chore: None, duty: Duty::Collect, store: None, flowing: false, prey: ALONE, bidden: false, flame: None, menace: Menace::default() });
-        }
-        Some(i)
+        i
     }
 
     pub(crate) fn load_of(&self, i: usize) -> i32 {
@@ -1452,10 +1440,13 @@ impl World {
             }
             let kind = site.line[0];
             site.progress += 1;
-            if site.progress < kind.ticks() || self.base.board.count[site.army as usize] >= self.base.board.most {
+            let army = site.army;
+            if site.progress < kind.ticks() || self.base.board.count[army as usize] >= self.base.board.most || !self.vacant(army) {
+                let site = &mut self.base.board.sites[n];
                 site.progress = site.progress.min(kind.ticks());
                 continue;
             }
+            let site = &mut self.base.board.sites[n];
             site.progress = 0;
             site.queue -= 1;
             site.line.rotate_left(1);

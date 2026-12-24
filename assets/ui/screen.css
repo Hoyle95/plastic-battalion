@@ -136,7 +136,8 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .mute.off { padding: 2px 0 0 2px; background: #7c2f20; color: #f0d8d0; border-color: #35120b #b5604e #b5604e #35120b; }
 .mute.off:hover { background: #8f3a29; }
 .mute.off:disabled { opacity: 0.5; }
-#silent { height: 32px; }
+.row #mute-all { width: auto; min-width: 128px; padding: 0 8px; }
+.row #mute-all.off { padding: 2px 7px 0 9px; }
 #news { position: absolute; right: 8px; top: 8px; }
 #news button { height: 34px; padding: 1px 14px; font-size: 15px; background: var(--button-on); color: #ffffff; }
 #lobby { width: 860px; padding: 6px 12px 10px 12px; display: flex; flex-direction: column; gap: 8px; }

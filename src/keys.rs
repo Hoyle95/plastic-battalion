@@ -354,6 +354,9 @@ impl Keys {
 }
 
 pub fn keep(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
     let fresh = path.with_extension("tmp");
     std::fs::write(&fresh, text).and_then(|_| std::fs::rename(&fresh, path))
 }

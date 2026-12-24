@@ -2,10 +2,6 @@
 
 ![Plastic Battalion: green and tan plastic soldiers and tanks fighting on a wooden table, with explosions and pieces of plastic flying](docs/header.jpg)
 
-![The green army lined up and aiming: rifleman, bayonet soldier, grenadier, bazooka, machine gunner, sniper and mortar](docs/green.jpg)
-
-![The tan army lined up at ease: the same seven soldiers with their weapons lowered](docs/tan.jpg)
-
 <p align="center">
   <b><a href="CHANGELOG.md">Changelog</a></b> &nbsp;•&nbsp;
   <b><a href="docs/HOW-TO-PLAY.md">How to play and controls</a></b> &nbsp;•&nbsp;

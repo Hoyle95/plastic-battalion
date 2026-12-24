@@ -1,4 +1,4 @@
-use crate::net::{self, DIFFERS, Door, FULL, Line, REMOVED, STARTED};
+use crate::net::{self, DIFFERS, Door, FULL, Line, REMOVED, SLOW, STARTED};
 use crate::table::{Ask, EVERYONE, HOST, LOBBY, LONGEST_CHAT, PLACES, SPECTATORS, TEAM, Table};
 use crate::wire::{MOST_ORDERS, Message, Turn};
 use sim::{ARMIES, Act, Order};
@@ -11,10 +11,12 @@ const DELAYS: RangeInclusive<u32> = 2..=8;
 const SLACK: u32 = 35;
 const CROWD: usize = 8000;
 const EACH: usize = 64;
+const STEADY: usize = 2;
 const AHEAD: usize = 64;
 const PINGS: Duration = Duration::from_secs(1);
 const LINES: usize = 60;
 const LATE: Duration = Duration::from_millis(700);
+const STUCK: Duration = Duration::from_secs(30);
 const ASK: Duration = Duration::from_secs(30);
 
 const WITHDRAW: u8 = 0;
@@ -38,6 +40,13 @@ struct Queue {
     turns: VecDeque<Turn>,
     next: u32,
     left: bool,
+    spare: usize,
+}
+
+impl Queue {
+    fn room(&self) -> usize {
+        (self.spare + STEADY).min(MOST_ORDERS)
+    }
 }
 
 struct Play {
@@ -57,18 +66,19 @@ impl Play {
     fn new(delay: u32, table: &Table, watching: bool) -> Play {
         let queues = std::array::from_fn(|n| {
             let turns = (0..delay).map(|tick| Turn { tick, ..Default::default() }).collect();
-            table.person(n).then_some(Queue { turns, next: delay, left: false })
+            table.person(n).then_some(Queue { turns, next: delay, left: false, spare: MOST_ORDERS })
         });
         Play { delay, queues, sums: VecDeque::new(), checks: Vec::new(), votes: [false; PLACES], most: if watching { BUFFER } else { AHEAD }, paused: false, done: false, asked: Instant::now(), moved: Instant::now() }
     }
 
     fn take(&mut self, seat: u8, turn: Turn, checked: bool) -> bool {
         let most = self.most;
-        let Some(q) = self.queues.get_mut(seat as usize).and_then(|q| q.as_mut()).filter(|q| !q.left && q.next == turn.tick && q.turns.len() < most) else { return false };
+        let Some(q) = self.queues.get_mut(seat as usize).and_then(|q| q.as_mut()).filter(|q| !q.left && q.next == turn.tick && q.turns.len() < most && turn.orders.len() <= q.room()) else { return false };
         if checked && let Some((at, sum)) = turn.check {
             self.checks.push((seat, at, sum));
         }
         q.next += 1;
+        q.spare = q.room() - turn.orders.len();
         q.turns.push_back(turn);
         true
     }
@@ -348,6 +358,7 @@ impl Link {
         let how = match why {
             REMOVED => "booted by host",
             DIFFERS => "was dropped, because their game stopped matching the others",
+            SLOW => "was dropped, because their game stopped answering",
             _ => "has left",
         };
         let after = if !spectated { ". A computer has taken over their army" } else { "" };
@@ -569,7 +580,7 @@ impl Link {
 
     pub fn plan(&mut self, tick: u32, mut orders: Vec<Order>, check: Option<(u32, u64)>) {
         let Some(play) = &mut self.play else { return };
-        orders.truncate(MOST_ORDERS);
+        orders.truncate(play.queues.get(self.side as usize).and_then(|q| q.as_ref()).map_or(0, |q| q.room()));
         while crowd(&orders) > CROWD {
             orders.pop();
         }
@@ -601,7 +612,8 @@ impl Link {
             None => true,
         });
         if play.checks.len() > AHEAD * 4 {
-            wrong |= 1 << play.checks[0].0;
+            let sent = |seat: u8| play.checks.iter().filter(|c| c.0 == seat).count();
+            wrong |= 1 << (0..ARMIES as u8).max_by_key(|s| sent(*s)).unwrap_or(0);
         }
         if wrong == 0 {
             return;
@@ -626,8 +638,12 @@ impl Link {
         let play = self.play.as_mut()?;
         let waiting = |q: &Queue| q.turns.front().map_or(!q.left, |t| t.tick != tick);
         if play.queues.iter().flatten().any(waiting) {
+            let late = play.queues.iter().enumerate().filter_map(|(n, q)| Some((n, q.as_ref().filter(|q| waiting(q))?.next)));
+            let last = late.min_by_key(|l| l.1).filter(|l| self.host && l.0 != self.side as usize && play.moved.elapsed() > STUCK);
             if alone {
                 self.trouble = Some("The host has left the battle".into());
+            } else if let Some(id) = last.and_then(|l| self.table.id(l.0)) {
+                self.lost(id, SLOW, &mut self.table.clone());
             }
             return None;
         }
@@ -741,7 +757,7 @@ mod tests {
                     continue;
                 }
                 if planned[n] == tick {
-                    let check = (tick % 10 == 5).then_some((tick - 5, tick as u64 + (wrong == Some(n)) as u64));
+                    let check = (tick % 10 == 5).then(|| (tick - 5, tick as u64 + (wrong == Some(n)) as u64));
                     link.plan(tick, vec![Order { army: link.side, units: vec![tick as u16], act: Act::Halt }], check);
                     planned[n] += 1;
                 }
@@ -1112,6 +1128,99 @@ mod tests {
         line.send(&Message::Table(table.clone(), seat as u8));
         let joined = guest.join().unwrap().unwrap();
         assert_eq!((joined.1, joined.2), (table, seat as u8));
+    }
+
+    #[test]
+    fn false_checks_only_catch_whoever_sent_them() {
+        let mut room = fight(2);
+        let play = room[0].0.play.as_mut().unwrap();
+        play.checks.push((1, 900, 1));
+        play.checks.extend((0..AHEAD as u32 * 4).map(|n| (2, 1000 + n, 1)));
+        room[0].0.compare();
+        assert!(room[0].0.table.person(1) && !room[0].0.table.person(2));
+    }
+
+    #[test]
+    fn nobody_can_bury_the_others_in_orders() {
+        let mut room = fight(2);
+        let many = |army: u8| vec![Order { army, units: vec![1], act: Act::Halt }; MOST_ORDERS];
+        for tick in 0..40 {
+            room[1].0.plan(tick, many(1), None);
+        }
+        pump(&mut room);
+        assert!(room[0].0.table.person(1), "an honest game keeps to the limit by itself");
+        for tick in 0..40 {
+            let turn = Turn { tick: tick + room[2].0.play.as_ref().unwrap().delay, check: None, orders: many(2) };
+            room[2].0.tell(&Message::Turn(2, turn));
+        }
+        until(&mut room, |room| !room[0].0.table.person(2));
+        assert!(room[0].0.table.person(1));
+    }
+
+    #[test]
+    fn someone_who_stops_playing_is_not_waited_for_forever() {
+        let mut room = fight(2);
+        room[1].0.plan(0, Vec::new(), None);
+        pump(&mut room);
+        for tick in 0.. {
+            room[0].0.plan(tick, Vec::new(), None);
+            if room[0].0.orders(tick).is_none() {
+                assert!(room[0].0.table.person(1) && room[0].0.table.person(2));
+                room[0].0.play.as_mut().unwrap().moved -= STUCK * 2;
+                room[0].0.orders(tick);
+                break;
+            }
+        }
+        assert!(room[0].0.table.person(1) && !room[0].0.table.person(2), "only the one who is furthest behind goes");
+    }
+
+    #[test]
+    fn rude_messages_never_break_a_lobby_or_a_battle() {
+        use crate::wire::tests::{Dice, wild};
+        for seed in 0..2 {
+            let mut dice = Dice(seed);
+            let mut room = gather(2);
+            let mut tick = 0;
+            for n in 0..1500 {
+                let who = dice.roll(3);
+                let message = wild(&mut dice);
+                let link = &mut room[who].0;
+                match message {
+                    Some(message) if link.host => {
+                        let mut table = link.table.clone();
+                        if let Some(id) = link.lines.get(dice.roll(2)).map(|l| l.0) {
+                            link.lines.iter_mut().for_each(|l| l.1.forgive());
+                            link.serve(id, message, &mut table);
+                        }
+                        if !link.playing() {
+                            link.table = table;
+                        }
+                    }
+                    Some(message) => link.follow(message),
+                    None => {}
+                }
+                if link.host && !link.playing() && dice.roll(30) == 0 {
+                    let table = link.table.clone();
+                    link.begin(5, &table);
+                    tick = 0;
+                } else if link.host && link.playing() && dice.roll(200) == 0 {
+                    link.regroup();
+                }
+                link.out = std::array::from_fn(|_| dice.roll(8) == 0);
+                link.vote();
+                link.say(dice.roll(3) as u8, "hello");
+                link.plan(tick, Vec::new(), Some((tick, 1)));
+                link.orders(tick).into_iter().for_each(|_| tick += 1);
+                let _ = (link.late(), link.asking(), link.wants(), link.paused(), link.channels(), link.hurry());
+                link.trouble = None;
+                assert!(link.chat.len() <= LINES && link.table.id(link.table.host()) == Some(HOST) && (link.side as usize) < PLACES, "seed {seed}, message {n}");
+                link.news.clear();
+                if room[0].0.lines.len() < 2 {
+                    room = gather(2);
+                    tick = 0;
+                }
+            }
+        }
     }
 
     #[test]

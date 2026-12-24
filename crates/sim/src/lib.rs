@@ -11,6 +11,7 @@ pub use burner::ALARM;
 pub use base::{ARMIES, Board, CAP, Duty, Flow, Gun, Hose, Kind, LOAD, MERGE, Make, OPEN, Pile, QUEUE, SCRAP, SITE, Site, Skill, Start, TANK, fits, walk, ways};
 pub use tower::{BEHIND, CLIMB, DECK};
 use base::Base;
+use std::collections::VecDeque;
 use arms::Blast;
 use field::{Field, Ground};
 
@@ -19,6 +20,7 @@ pub const TICKS_PER_SECOND: u32 = 20;
 pub const HALF_X: i32 = 150;
 pub const HALF_Z: i32 = 90;
 pub const MAX_UNITS: usize = 16384;
+pub const SHARE: usize = MAX_UNITS / ARMIES;
 pub const SPACING: i32 = 2662;
 
 const SQUEEZE: i32 = 1435;
@@ -227,7 +229,9 @@ pub struct World {
     rank: Vec<u16>,
     kind: Vec<Kind>,
     based: bool,
-    waves: Option<waves::Waves>,
+    waves: bool,
+    share: usize,
+    fallen: [VecDeque<(u64, u16)>; ARMIES],
     base: Base,
     hits: Vec<Hit>,
     shells: Vec<Shell>,
@@ -299,7 +303,9 @@ impl World {
             rank: (0..count as u16).collect(),
             kind: vec![Kind::Soldier; count],
             based: false,
-            waves: None,
+            waves: false,
+            share: SHARE,
+            fallen: Default::default(),
             base: Base::default(),
             hits: Vec::new(),
             shells: Vec::new(),

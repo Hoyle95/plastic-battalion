@@ -882,6 +882,58 @@ mod tests {
     }
 
     #[test]
+    fn a_monkey_can_not_break_the_menus() {
+        use crate::wire::tests::{Dice, wild_table};
+        let mut screen = Screen::new().unwrap();
+        let mut menu = Menu::new(true);
+        let mut mods = Mods::load(None, &mut screen);
+        let mut dice = Dice(3);
+        let mut seen = std::collections::BTreeSet::new();
+        for n in 0..12_000 {
+            let mut input = Input { enter: dice.roll(12) == 0, cancel: dice.roll(40) == 0, ..Default::default() };
+            for _ in 0..200 {
+                let at = [dice.roll(1600) as f32, dice.roll(900) as f32];
+                if let Hit::Action(name) = screen.ui.hit(at) {
+                    let name = name.to_string();
+                    if ["menu:quit", "game:folder", "mods:new", "benchmark:copy"].contains(&name.as_str()) || name == "menu:back" && dice.roll(8) > 0 {
+                        continue;
+                    }
+                    seen.insert(name.split(' ').next().unwrap().to_string());
+                    input.press = Some(([at[0] / 1600.0, at[1] / 900.0], 1));
+                    break;
+                }
+            }
+            let choice = menu.update(&mut input, &mut screen, (1600, 900), &mut mods);
+            assert!(choice != Some(Choice::Start) || menu.ready(), "step {n}");
+            for (name, value) in std::mem::take(&mut screen.asked) {
+                menu.limit(&name, value.parse().unwrap_or(f32::NAN));
+            }
+            match dice.roll(12) {
+                0 if menu.page == Page::Lobby => menu.table = wild_table(&mut dice),
+                1 if menu.page == Page::Join => {
+                    let table = wild_table(&mut dice);
+                    let side = (0..PLACES).filter(|p| table.id(*p).is_some_and(|id| id != HOST)).last();
+                    side.into_iter().for_each(|side| menu.visit(table.clone(), side as u8, true));
+                }
+                2 => menu.found = (0..dice.roll(60)).map(|n| Found::online(&"W".repeat(n), n % 2 == 0)).collect(),
+                3 => menu.rename(["", "Sam", "WWWWWWWWWWWWWWWWWWWWWWWW"][dice.roll(3)]),
+                4 => menu.side = if menu.guest { dice.roll(PLACES) } else { menu.table.host() },
+                5 => (menu.playing, menu.linked, menu.leading) = (dice.roll(3) == 0, dice.roll(2) == 0, dice.roll(2) == 0),
+                6 => menu.pings = (0..16).map(|id| (id, dice.roll(65536) as u16)).collect(),
+                _ => {}
+            }
+            if menu.page == Page::Shut {
+                menu.page = Page::Main;
+            }
+            assert!(menu.table.id(menu.table.host()) == Some(HOST), "step {n}");
+            menu.show(&mut screen.ui.values, &mods, &Keys::usual(), false);
+            screen.ui.values.flag("keys", false);
+            screen.ui.update([1600.0, 900.0], 1.0, None, false);
+        }
+        assert!(seen.len() > 35, "{seen:?}");
+    }
+
+    #[test]
     fn four_armies_can_take_sides() {
         let mut screen = Screen::new().unwrap();
         let mut menu = Menu::new(true);

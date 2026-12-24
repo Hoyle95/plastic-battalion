@@ -80,7 +80,7 @@ mod tests {
     #[test]
     fn sums_are_right() {
         assert_eq!((!crc(b"123456789", !0), adler(b"Wikipedia")), (0xCBF4_3926, 0x11E6_0398));
-        let data: Vec<u8> = (0..100_003u32).map(|n| (n * n >> 7) as u8 | 0xF0).collect();
+        let data: Vec<u8> = (0..100_003u32).map(|n| (n.wrapping_mul(n) >> 7) as u8 | 0xF0).collect();
         let slow = data.iter().fold((1u32, 0u32), |(a, b), v| {
             let a = (a + *v as u32) % 65521;
             (a, (b + a) % 65521)

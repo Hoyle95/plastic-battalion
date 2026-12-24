@@ -323,9 +323,63 @@ pub fn decode(data: &[u8]) -> Option<Message> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::table::TEAM;
+
+    pub struct Dice(pub u64);
+
+    impl Dice {
+        pub fn roll(&mut self, most: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) as usize % most
+        }
+    }
+
+    pub fn wild_table(dice: &mut Dice) -> Table {
+        let names = ["", "Sam", "WWWWWWWWWWWWWWWW", "{nick}", "<b>\"&"];
+        let mut table = Table::new(names[dice.roll(5)]);
+        for id in 1..=dice.roll(LOBBY + 1) as u8 {
+            table.welcome(id, names[dice.roll(5)]);
+        }
+        for _ in 0..dice.roll(20) {
+            match dice.roll(7) {
+                0 => table.seat(dice.roll(ARMIES), dice.roll(5) as u8),
+                1 | 2 => table.sit(dice.roll(LOBBY) as u8, dice.roll(ARMIES)),
+                3 => _ = table.watch(dice.roll(ARMIES)),
+                4 => table.join_team(dice.roll(ARMIES), dice.roll(TEAMS.len()) as u8),
+                5 => table.trade(dice.roll(ARMIES), dice.roll(ARMIES)),
+                _ => table.paint(dice.roll(ARMIES), dice.roll(COLORS) as u8),
+            }
+        }
+        table
+    }
+
+    pub fn wild(dice: &mut Dice) -> Option<Message> {
+        let byte = dice.roll(256) as u8;
+        let place = dice.roll(PLACES) as u8;
+        let message = match dice.roll(16) {
+            0 => Message::Turn(dice.roll(ARMIES) as u8, Turn { tick: dice.roll(12) as u32, check: Some((dice.roll(9) as u32, 1)), orders: sample().orders }),
+            1 => Message::Gone(place, dice.roll(6) as u8),
+            2 | 3 => Message::Vote(dice.roll(4) as u8),
+            4 => Message::Votes(dice.0 as u32, dice.roll(2) == 0),
+            5 | 6 => Message::Table(wild_table(dice), place),
+            7 => Message::Start(dice.0, dice.roll(12) as u8, wild_table(dice)),
+            8 => Message::Ask([Ask::Color(byte), Ask::Team(byte % 27), Ask::Ready(true), Ask::Watch, Ask::Name("x".repeat(byte as usize))][dice.roll(5)].clone()),
+            9 | 10 => Message::Chat(place, dice.roll(3) as u8, "w".repeat(dice.roll(200))),
+            11 => Message::Ping(dice.0 as u32),
+            12 => Message::Pong(dice.0 as u32),
+            13 => Message::Sorry(byte),
+            14 => Message::Check(dice.roll(90) as u32, dice.0),
+            _ => Message::Pings((0..dice.roll(LOBBY + 1)).map(|n| (n as u8, dice.0 as u16)).collect()),
+        };
+        let mut data = encode(&message)[4..].to_vec();
+        if dice.roll(3) == 0 {
+            let at = dice.roll(data.len());
+            data[at] = byte;
+        }
+        decode(&data)
+    }
 
     fn sample() -> Turn {
         let orders = vec![

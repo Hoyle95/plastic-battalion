@@ -104,6 +104,7 @@ impl Command {
             return;
         }
         self.sites.retain(|&n| battle.board.sites.get(n as usize).is_some_and(|s| s.alive() && s.army == battle.side));
+        self.groups.iter_mut().for_each(|g| g.retain(|&u| battle.units.get(u as usize).is_some_and(|u| u.figure != FALLEN)));
         if let Some(n) = input.menu {
             let make = MENU[n].0;
             if battle.board.tier[battle.side as usize] < make.tier() {

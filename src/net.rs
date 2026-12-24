@@ -51,13 +51,16 @@ const REFUSED: u64 = 0;
 const BARRED: u64 = 1;
 const MOST_BARRED: usize = 64;
 const BOOTED: Duration = Duration::from_secs(600);
-const HAILS: u32 = 100;
+const HAILS: usize = 100;
+const HAILS_EACH: usize = 20;
+const PINGS: usize = 16;
 const HOLE: [u8; 9] = [0xD0; 9];
 
 pub const FULL: u8 = 0;
 pub const STARTED: u8 = 1;
 pub const REMOVED: u8 = 2;
 pub const DIFFERS: u8 = 3;
+pub const SLOW: u8 = 4;
 
 pub const SAME_VERSION: &str = "You have different versions of the game. You both need the newest one";
 pub const TOO_OLD: &str = "Download the latest release to play online";
@@ -72,6 +75,7 @@ pub fn sorry(why: u8) -> &'static str {
         STARTED => "That battle has already started",
         REMOVED => "You were booted by the host. You can come back after 10 minutes",
         DIFFERS => "Your game stopped matching the others, so your battle has ended",
+        SLOW => "Your game stopped answering, so the others carried on without you",
         _ => "That game can't be joined",
     }
 }
@@ -194,6 +198,7 @@ struct Greet {
     since: Instant,
     seal: Seal,
     reply: Vec<u8>,
+    home: Option<Ipv4Addr>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -223,7 +228,7 @@ impl Shown {
 #[derive(Default)]
 struct State {
     key: Option<Key>,
-    hails: Option<(Instant, u32)>,
+    hails: Option<(Instant, Vec<Ipv4Addr>)>,
     peers: Vec<Peer>,
     door: Option<(&'static str, String)>,
     hosted: bool,
@@ -367,28 +372,33 @@ impl State {
                 if self.peers.iter().any(|p| p.their == token) {
                     return;
                 }
-                let hails = self.hails.get_or_insert((now, 0));
+                let Some(ip) = self.whose(path) else { return };
+                let home = Some(ip).filter(|ip| !ip.is_loopback());
+                let hails = self.hails.get_or_insert((now, Vec::new()));
                 if now - hails.0 > BEAT {
-                    *hails = (now, 0);
+                    *hails = (now, Vec::new());
                 }
-                hails.1 += 1;
-                if hails.1 > HAILS {
+                if hails.1.len() >= HAILS || home.is_some() && hails.1.iter().filter(|h| **h == ip).count() >= HAILS_EACH {
                     return;
                 }
+                hails.1.push(ip);
                 let Some((listening, said)) = seal::listen(key, body).filter(|(_, said)| said.len() == CARD) else { return };
-                let own = match self.whose(path) {
+                let own = match () {
                     _ if said[..8 + VERSION] != card(version, "")[..8 + VERSION] => REFUSED,
-                    Some(ip) if self.kept_out(ip) => BARRED,
+                    _ if self.kept_out(ip) => BARRED,
                     _ => meet::random(),
                 };
                 let Some((seal, reply)) = listening.answer(&own.to_le_bytes()) else { return };
                 let reply = headed(HEED, token, &reply);
                 post.send(path, &reply);
                 if own > BARRED {
-                    if self.greets.len() >= GREETS {
+                    let same = |g: &Greet| home.is_some() && g.home == home;
+                    if self.greets.iter().filter(|g| same(g)).count() >= SHARED {
+                        self.greets.remove(self.greets.iter().position(same).unwrap_or(0));
+                    } else if self.greets.len() >= GREETS {
                         self.greets.remove(0);
                     }
-                    self.greets.push(Greet { own, their: token, name: name_on(&said), since: now, seal, reply });
+                    self.greets.push(Greet { own, their: token, name: name_on(&said), since: now, seal, reply, home });
                 }
             }
             _ => {}
@@ -516,7 +526,7 @@ impl Line {
     }
 
     pub fn next(&mut self) -> Result<Option<Message>, ()> {
-        loop {
+        for _ in 0..PINGS {
             match self.take()? {
                 Some(Message::Pong(trip)) => {
                     self.trips.push_back(trip);
@@ -536,6 +546,7 @@ impl Line {
                 None => return Err(()),
             }
         }
+        Ok(None)
     }
 
     pub fn welcome(&mut self) -> bool {
@@ -543,6 +554,11 @@ impl Line {
         let fine = left >= 1.0;
         self.spare = (left - fine as u32 as f32, Instant::now());
         fine
+    }
+
+    #[cfg(test)]
+    pub fn forgive(&mut self) {
+        self.spare.0 = BURST;
     }
 
     pub fn ping(&self) -> Option<u16> {
@@ -1292,6 +1308,38 @@ pub mod tests {
         assert!(Door::at(port, 3, true).is_err());
         drop(door);
         assert!(Door::at(port, 4, true).is_ok());
+    }
+
+    #[test]
+    fn a_flood_of_pings_can_not_hold_up_the_game() {
+        let door = Door::at(0, 1, true).unwrap();
+        let mut peer = Peer::new(1, 2, Path::Straight(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9)), seals().0);
+        peer.inbox.extend((0..5000).map(Message::Ping));
+        door.hub.state().peers.push(peer);
+        let mut line = Line::new(door.hub.clone(), 1);
+        assert!(line.next().unwrap().is_none());
+        assert!(door.hub.state().peers[0].inbox.len() > 4000);
+    }
+
+    #[test]
+    fn one_stranger_can_not_push_the_others_out_of_the_queue() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let post = Post { socket: &socket, server: None };
+        let key = Key::fresh();
+        let public = key.public;
+        let mut state = State { key: Some(key), door: Some(("1.0", "Host".into())), ..State::default() };
+        let mut hail = |ip: u8, n: u64| {
+            let hello = headed(HAIL, n, &seal::call(&public, &card("1.0", "Sam")).unwrap().1);
+            state.meet(&post, Path::Straight(SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, ip), 9)), &hello);
+            state.greets.iter().filter(|g| g.their == 1).count()
+        };
+        assert_eq!(hail(1, 1), 1);
+        assert!((100..180).all(|n| hail(2, n) == 1));
+        assert!((0..5).all(|n| hail(3 + n, 200 + n as u64) == 1));
+        assert_eq!(state.greets.len(), 1 + SHARED + 5);
+        let unknown = headed(HAIL, 999, &seal::call(&public, &card("1.0", "Sam")).unwrap().1);
+        state.meet(&post, Path::Relay(5), &unknown);
+        assert!(state.greets.iter().all(|g| g.their != 999), "a way in that the online service never told us about");
     }
 
     #[test]

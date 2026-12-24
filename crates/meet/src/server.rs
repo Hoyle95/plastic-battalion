@@ -16,6 +16,7 @@ const PAGE: usize = 8;
 const PAGES: usize = 6;
 const NOWHERE: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9);
 const SHOWN: usize = 200;
+pub const BEAT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -386,8 +387,12 @@ impl Server {
         let Ask::Open(notice) = Ask::decode(&data)? else { return None };
         let begun = now.checked_sub(away.saturating_add(Duration::from_secs(begun.parse().ok()?))).unwrap_or(now);
         let (at, over, order) = (at.parse().ok()?, over.parse().ok()?, order.parse().ok()?);
+        let name = squash(&notice.name);
+        if name.is_empty() || self.lobbies.contains_key(&notice.key) || self.names.contains_key(&name) {
+            return None;
+        }
         self.order = self.order.max(order);
-        self.names.insert(squash(&notice.name), notice.key);
+        self.names.insert(name, notice.key);
         self.lobbies.insert(notice.key, Lobby { notice, at, seen: now, begun, over, order, channel: None });
         Some(())
     }
@@ -410,7 +415,7 @@ impl Server {
         let rows: Vec<String> = found.iter().take(SHOWN).map(|l| (&l.notice, l.over)).map(|(n, over)| {
             format!("{{\"name\":{},\"version\":{},\"locked\":{},\"started\":{},\"over\":{over},\"people\":{},\"places\":{}}}", quoted(&n.name), quoted(release(&n.version)), !n.password.is_empty(), n.started, n.people, n.places)
         }).collect();
-        format!("{{\"waiting\":{},\"playing\":{},\"lobbies\":{},\"battles\":{battles},\"finished\":{{\"today\":{today},\"week\":{week},\"month\":{month},\"all\":{all}}},\"list\":[{}]}}\n", people(false), people(true), found.len() - battles, rows.join(","))
+        format!("{{\"every\":{},\"newest\":{},\"waiting\":{},\"playing\":{},\"lobbies\":{},\"battles\":{battles},\"finished\":{{\"today\":{today},\"week\":{week},\"month\":{month},\"all\":{all}}},\"list\":[{}]}}\n", BEAT.as_secs(), quoted(release(&self.newest)), people(false), people(true), found.len() - battles, rows.join(","))
     }
 
     pub fn count(&self) -> Count {
@@ -631,8 +636,10 @@ mod tests {
         w.open(at(1, 12), Notice { version: "0.9+ab".into(), ..notice(3, "Older") });
         w.open(at(1, 13), Notice { started: true, people: 9, ..notice(4, "It's \"on\" <b>") });
         assert_eq!(w.list(), ["Locked", "Open", "It's \"on\" <b>", "Older"]);
+        w.server.newest = "1.0+ab".into();
         let board = w.server.board([1, 2, 3, 4]);
-        assert!(board.starts_with("{\"waiting\":3,\"playing\":2,\"lobbies\":3,\"battles\":1,\"finished\":{\"today\":1,\"week\":2,\"month\":3,\"all\":4},"), "{board}");
+        w.server.newest.clear();
+        assert!(board.starts_with("{\"every\":10,\"newest\":\"1.0\",\"waiting\":3,\"playing\":2,\"lobbies\":3,\"battles\":1,\"finished\":{\"today\":1,\"week\":2,\"month\":3,\"all\":4},"), "{board}");
         assert!(board.contains("{\"name\":\"Older\",\"version\":\"0.9\",\"locked\":false,\"started\":false,\"over\":false,\"people\":1,\"places\":2}"), "{board}");
         assert!(board.contains("It\\u0027s \\u0022on\\u0022 \\u003cb\\u003e") && !board.contains("secret") && !board.contains("203.0"), "{board}");
         for version in ["", "v1", "1.0 <b>", "1.0-nazi", "1.0\u{e9}"] {
@@ -742,12 +749,12 @@ mod tests {
         let mut w = World::new(Limits::default());
         w.server.newest = "2.0".into();
         w.server.recall(w.now, Duration::from_secs(2), &kept);
-        assert_eq!(w.server.board([0; 4]), before);
+        assert_eq!(w.server.board([0; 4]), before.replace("\"newest\":\"1.0\"", "\"newest\":\"2.0\""));
         assert_eq!(w.raw(at(2, 20), &wrap(pass, b"hi")), [(at(1, 10), wrap(other, b"hi"))]);
         assert_eq!(w.raw(at(1, 10), &wrap(other, b"yo")), [(at(2, 20), wrap(pass, b"yo"))]);
         w.now += Duration::from_secs(29);
         assert_eq!(w.open(at(1, 10), bob(0, true)), UP);
-        assert_eq!(w.server.board([0; 4]), before);
+        assert_eq!(w.server.board([0; 4]), before.replace("\"newest\":\"1.0\"", "\"newest\":\"2.0\""));
         assert!(matches!(w.ask(at(9, 1), Ask::List("2.0".into()))[..], [(_, Tell::List(0, ref l))] if l.is_empty()));
         assert_eq!((w.open(at(1, 10), bob(1, true)), w.server.count().finished), (UP, 1));
         assert_eq!(w.ask(at(1, 10), Ask::Open(bob(1, false))), [(at(1, 10), Tell::Outdated)]);
@@ -766,6 +773,40 @@ mod tests {
         w.now += SHORTEST;
         assert_eq!(w.ask(at(1, 10), Ask::Open(Notice { games: 1, ..notice(5, "Bob") })), [(at(1, 10), Tell::Outdated)]);
         assert_eq!((w.server.count().finished, w.server.count().lobbies), (1, 0));
+    }
+
+    #[test]
+    fn a_damaged_state_never_stops_it_starting() {
+        let mut w = World::new(Limits::default());
+        for n in 1..6 {
+            w.open(at(n, 10), notice(n as u64, &format!("Room {n}")));
+            w.ask(at(n + 10, 10), Ask::Knock { nonce: 1, version: "1.0".into(), name: format!("Room {n}"), password: String::new(), near: None });
+        }
+        let good = w.server.keep(w.now).into_bytes();
+        assert!(good.starts_with(b"lobby") && good.windows(4).any(|g| g == b"\nway"));
+        let mut seed = 11u64;
+        let mut roll = |most: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % most
+        };
+        for _ in 0..20_000 {
+            let mut data = good.clone();
+            for _ in 0..1 + roll(6) {
+                let place = roll(data.len());
+                data[place] = b"0123456789abcdef \n:.-"[roll(21)];
+            }
+            data.truncate(if roll(4) == 0 { roll(data.len()) } else { data.len() });
+            let mut server = Server::new(Limits::default(), Key::fresh(), w.now);
+            server.recall(w.now, Duration::from_secs(roll(60) as u64), &String::from_utf8_lossy(&data));
+            server.board([0; 4]);
+            let mut out = Vec::new();
+            for n in 1..6 {
+                server.open(w.now, at(n, 10), notice(n as u64, &format!("Room {n}")));
+                server.ways.keys().copied().collect::<Vec<_>>().into_iter().for_each(|pass| server.relay(w.now, at(n, 10), pass, b"hello", &mut out));
+            }
+            server.sweep(w.now + Duration::from_secs(1000));
+            assert!(server.lobbies.is_empty() && server.names.is_empty() && server.ways.is_empty() && server.knocks.is_empty(), "{}", String::from_utf8_lossy(&data));
+        }
     }
 
     #[test]

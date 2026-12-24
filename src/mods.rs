@@ -3,6 +3,7 @@ use crate::panel::{ICONS, LAYOUT, LETTERS, STYLE, Screen};
 use sdl3_sys::everything::SDL_OpenURL;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::SystemTime;
 use ui::Values;
 use ui::picture::{HEAVIEST, MOST as MOST_PICTURES};
@@ -92,7 +93,17 @@ pub fn setting<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     lines.filter_map(|l| l.split_once('=')).find(|(n, _)| n.trim() == name).map(|(_, v)| v.trim()).filter(|v| !v.is_empty())
 }
 
+static UNSAVED: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn unsaved() -> Option<String> {
+    UNSAVED.lock().unwrap().take()
+}
+
 pub fn remember(path: &Path, name: &str, value: &str) -> std::io::Result<()> {
+    write(path, name, value).inspect_err(|e| *UNSAVED.lock().unwrap() = Some(e.to_string()))
+}
+
+fn write(path: &Path, name: &str, value: &str) -> std::io::Result<()> {
     let old = small(path)?.unwrap_or_default();
     let mut lines: Vec<&str> = old.lines().filter(|l| l.split_once('=').is_none_or(|(n, _)| n.trim() != name)).collect();
     let new = format!("{name} = {value}");
