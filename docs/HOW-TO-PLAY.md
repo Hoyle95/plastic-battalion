@@ -198,7 +198,7 @@ Choose the trucks first.
 
 **Running slowly?** Turn **Shadows** down in Settings.
 
-**Did it crash?** Send us `plastic-battalion-log.txt`, from the game's folder. On Windows, paste `%LOCALAPPDATA%\Programs\Plastic Battalion` into File Explorer's address bar to open it. On Linux, it's the folder you unpacked. The log lists your version of Windows or Linux, your graphics card and driver, and what the game was doing. It has no names, folders, chat or network addresses in it, and it never leaves your computer unless you send it. If you have started the game again since, send `plastic-battalion-log-before.txt`.
+**Did it crash?** Send us `plastic-battalion-log.txt`, from the game's folder: choose **Settings**, then **Open game folder**. If the game won't start, on Windows paste `%LOCALAPPDATA%\Programs\Plastic Battalion` into File Explorer's address bar to open it. On Linux, it's the folder you unpacked. The log lists your version of Windows or Linux, your graphics card and driver, and what the game was doing. It has no names, folders, chat or network addresses in it, and it never leaves your computer unless you send it. If you have started the game again since, send `plastic-battalion-log-before.txt`.
 
 **Want a huge battle?** The Benchmark page has battles without bases, with up to 5,000 soldiers.
 

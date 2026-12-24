@@ -35,7 +35,7 @@ All feedback is welcome: ideas, frustrations, bugs, or what you enjoyed. **[Open
 
 **Running slowly?** Choose **Benchmark** in the menu, then **Run it** (about 25 seconds), and send `plastic-battalion-benchmark.txt` from the same folder.
 
-**Where is the game's folder?** On Windows, paste `%LOCALAPPDATA%\Programs\Plastic Battalion` into File Explorer's address bar and press Enter. On Linux, it's the folder you unpacked.
+**Where is the game's folder?** In the game, choose **Settings**, then **Open game folder**. If the game won't start: on Windows, paste `%LOCALAPPDATA%\Programs\Plastic Battalion` into File Explorer's address bar and press Enter. On Linux, it's the folder you unpacked.
 
 The log has no names, folders, chat or network addresses in it.
 
