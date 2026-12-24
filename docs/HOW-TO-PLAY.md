@@ -47,7 +47,7 @@ You can queue units while a building is still going up. They start when it is fi
 
 ## Trucks
 
-Each truck is set to **Collect** or **Build**, and starts on Collect.
+Each truck is set to **Collect** or **Build**. The truck you start with is on Build, and new ones start on Collect.
 
 - **Build:** trucks fill up with plastic at your base and squirt it onto the building. Buildings go up in the order you placed them. If you run out of plastic, they fetch some and use it straight away. With nothing to build, they collect.
 - If no truck is on Build when you place something, the nearest one switches over.
@@ -171,7 +171,7 @@ Choose the trucks first.
 |---|---|
 | Menu | Esc |
 | See all the keys | F1 |
-| Change the keys | K |
+| Change keybinds | K |
 | Screenshot, saved in `screenshots` in the game's folder | F2 |
 | Stats | F3 |
 | Built-in look, without mods | F4 |

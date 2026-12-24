@@ -822,7 +822,7 @@ fn run() -> Result<(), String> {
         panel::show(values, &battle, &command, &keys, alive);
         values.set("sound.volume", format_args!("{}", sound.volume));
         values.set("sound.state", format_args!("{}", if sound.off() { "off" } else { "" }));
-        values.set("sound.button", format_args!("{}", if sound.off() { "Muted" } else { "Mute" }));
+        values.set("sound.button", format_args!("{}", if sound.off() { "Unmute all" } else { "Mute all" }));
         values.flag("silent", sound.off());
         for (state, button, on) in [("music.state", "music.button", sound.music), ("backdrop.state", "backdrop.button", sound.backdrop), ("effects.state", "effects.button", sound.effects)] {
             values.set(state, format_args!("{}", if on { "" } else { "off" }));

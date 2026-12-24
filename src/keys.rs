@@ -96,7 +96,7 @@ pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Undo, "cancel", "Cancel one", 2, "G"),
     entry(Deed::Again, "battle:new", "Play again, once it is over", 3, "Return"),
     entry(Deed::Pause, "battle:pause", "Ask a friend for a pause", 3, "Pause"),
-    entry(Deed::Keys, "screen:keys", "Change the keys", 3, "K, F1"),
+    entry(Deed::Keys, "screen:keys", "Change keybinds", 3, "K, F1"),
     entry(Deed::Stats, "screen:stats", "Stats", 3, "F3"),
     entry(Deed::Vsync, "screen:vsync", "Vsync", 3, "Ctrl+F2"),
     entry(Deed::Benchmark, "screen:benchmark", "Benchmark", 3, "Ctrl+F3"),

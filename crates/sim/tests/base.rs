@@ -190,10 +190,29 @@ fn a_stopped_builder_does_not_hold_up_a_new_building() {
 }
 
 #[test]
+fn the_first_truck_builds_and_new_ones_collect() {
+    let start = Start { ai: seats([Skill::Person; 2]), plastic: 5000, ..Start::default() };
+    let mut world = World::with_bases(&scenery(), &piles(), HOME, 9, start);
+    let duties = |w: &World| w.board().hoses.iter().filter(|h| h.unit != 1).map(|h| h.duty as u8).collect::<Vec<_>>();
+    let [collect, build] = [sim::Duty::Collect as u8, sim::Duty::Build as u8];
+    world.step(&[]);
+    assert_eq!(duties(&world), [build]);
+    world.step(&[give(Act::Train { site: 0, pick: 0 })]);
+    (0..2000).find(|_| {
+        world.step(&[]);
+        duties(&world).len() == 2
+    });
+    assert_eq!(duties(&world), [build, collect]);
+    world.step(&[give(barracks())]);
+    until_ready(&mut world, 2);
+    assert_eq!(duties(&world), [build, collect]);
+}
+
+#[test]
 fn trucks_keep_to_their_job() {
     let mut world = begin([false; 2]);
     let working = |w: &World| TRUCKS.map(|t| w.board().hoses.iter().any(|h| h.unit == t && h.work.is_some()));
-    world.step(&[crew(&[13, 14], Act::Duty { what: 1 }), give(barracks())]);
+    world.step(&[crew(&TRUCKS[..1], Act::Duty { what: 0 }), crew(&[13, 14], Act::Duty { what: 1 }), give(barracks())]);
     for _ in 0..40 {
         world.step(&[]);
     }

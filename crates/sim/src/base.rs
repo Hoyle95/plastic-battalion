@@ -640,7 +640,10 @@ impl World {
                 self.spawn(army, if i == 5 || i == 6 { Kind::Grenadier } else { Kind::Soldier }, spot);
             }
             for i in 0..start.trucks as i32 {
-                self.spawn(army, Kind::Truck, [at[0] + side * 2 * ONE, at[1] + up * (11 + i * 6) * ONE]);
+                let truck = self.spawn(army, Kind::Truck, [at[0] + side * 2 * ONE, at[1] + up * (11 + i * 6) * ONE]);
+                if i == 0 {
+                    self.keep_building(&truck.map_or(Vec::new(), |n| vec![n as u16]));
+                }
             }
         }
     }

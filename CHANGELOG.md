@@ -13,12 +13,17 @@ What changed in each version of Plastic Battalion, newest first.
 - Every online lobby is in the list, always. To keep one private, give it a password.
 - Only the latest release can play online. Any other version is asked to download it. Playing on your own network still works with any version, as long as everyone has the same one.
 - Join a game is simpler: click a lobby to join it, and lobbies with a password have a padlock, and the password box only appears when you pick one. The box for typing a name or network address is gone.
+- The main sound button in Settings is now **Mute all**. It fades the other three switches, and they come back as you left them.
+- The truck you start with is set to Build. New trucks still start on Collect.
+- Keys are now called keybinds, and "Put them all back" is "Reset changes".
+- Settings takes less room: the list of mods is only as tall as it needs to be.
 - Much faster on computers without a gaming graphics card. On built-in graphics, big battles run nearly three times as fast as before on Low, twice as fast on Medium, and over one and a half times as fast on High. Gaming graphics cards gain about a fifth in big battles.
 - Low and Medium use lighter models for soldiers sooner, and Low smooths edges less. Buildings, vehicles and bricks keep their detail.
 - Screenshots save about four times faster.
 
 ### Fixed
 
+- In the keybinds window, the longest list ran off the bottom. It scrolls now.
 - Soldiers seen from further away had pale, broken shards around their legs and bases. They have new models for that distance.
 - Zoomed in close, a click could pick a building behind the camera.
 - If the graphics driver stops for a moment, the game starts its graphics again and your battle carries on, instead of closing. If it keeps happening, it switches to Low.

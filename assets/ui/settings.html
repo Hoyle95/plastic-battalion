@@ -16,9 +16,7 @@
         <span class="used stamp" show="used">In use</span>
       </button>
     </div>
-    <div id="faults">
-      <div repeat="mods.problems" class="message bad">{text}</div>
-    </div>
+    <div repeat="mods.problems" class="message bad">{text}</div>
     <div class="message">{mods.message}</div>
     <div class="ends">
       <button action="mods:folder">Open the mods folder</button>
@@ -39,20 +37,20 @@
     </div>
     <div class="row">
       <span class="does small">Background battle in the menus</span>
-      <button class="mute {backdrop.state}" action="sound:backdrop">{backdrop.button}</button>
+      <button class="mute {backdrop.state}" enabled="!silent" action="sound:backdrop">{backdrop.button}</button>
     </div>
     <div class="row">
       <span class="does small">Sounds in the game</span>
-      <button class="mute {effects.state}" action="sound:effects">{effects.button}</button>
+      <button class="mute {effects.state}" enabled="!silent" action="sound:effects">{effects.button}</button>
     </div>
     <div class="row">
       <span class="does small">Music in the menus</span>
-      <button class="mute {music.state}" action="sound:music">{music.button}</button>
+      <button class="mute {music.state}" enabled="!silent" action="sound:music">{music.button}</button>
     </div>
-    <div class="part stamp">Keys</div>
+    <div class="part stamp">Keybinds</div>
     <div class="row">
       <span class="does small">Every key can be changed</span>
-      <button action="screen:keys">Change keys</button>
+      <button action="screen:keys">Change keybinds</button>
     </div>
     <div class="part stamp">Files</div>
     <div class="row">
