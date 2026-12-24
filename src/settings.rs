@@ -76,7 +76,10 @@ impl Settings {
             let sure = std::mem::take(&mut self.sure);
             match pressed {
                 Some(Click::Close) => self.shut(),
-                Some(Click::Tab(n)) => self.tab = n,
+                Some(Click::Tab(n)) => {
+                    self.tab = n;
+                    screen.ui.show_row("binds", 0);
+                }
                 Some(Click::Key(entry, slot)) => self.wait = Some((entry, slot)),
                 Some(Click::Reset) if sure => {
                     keys.reset();
@@ -113,7 +116,7 @@ impl Settings {
                 values.put("binds", row, state, format_args!("{}", if waits { "wait" } else if keys.clash(n, slot) { "clash" } else if shown.is_empty() { "none" } else { "" }));
             }
         }
-        values.set("keys.reset", format_args!("{}", if self.sure { "Sure? Click again" } else { "Put them all back" }));
+        values.set("keys.reset", format_args!("{}", if self.sure { "Sure? Click again" } else { "Reset changes" }));
         values.set("keys.kind", format_args!("{}", if self.wait.is_none() && !(self.trouble.is_empty() && keys.warning.is_empty()) { "bad" } else { "" }));
         match self.wait {
             Some((entry, _)) => values.set("keys.message", format_args!("Press a key for \"{}\". Backspace for none, Esc to leave it", ENTRIES[entry].label)),

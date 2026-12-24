@@ -569,6 +569,10 @@ mod tests {
         load().quieten_effects();
         load().quieten_backdrop();
         assert_eq!(kinds(&load()), (false, true, false, true));
+        load().silence();
+        assert_eq!(kinds(&load()), (true, true, false, true));
+        load().silence();
+        assert_eq!(kinds(&load()), (false, true, false, true));
         let _ = std::fs::remove_dir_all(&place);
     }
 
