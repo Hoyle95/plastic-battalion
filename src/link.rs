@@ -135,9 +135,9 @@ impl Link {
         self.lines.iter().any(|l| l.1.relayed())
     }
 
-    pub fn show(&self, server: &str, name: &str, password: &str, listed: bool) {
+    pub fn show(&self, server: &str, name: &str, password: &str) {
         if let Some(door) = &self.door {
-            door.show(server, self.version, name, password, listed, self.table.people(), LOBBY);
+            door.show(server, self.version, name, password, self.table.people(), LOBBY);
         }
     }
 
@@ -724,7 +724,7 @@ mod tests {
             let mut table = Table::new("");
             (1..3).for_each(|n| table.seat(n, FRIEND));
             let mut room = vec![(Link::host(Door::at(0, 1, true).unwrap(), &table, "1.0"), table)];
-            room[0].0.show(&middle.at, "Friday", "secret", true);
+            room[0].0.show(&middle.at, "Friday", "secret");
             let since = Instant::now();
             while room[0].0.door().unwrap().online() != Some(net::Online::Up) {
                 assert!(since.elapsed() < Duration::from_secs(5));

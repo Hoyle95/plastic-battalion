@@ -28,7 +28,7 @@ const BEAT: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(8);
 const FORGET: Duration = Duration::from_secs(4);
 const MOST_FOUND: usize = 4;
-const MOST_FAR: usize = 45;
+const MOST_FAR: usize = 48;
 const GREETS: usize = 32;
 const HOLES: usize = 16;
 const AGAIN: Duration = Duration::from_millis(150);
@@ -58,7 +58,7 @@ pub const REMOVED: u8 = 2;
 pub const DIFFERS: u8 = 3;
 
 pub const SAME_VERSION: &str = "You have different versions of the game. You both need the newest one";
-pub const TOO_OLD: &str = "Your game is out of date. Update it to play online";
+pub const TOO_OLD: &str = "Download the latest release to play online";
 pub const BEHIND: &str = "Your game is older than the host's. Update it to join";
 pub const AHEAD_OF: &str = "The host's game is older than yours. They need to update";
 const LOST: &str = "The connection was lost";
@@ -697,7 +697,7 @@ impl Door {
         }
     }
 
-    pub fn show(&self, server: &str, version: &str, name: &str, password: &str, listed: bool, people: usize, places: usize) {
+    pub fn show(&self, server: &str, version: &str, name: &str, password: &str, people: usize, places: usize) {
         let near = if self.private { Some(Ipv4Addr::LOCALHOST) } else { own_ip() };
         let near = near.zip(self.hub.socket.local_addr().ok()).map(|(ip, own)| SocketAddrV4::new(ip, own.port()));
         let door = self.hub.state().key.as_ref().map(|k| k.public).unwrap_or_default();
@@ -708,7 +708,6 @@ impl Door {
             version: version.into(),
             name: meet::tidy(name, LONGEST_LOBBY),
             password: meet::tidy(password, LONGEST_PASSWORD),
-            listed,
             started: false,
             people: people as u8,
             places: places as u8,
@@ -786,6 +785,11 @@ pub struct Search {
 }
 
 impl Found {
+    #[cfg(test)]
+    pub fn online(name: &str, locked: bool) -> Found {
+        Found { address: name.into(), name: name.into(), people: 1, places: 16, same: true, started: false, far: true, locked, stamp: 0, seen: Instant::now() }
+    }
+
     pub fn open(&self) -> bool {
         self.same && !self.started && self.people < self.places
     }
@@ -1079,10 +1083,6 @@ fn own_ip() -> Option<Ipv4Addr> {
     }
 }
 
-pub fn own_address() -> String {
-    own_ip().map_or("this computer's address".into(), |ip| ip.to_string())
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -1114,7 +1114,7 @@ pub mod tests {
         let (end, behind) = (stop.clone(), wall.clone());
         std::thread::spawn(move || {
             let mut server = Server::new(Limits::default(), key, Instant::now());
-            server.newest = "9.9.9".into();
+            server.newest = "1.0".into();
             let (mut data, mut out) = ([0; 2048], Vec::new());
             while !end.load(Ordering::Relaxed) {
                 let Ok((size, SocketAddr::V4(from))) = socket.recv_from(&mut data) else { continue };
@@ -1171,14 +1171,14 @@ pub mod tests {
     #[test]
     fn the_newest_version_is_told() {
         let middle = middle();
-        assert_eq!(newest(&middle.at).recv_timeout(Duration::from_secs(8)), Ok(Some("9.9.9".into())));
+        assert_eq!(newest(&middle.at).recv_timeout(Duration::from_secs(8)), Ok(Some("1.0".into())));
     }
 
     #[test]
     fn a_lobby_is_found_by_name() {
         let middle = middle();
         let door = Door::at(0, 1, true).unwrap();
-        door.show(&middle.at, "1.0", "Friday night", "", true, 1, 2);
+        door.show(&middle.at, "1.0", "Friday night", "", 1, 2);
         until("up", || door.online() == Some(Online::Up));
         let mut search = Search::new(&middle.at);
         until("listed", || {
@@ -1186,7 +1186,7 @@ pub mod tests {
             search.found.iter().any(|f| f.far && f.name == "Friday night" && !f.locked)
         });
         let other = Door::at(0, 2, true).unwrap();
-        other.show(&middle.at, "1.0", "friday NIGHT", "", true, 1, 2);
+        other.show(&middle.at, "1.0", "friday NIGHT", "", 1, 2);
         until("taken", || matches!(other.online(), Some(Online::Refused(why)) if why == refusal(talk::TAKEN)));
         door.answer("1.0", "Sam", 2, 2);
         search.found.clear();
@@ -1197,9 +1197,9 @@ pub mod tests {
         });
         assert!(search.found.is_empty());
         drop(door);
-        other.show(&middle.at, "1.0", "Friday night", "", true, 1, 2);
+        other.show(&middle.at, "1.0", "Friday night", "", 1, 2);
         until("free again", || other.online() == Some(Online::Up));
-        other.show("127.0.0.1:9", "1.0", "Friday night", "", true, 1, 2);
+        other.show("127.0.0.1:9", "1.0", "Friday night", "", 1, 2);
         until("silent", || other.online() == Some(Online::Silent));
     }
 
@@ -1283,7 +1283,7 @@ pub mod tests {
         assert_eq!(newest(&at).recv_timeout(Duration::from_secs(8)), Ok(None));
         assert_eq!(enter(&Call { to: "Friday".into(), server: at.clone(), ..Call::default() }, "1.0", "Sam").err().as_deref(), Some(TOO_OLD));
         let door = Door::at(0, 1, true).unwrap();
-        door.show(&at, "1.0", "Friday", "", true, 1, 2);
+        door.show(&at, "1.0", "Friday", "", 1, 2);
         until("told", || door.online() == Some(Online::Refused(TOO_OLD)));
         let mut search = Search::new(&at);
         until("told in the list", || {

@@ -64,7 +64,7 @@ A lobby holds up to 16 people, on the same network or over the internet. Everyon
 The map sets how many can play. The table has four places, and everyone else watches.
 
 1. One of you chooses **Host a game**, picks **Online** or **My network only**, then **Create lobby**. If Windows asks, let the game use private networks.
-2. The others choose **Join a game** and pick the lobby. The list shows every online lobby, and says why if one can't be joined: it's full, already in battle, or on a different version of the game. If it isn't listed, they type its name, or the network address the host sees.
+2. The others choose **Join a game** and pick the lobby. The list shows every online lobby, and says why if one can't be joined: it's full, already in battle, or on a different version of the game. A padlock means it needs a password, and the game asks for it.
 3. Everyone joins as a spectator, shown in white with an eye in the list beside the chat. The host presses **Play** beside a name, then the place they should have. Choosing a place someone already has swaps the two.
 4. Players click their colour to choose another, pick a team, then press **Ready**. The host starts the battle.
 
@@ -76,9 +76,9 @@ The map sets how many can play. The table has four places, and everyone else wat
 
 **Keeping it private:** give your lobby a password when you create it. It stays in the list, but people online need the password to join. The names of online lobbies, and how many people are in them, also show on the public page at https://play.plasticbattalion.com. Players' names don't. The page also counts how many online battles were finished each day, and nothing about who played. Games on your own network don't show or count.
 
-**Different versions:** if yours is too old, the game says so and shows a **Get the newest version** button.
+**Different versions:** only the latest release can play online. If yours is different, the game asks you to download it and shows a **Get the newest version** button.
 
-**Encryption:** everything sent online is encrypted. When a battle goes through our service, the service can't read it. Joining by network address, or on your own network, is encrypted too, but the game can't prove that the computer answering is your friend's.
+**Encryption:** everything sent online is encrypted. When a battle goes through our service, the service can't read it. Joining on your own network is encrypted too, but the game can't prove that the computer answering is your friend's.
 
 **Names:** offensive names are blocked, for players and lobbies.
 
@@ -172,7 +172,7 @@ Choose the trucks first.
 | Menu | Esc |
 | See all the keys | F1 |
 | Change the keys | K |
-| Screenshot, saved in the `screenshots` folder next to the game | F2 |
+| Screenshot, saved in `screenshots` in the game's folder | F2 |
 | Stats | F3 |
 | Built-in look, without mods | F4 |
 | Full screen | F11 |
@@ -186,7 +186,7 @@ Choose the trucks first.
 
 **Running slowly?** Turn **Shadows** down in Settings.
 
-**Did it crash?** Send us `plastic-battalion-log.txt`, next to the game. It lists your version of Windows or Linux, your graphics card and driver, and what the game was doing. It has no names, folders, chat or network addresses in it, and it never leaves your computer unless you send it. If you have started the game again since, send `plastic-battalion-log-before.txt`.
+**Did it crash?** Send us `plastic-battalion-log.txt`, from the game's folder. On Windows, paste `%LOCALAPPDATA%\Programs\Plastic Battalion` into File Explorer's address bar to open it. On Linux, it's the folder you unpacked. The log lists your version of Windows or Linux, your graphics card and driver, and what the game was doing. It has no names, folders, chat or network addresses in it, and it never leaves your computer unless you send it. If you have started the game again since, send `plastic-battalion-log-before.txt`.
 
 **Want a huge battle?** The Benchmark page has battles without bases, with up to 5,000 soldiers.
 

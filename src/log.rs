@@ -147,7 +147,7 @@ pub fn alert(message: &str) {
 }
 
 fn hint() -> String {
-    if LOG.try_lock().is_ok_and(|l| l.is_some()) { format!("\n\nPlease send us {FILE}. It is next to the game.") } else { String::new() }
+    if LOG.try_lock().is_ok_and(|l| l.is_some()) { format!("\n\nPlease send us {FILE}, from the game's folder.") } else { String::new() }
 }
 
 pub fn start(folder: Option<PathBuf>, spare: impl Fn() -> Option<PathBuf>, version: &str) -> bool {
