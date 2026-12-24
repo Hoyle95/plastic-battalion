@@ -22,9 +22,9 @@ Play against the computer, or with up to three friends, on your own network or o
 
 ## Download
 
-1. Get the latest version from [Releases](https://github.com/Hoyle95/plastic-battalion/releases). Windows only for now.
-2. Unzip it and run `plastic-battalion.exe`.
-3. If Windows warns you, choose **More info**, then **Run anyway**. The game isn't signed yet.
+1. Get the latest version from [Releases](https://github.com/Hoyle95/plastic-battalion/releases).
+2. **Windows:** run the file ending in `setup.exe`. If Windows warns you, choose **More info**, then **Run anyway**. The game isn't signed yet. To update later, run the newer one: it keeps your settings.
+3. **Linux:** unpack the file ending in `linux.tar.gz` and run `plastic-battalion`. It needs Ubuntu 22.04 or anything as new. It hasn't been tried on many computers yet, so please tell us how it goes.
 
 You need a graphics card with Vulkan 1.3 and an up to date driver.
 
@@ -38,7 +38,7 @@ Choose **Benchmark** in the menu, then **Run it** (about 25 seconds), and **[tel
 
 The log has no names, folders, chat or network addresses in it.
 
-## Made with a lot of AI
+## Made with AI
 
 **This game is made with heavy use of AI.** That includes the code, the models and the sound.
 

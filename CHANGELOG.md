@@ -2,7 +2,7 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
-## 0.8.0-pre-alpha (not released yet)
+## 0.8.0-pre-alpha (2026-12-24)
 
 ### Added
 
@@ -23,6 +23,7 @@ What changed in each version of Plastic Battalion, newest first.
 - Settings has separate switches for the battle behind the menus, the sounds in the game, and the music. The volume and M still cover everything.
 - Offensive names are blocked, for players and lobbies. If someone gets round it, everyone else sees "Player 2" instead.
 - The main menu tells you when a newer version is out, in the top right corner. Click it to open the download page.
+- A Linux version.
 - An installer for Windows. It adds the game to the Start menu, and running a newer one updates it and keeps your settings.
 - The game and its installer have an icon.
 - All your barracks share one queue and train at the same time, and so do your garages. If one is damaged, the others take over what it had waiting.
