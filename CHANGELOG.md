@@ -2,7 +2,7 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
-## Next version (not released yet)
+## 0.9.0-pre-alpha (2026-12-24)
 
 ### Added
 
