@@ -40,6 +40,7 @@
     <div class="row call" show="inviting">
       <div class="lamp {lobby.state}"></div>
       <span class="does message {lobby.warn}">{lobby.says}</span>
+      <button class="wide newest" show="old.host" action="menu:update">Get the newest version</button>
       <button class="wide" action="lobby:online">{lobby.button}</button>
     </div>
     <div class="row online" show="lobby.offline">
@@ -150,6 +151,7 @@
       <div class="small" show="!found">Looking for battles...</div>
     </div>
     <div class="message bad" show="silent.online">The online service isn't answering, so only your own network is listed</div>
+    <div class="line old" show="old"><span class="does message bad">{old.says}</span><button class="wide" action="menu:update">Get the newest version</button></div>
     <div class="message">Not in the list? Type the lobby's name, or your friend's address</div>
     <input id="find" name="address" placeholder="Lobby name" maxlength="60"/>
     <input id="secret" name="password" placeholder="Password, if it has one" maxlength="24"/>

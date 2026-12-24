@@ -523,12 +523,13 @@ fn run() -> Result<(), String> {
         menu.online = if let Lobby::Open(link) = &lobby { link.door().and_then(net::Door::online) } else { None };
         if let Some(told) = news.as_ref().and_then(|n| n.try_recv().ok()) {
             news = None;
-            newest = if meet::newer(&told, VERSION) { told } else { String::new() };
+            menu.outdated |= told.is_none();
+            newest = told.filter(|t| meet::newer(t, VERSION)).unwrap_or_default();
         }
         if menu.page == Page::Join && benchmark.is_none() {
             let search = search.get_or_insert_with(|| net::Search::new(&menu.server));
             search.look(BUILD);
-            menu.silent = search.silent;
+            (menu.silent, menu.outdated) = (search.silent, search.outdated);
             if menu.found != search.found {
                 menu.found.clone_from(&search.found);
             }
@@ -813,7 +814,8 @@ fn run() -> Result<(), String> {
             values.set(state, format_args!("{}", if on { "" } else { "off" }));
             values.set(button, format_args!("{}", if on { "Mute" } else { "Muted" }));
         }
-        values.flag("update", !newest.is_empty());
+        values.flag("update", !newest.is_empty() || menu.outdated);
+        values.set("update.text", format_args!("{}{}", if newest.is_empty() { "Update the game to play online" } else { "New version available: " }, meet::release(&newest)));
         values.set("update.version", format_args!("{}", meet::release(&newest)));
         values.rows("graphics", LOOKS.len());
         for (n, name) in LOOKS.iter().enumerate() {

@@ -1,5 +1,6 @@
-use crate::talk::{ABSENT, Ask, BUSY, FULL, LARGEST, LOCKED, Listed, Notice, OTHER, RELAY_HEAD, RUDE, STARTED, TAKEN, TOO_MANY, Tell, UP, unwrap, wrap};
-use crate::{decent, random, release, tidy};
+use crate::seal::{self, Channel, Key};
+use crate::talk::{ABSENT, Ask, BUSY, FULL, LARGEST, LOCKED, Listed, MARK, Notice, OTHER, OUTDATED, RELAY_HEAD, RUDE, STARTED, TAKEN, TOO_MANY, Tell, UP, unwrap, wrap};
+use crate::{decent, old, random, release, tidy};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -11,13 +12,15 @@ const IDLE: Duration = Duration::from_secs(40);
 const PENANCE: Duration = Duration::from_secs(300);
 const GUESSES: u32 = 8;
 const SHORTEST: Duration = Duration::from_secs(60);
-const PAGE: usize = 9;
-const PAGES: usize = 5;
+const PAGE: usize = 8;
+const PAGES: usize = 6;
+const NOWHERE: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9);
 const SHOWN: usize = 200;
 
 #[derive(Clone, Copy)]
 pub struct Limits {
     pub relay: bool,
+    pub direct: bool,
     pub lobbies: usize,
     pub each: usize,
     pub pairs: usize,
@@ -28,7 +31,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { relay: true, lobbies: 2000, each: 8, pairs: 4000, asks: 10.0, way_bytes: 24_000.0, all_bytes: 2_000_000.0 }
+        Limits { relay: true, direct: true, lobbies: 2000, each: 8, pairs: 4000, asks: 10.0, way_bytes: 24_000.0, all_bytes: 2_000_000.0 }
     }
 }
 
@@ -58,6 +61,7 @@ struct Lobby {
     begun: Instant,
     over: bool,
     order: u64,
+    channel: Option<Channel>,
 }
 
 struct Way {
@@ -80,7 +84,8 @@ pub struct Count {
 }
 
 pub struct Server {
-    limits: Limits,
+    pub limits: Limits,
+    key: Key,
     secret: RandomState,
     begun: Instant,
     lobbies: HashMap<u64, Lobby>,
@@ -112,9 +117,10 @@ fn squash(name: &str) -> String {
 }
 
 impl Server {
-    pub fn new(limits: Limits, now: Instant) -> Server {
+    pub fn new(limits: Limits, key: Key, now: Instant) -> Server {
         Server {
             limits,
+            key,
             secret: RandomState::new(),
             begun: now,
             lobbies: HashMap::new(),
@@ -138,29 +144,48 @@ impl Server {
         if let Some((pass, inner)) = unwrap(data) {
             return self.relay(now, from, pass, inner, out);
         }
-        let Some((ask, cookie)) = Ask::decode(data) else { return };
+        let sealed = data.strip_prefix(MARK).and_then(|d| d.split_first_chunk::<8>()).filter(|(_, hello)| hello.len() > seal::EXTRA);
+        let Some(cookie) = sealed.map(|(c, _)| u64::from_le_bytes(*c)).or_else(|| old::seen(data)) else {
+            if data.starts_with(b"PBM") && ![MARK, OUTDATED, b"PBM1"].iter().any(|m| data.starts_with(*m)) {
+                out.push((from, OUTDATED.to_vec()));
+            }
+            return;
+        };
         let slot = (now - self.begun).as_secs() / COOKIE + 1;
         if cookie != self.cookie(from, slot) && cookie != self.cookie(from, slot - 1) {
-            return out.push((from, Tell::Cookie(self.cookie(from, slot)).encode()));
+            let new = self.cookie(from, slot);
+            return out.push((from, if sealed.is_some() { seal::cookie(new) } else { old::cookie(new) }));
         }
         let rate = self.limits.asks;
         if !self.askers.entry(*from.ip()).or_insert_with(|| Bucket::full(rate, now)).spend(1.0, rate, now) {
             self.count.refused += 1;
             return;
         }
+        let Some((_, hello)) = sealed else {
+            return out.extend(old::answer(data, &self.newest).map(|d| (from, d)));
+        };
+        if let Some((channel, ask)) = Channel::open(&self.key, hello) {
+            self.act(now, from, channel, ask, out);
+        }
+    }
+
+    fn act(&mut self, now: Instant, from: SocketAddrV4, mut channel: Channel, ask: Ask, out: &mut Out) {
         match ask {
             Ask::Open(notice) => {
                 let key = notice.key;
                 let how = self.open(now, from, notice);
-                out.push((from, Tell::Opened(key, how).encode()));
+                out.push((from, channel.say(&Tell::Opened(key, how))));
+                if let Some(lobby) = self.lobbies.get_mut(&key).filter(|_| how == UP) {
+                    lobby.channel = Some(channel);
+                }
             }
             Ask::Close(key) => self.close(key),
-            Ask::List(version) => self.list(from, &version, out),
-            Ask::Newest => out.push((from, Tell::Newest(self.newest.clone()).encode())),
+            Ask::List(version) => self.list(from, &version, &mut channel, out),
+            Ask::Newest => out.push((from, channel.say(&Tell::Newest(self.newest.clone())))),
             Ask::Knock { nonce, version, name, password, near } => {
-                if let Err(why) = self.knock(now, from, nonce, &version, &name, &password, near, out) {
+                if let Err(why) = self.knock(now, from, nonce, &version, &name, &password, near, &mut channel, out) {
                     self.count.refused += 1;
-                    out.push((from, Tell::Sorry(nonce, why).encode()));
+                    out.push((from, channel.say(&Tell::Sorry(nonce, why))));
                 }
             }
         }
@@ -208,7 +233,7 @@ impl Server {
         }
         self.order += 1;
         self.names.insert(name, key);
-        self.lobbies.insert(key, Lobby { notice, at: from, seen: now, begun: now, over: false, order: self.order });
+        self.lobbies.insert(key, Lobby { notice, at: from, seen: now, begun: now, over: false, order: self.order, channel: None });
         UP
     }
 
@@ -218,21 +243,21 @@ impl Server {
         }
     }
 
-    fn list(&self, from: SocketAddrV4, version: &str, out: &mut Out) {
+    fn list(&self, from: SocketAddrV4, version: &str, channel: &mut Channel, out: &mut Out) {
         let open = |n: &Notice| !n.started && n.version == version && n.people < n.places;
         let mut found: Vec<&Lobby> = self.lobbies.values().filter(|l| l.notice.listed).collect();
         found.sort_unstable_by_key(|l| (!open(&l.notice), std::cmp::Reverse(l.order)));
         found.truncate(PAGE * PAGES);
-        let mut pages = found.chunks(PAGE).enumerate().map(|(n, page)| {
+        let pages = found.chunks(PAGE).enumerate().map(|(n, page)| {
             let lobbies = page.iter().map(|l| &l.notice).map(|n| Listed { name: n.name.clone(), version: n.version.clone(), locked: !n.password.is_empty(), started: n.started, people: n.people, places: n.places });
-            Tell::List(n as u8, lobbies.collect()).encode()
+            Tell::List(n as u8, lobbies.collect())
         });
-        out.push((from, pages.next().unwrap_or_else(|| Tell::List(0, Vec::new()).encode())));
-        out.extend(pages.map(|p| (from, p)));
+        let none = found.is_empty().then(|| Tell::List(0, Vec::new()));
+        out.extend(pages.chain(none).map(|p| (from, channel.say(&p))));
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn knock(&mut self, now: Instant, from: SocketAddrV4, nonce: u64, version: &str, name: &str, password: &str, near: Option<SocketAddrV4>, out: &mut Out) -> Result<(), u8> {
+    fn knock(&mut self, now: Instant, from: SocketAddrV4, nonce: u64, version: &str, name: &str, password: &str, near: Option<SocketAddrV4>, channel: &mut Channel, out: &mut Out) -> Result<(), u8> {
         let lobby = self.names.get(&squash(name)).and_then(|key| self.lobbies.get(key)).ok_or(ABSENT)?;
         let n = &lobby.notice;
         if n.version != version {
@@ -255,7 +280,7 @@ impl Server {
         if n.people >= n.places {
             return Err(FULL);
         }
-        let (host, key) = (lobby.at, n.key);
+        let (host, key, door) = (lobby.at, n.key, n.door);
         let same = host.ip() == from.ip();
         let theirs = n.near.filter(|_| same);
         let near = near.filter(|a| same && (a.ip().is_private() || a.ip().is_loopback()));
@@ -274,8 +299,12 @@ impl Server {
             }
         };
         let Some(other) = self.ways.get(&pass).map(|w| w.there) else { return Err(BUSY) };
-        out.push((from, Tell::Meet { nonce, pass, to: host, near: theirs }.encode()));
-        out.push((host, Tell::Guest { pass: other, to: from, near }.encode()));
+        let shown = |to, near: Option<SocketAddrV4>| if self.limits.direct { (to, near) } else { (NOWHERE, None) };
+        let ((to, theirs), (back, near)) = (shown(host, theirs), shown(from, near));
+        out.push((from, channel.say(&Tell::Meet { nonce, pass, to, near: theirs, door })));
+        if let Some(channel) = self.lobbies.get_mut(&key).and_then(|l| l.channel.as_mut()) {
+            out.push((host, channel.say(&Tell::Guest { pass: other, to: back, near })));
+        }
         Ok(())
     }
 
@@ -327,11 +356,13 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::seal::{Desk, Public};
 
     struct World {
         server: Server,
         now: Instant,
-        cookies: HashMap<SocketAddrV4, u64>,
+        desks: HashMap<SocketAddrV4, Desk>,
+        key: Public,
     }
 
     fn at(ip: u8, port: u16) -> SocketAddrV4 {
@@ -340,13 +371,23 @@ mod tests {
 
     fn notice(key: u64, name: &str) -> Notice {
         let near = Some(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 5), 24680));
-        Notice { key, games: 0, version: "1.0".into(), name: name.into(), password: String::new(), listed: true, started: false, people: 1, places: 2, near }
+        Notice { key, games: 0, version: "1.0".into(), name: name.into(), password: String::new(), listed: true, started: false, people: 1, places: 2, near, door: [key as u8; 32] }
     }
 
     impl World {
         fn new(limits: Limits) -> World {
             let now = Instant::now();
-            World { server: Server::new(limits, now), now, cookies: HashMap::new() }
+            let key = Key::fresh();
+            World { key: key.public, server: Server::new(limits, key, now), now, desks: HashMap::new() }
+        }
+
+        fn desk(&mut self, at: SocketAddrV4) -> &mut Desk {
+            let key = self.key;
+            self.desks.entry(at).or_insert_with(|| Desk::new(key))
+        }
+
+        fn sealed(&mut self, from: SocketAddrV4, ask: &Ask) -> Vec<u8> {
+            self.desk(from).ask(ask)
         }
 
         fn raw(&mut self, from: SocketAddrV4, data: &[u8]) -> Out {
@@ -358,14 +399,20 @@ mod tests {
         fn ask(&mut self, from: SocketAddrV4, ask: Ask) -> Vec<(SocketAddrV4, Tell)> {
             self.now += Duration::from_millis(200);
             for _ in 0..2 {
-                let out = self.raw(from, &ask.encode(self.cookies.get(&from).copied().unwrap_or(0)));
-                let out: Vec<_> = out.into_iter().map(|(to, data)| (to, Tell::decode(&data).unwrap())).collect();
-                match out[..] {
-                    [(_, Tell::Cookie(c))] => self.cookies.insert(from, c),
-                    _ => return out,
-                };
+                let data = self.sealed(from, &ask);
+                let out = self.raw(from, &data);
+                let out: Vec<_> = out.into_iter().map(|(to, data)| (to, self.desk(to).hear(&data).unwrap())).collect();
+                if !matches!(out[..], [(_, Tell::Cookie(_))]) {
+                    return out;
+                }
             }
             panic!("no cookie was good enough");
+        }
+
+        fn act(&mut self, from: SocketAddrV4, ask: Ask) {
+            let data = Desk::new(self.key).ask(&Ask::Newest);
+            let (channel, _) = Channel::open(&self.server.key, &data[12..]).unwrap();
+            self.server.act(self.now, from, channel, ask, &mut Vec::new());
         }
 
         fn open(&mut self, from: SocketAddrV4, notice: Notice) -> u8 {
@@ -398,7 +445,7 @@ mod tests {
         assert_eq!(w.open(at(1, 10), notice(5, "Bob's table")), UP);
         assert_eq!(w.list(), ["Bob's table"]);
         let met = w.knock(at(2, 20), "bobs TABLE", "");
-        let [(a, Tell::Meet { pass, to, near: None, .. }), (b, Tell::Guest { pass: other, to: back, near: None })] = met[..] else { panic!("{met:?}") };
+        let [(a, Tell::Meet { pass, to, near: None, door: [5, ..], .. }), (b, Tell::Guest { pass: other, to: back, near: None })] = met[..] else { panic!("{met:?}") };
         assert_eq!((a, to, b, back), (at(2, 20), at(1, 10), at(1, 10), at(2, 20)));
         assert_eq!(w.knock(at(2, 20), "bobs TABLE", ""), met);
         assert_eq!(w.raw(at(2, 20), &wrap(pass, b"hi")), [(at(1, 10), wrap(other, b"hi"))]);
@@ -460,16 +507,16 @@ mod tests {
     fn strangers_get_no_more_than_they_send() {
         let mut w = World::new(Limits::default());
         for ask in [Ask::Open(notice(5, "Bob")), Ask::Close(1), Ask::List("1.0".into())] {
-            let data = ask.encode(12345);
+            let data = Desk::new(w.key).ask(&ask);
             let out = w.raw(at(1, 10), &data);
-            assert!(out.len() == 1 && out[0].1.len() <= data.len() && matches!(Tell::decode(&out[0].1), Some(Tell::Cookie(_))));
+            assert!(out.len() == 1 && out[0].1.len() <= data.len() && matches!(Desk::new(w.key).hear(&out[0].1), Some(Tell::Cookie(_))));
         }
         assert!(w.server.lobbies.is_empty() && w.server.askers.is_empty());
         w.ask(at(1, 10), Ask::List("1.0".into()));
-        let stolen = Ask::List("1.0".into()).encode(w.cookies[&at(1, 10)]);
-        assert!(matches!(Tell::decode(&w.raw(at(2, 10), &stolen)[0].1), Some(Tell::Cookie(_))));
+        let stolen = w.sealed(at(1, 10), &Ask::List("1.0".into()));
+        assert!(matches!(Desk::new(w.key).hear(&w.raw(at(2, 10), &stolen)[0].1), Some(Tell::Cookie(_))));
         w.now += Duration::from_secs(COOKIE * 2);
-        assert!(matches!(Tell::decode(&w.raw(at(1, 10), &stolen)[0].1), Some(Tell::Cookie(_))));
+        assert!(matches!(Desk::new(w.key).hear(&w.raw(at(1, 10), &stolen)[0].1), Some(Tell::Cookie(_))));
     }
 
     #[test]
@@ -477,7 +524,7 @@ mod tests {
         let mut w = World::new(Limits::default());
         w.open(at(1, 10), notice(5, "Bob"));
         let Tell::Meet { pass, .. } = w.knock(at(2, 20), "Bob", "")[0].1 else { panic!() };
-        let list = Ask::List("1.0".into()).encode(w.cookies[&at(2, 20)]);
+        let list = w.sealed(at(2, 20), &Ask::List("1.0".into()));
         let answered = (0..1000).filter(|_| !w.raw(at(2, 20), &list).is_empty()).count();
         assert!(answered <= 30, "{answered}");
         let sent: usize = (0..1000).map(|_| w.raw(at(2, 20), &wrap(pass, &[0; 1000])).len()).sum();
@@ -497,7 +544,7 @@ mod tests {
         }
         let list = w.list();
         assert!(list.len() == PAGE * PAGES && list[0].starts_with("59"));
-        let data = Ask::List("1.0".into()).encode(w.cookies[&at(99, 1)]);
+        let data = w.sealed(at(99, 1), &Ask::List("1.0".into()));
         assert!(w.raw(at(99, 1), &data).iter().all(|(_, d)| d.len() <= LARGEST));
     }
 
@@ -545,21 +592,69 @@ mod tests {
     }
 
     #[test]
+    fn passwords_and_names_can_not_be_read_on_the_way() {
+        let mut w = World::new(Limits::default());
+        let secret = Notice { password: "opensesame".into(), ..notice(5, "Friday night") };
+        w.open(at(1, 10), secret.clone());
+        let data = w.sealed(at(1, 10), &Ask::Open(secret));
+        let back = w.raw(at(1, 10), &data);
+        let list = w.sealed(at(1, 10), &Ask::List("1.0".into()));
+        let list = w.raw(at(1, 10), &list);
+        for sent in [&data, &back[0].1, &list[0].1] {
+            assert!(!sent.windows(6).any(|w| w == b"opense" || w == b"Friday"));
+        }
+        let mut stranger = Desk::new(Key::fresh().public);
+        let first = stranger.ask(&Ask::Newest);
+        assert!(matches!(stranger.hear(&w.raw(at(4, 10), &first)[0].1), Some(Tell::Cookie(_))));
+        assert!(w.raw(at(4, 10), &stranger.ask(&Ask::Newest)).is_empty());
+    }
+
+    #[test]
+    fn older_games_are_told_to_update() {
+        let mut w = World::new(Limits::default());
+        w.server.newest = "9.9.9".into();
+        w.open(at(1, 10), notice(5, "Bob"));
+        let old = |kind: u8, cookie: &[u8], rest: &[u8]| [b"PBM1", &[kind][..], cookie, rest].concat();
+        let asked = w.raw(at(2, 10), &old(3, &[0; 8], b"\x031.0"));
+        let cookie = asked[0].1.strip_prefix(b"PBM1\x41").unwrap().to_vec();
+        let mut says = |kind, rest: &[u8]| {
+            w.now += Duration::from_millis(200);
+            w.raw(at(2, 10), &old(kind, &cookie, rest)).pop().map(|o| o.1).unwrap_or_default()
+        };
+        let nonce = [7; 8];
+        assert_eq!(says(1, &nonce), [b"PBM1\x42", &nonce[..], &[OTHER]].concat());
+        assert_eq!(says(4, &nonce), [b"PBM1\x45", &nonce[..], &[OTHER]].concat());
+        assert_eq!(says(3, b"\x031.0"), b"PBM1\x47\x00\x01\x15Update to play online\x010\0\0\0");
+        assert_eq!(says(5, b""), b"PBM1\x48\x059.9.9");
+        assert!(says(1, b"junk").is_empty() && says(9, &nonce).is_empty());
+        assert_eq!(w.raw(at(2, 10), b"PBM9 whatever comes next"), [(at(2, 10), OUTDATED.to_vec())]);
+        for ours in [asked[0].1.clone(), OUTDATED.to_vec(), seal::cookie(5), old::answer(&old(5, &[0; 8], b""), "9.9.9").unwrap()] {
+            assert!(w.raw(at(2, 10), &ours).is_empty());
+        }
+        assert!(w.raw(at(2, 10), b"hello").is_empty() && w.raw(at(2, 10), b"PBM2").is_empty());
+    }
+
+    #[test]
     fn junk_does_nothing() {
         let mut w = World::new(Limits::default());
         w.open(at(1, 10), notice(5, "Bob"));
         let good = [Ask::Open(notice(6, "Al")), Ask::Knock { nonce: 1, version: "1.0".into(), name: "Bob".into(), password: String::new(), near: None }];
         let mut seed = 9u64;
-        for n in 0..200_000usize {
+        for n in 0..203_000usize {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let mut data = good[n % 2].encode(w.cookies[&at(1, 10)]);
+            let locked = n >= 200_000;
+            let mut data = if locked { w.sealed(at(1, 10), &good[n % 2]) } else { good[n % 2].encode() };
             for shift in [0, 16, 32] {
                 let place = (seed >> shift) as usize % data.len();
                 data[place] = (seed >> (shift + 8)) as u8;
             }
             data.truncate(if n % 3 == 0 { (seed >> 40) as usize % data.len() } else { data.len() });
             w.now += Duration::from_millis(100);
-            w.raw(at(1, 10), &data);
+            if locked {
+                w.raw(at(1, 10), &data);
+            } else if let Some(ask) = Ask::decode(&data) {
+                w.act(at(1, 10), ask);
+            }
             if n % 500 == 0 {
                 w.server.sweep(w.now);
             }

@@ -9,6 +9,8 @@ What changed in each version of Plastic Battalion, newest first.
 - Play with friends over the internet, with no account and nothing to change on your router. Choose Host a game, name your lobby, and friends pick it under Join a game.
 - Join a game lists every online lobby: open ones first, then full ones, battles already under way, and lobbies on a different version, with the reason you can't join.
 - See who's playing right now at https://play.plasticbattalion.com, updated live, and how many online battles have been finished today, in the last 7 and 30 days, and in total.
+- Online play is encrypted: lobby passwords, names, chat and battles can't be read or changed on the way, not even by our own online service when it passes a battle along.
+- If your game is too old to play online, or on a different version from your friend's, it now says so and gives you a button to get the newest one.
 - A lobby can have a password. It still shows in the list, marked as needing one.
 - A lobby holds up to 16 people. The map sets how many can play, four on the table, and everyone else watches. Everyone joins as a spectator, and the host gives them a place or swaps people around.
 - The lobby lists everyone beside the chat. Players have a helmet and their army's colour, and spectators are white with an eye.
