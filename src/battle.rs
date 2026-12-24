@@ -2,7 +2,7 @@ use crate::link::Link;
 use crate::colors::{Colors, USUAL, tints};
 use crate::scene::Scene;
 use kit::math::Vec3;
-use sim::{ARMIES, Board, Event, FALLEN, MOUNTED, ONE, Order, Rules, Start, TICKS_PER_SECOND, UnitView, World};
+use sim::{ARMIES, Board, Event, FALLEN, MOUNTED, Memory, ONE, Order, SIGHT_X, SIGHT_Z, Rules, Start, TICKS_PER_SECOND, UnitView, World};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 const TICK: f32 = 1.0 / TICKS_PER_SECOND as f32;
@@ -34,6 +34,7 @@ impl Setup {
 }
 
 struct Work {
+    side: Option<u8>,
     board: Board,
     events: Vec<Event>,
     space: Vec<UnitView>,
@@ -68,9 +69,11 @@ pub struct Battle {
     pub beaten: bool,
     pub colors: Colors,
     pub tints: [Vec3; ARMIES],
+    pub haze: Vec<f32>,
     tick: u32,
     planned: u32,
     working: bool,
+    known: Option<(u32, u64)>,
     check: Option<(u32, u64)>,
     spare: Option<(Vec<UnitView>, Vec<Order>, Vec<Event>, Board)>,
 }
@@ -85,12 +88,27 @@ impl Battle {
         if based && link.is_none() && std::env::args().any(|a| a == "--rich") {
             world.gift(20000);
         }
+        if based && link.is_none() && std::env::args().any(|a| a == "--parade") {
+            world.parade();
+        }
+        if based && link.is_none() && std::env::args().any(|a| a == "--workshop") {
+            world.workshop();
+        }
+        if based && link.is_none() && std::env::args().any(|a| a == "--scuffle") {
+            world.scuffle();
+        }
         let mut units = Vec::with_capacity(count);
         world.view(&mut units);
-        let board = world.board().clone();
-        std::thread::spawn(move || {
+        let watching = watch || link.as_ref().is_some_and(|l| l.watching());
+        let side = if watching { start.armies().next().unwrap_or(0) } else { link.as_ref().map_or(0, |l| l.side) };
+        let mut board = world.board().clone();
+        let mut memory = Memory::default();
+        if !watching {
+            world.veil(side, &mut memory, &mut units, &mut board, &mut Vec::new());
+        }
+        crate::log::side("battle", move || {
             let mut tick = 0;
-            while let Ok(Work { space: mut units, mut orders, mut events, mut board }) = work.recv() {
+            while let Ok(Work { side, space: mut units, mut orders, mut events, mut board }) = work.recv() {
                 let start = std::time::Instant::now();
                 world.step(&orders);
                 world.view(&mut units);
@@ -98,6 +116,9 @@ impl Battle {
                 events.clear();
                 board.clone_from(world.board());
                 events.extend_from_slice(world.events());
+                if let Some(side) = side {
+                    world.veil(side, &mut memory, &mut units, &mut board, &mut events);
+                }
                 let check = (tick % 20 == 0).then(|| (tick, world.checksum()));
                 tick += 1;
                 let cost = start.elapsed().as_secs_f32() * 1000.0;
@@ -106,8 +127,6 @@ impl Battle {
                 }
             }
         });
-        let watching = watch || link.as_ref().is_some_and(|l| l.watching());
-        let side = if watching { start.armies().next().unwrap_or(0) } else { link.as_ref().map_or(0, |l| l.side) };
         let mut battle = Battle {
             send,
             receive,
@@ -127,12 +146,15 @@ impl Battle {
             beaten: false,
             colors,
             tints: tints(colors),
+            haze: vec![0.0; SIGHT_X * SIGHT_Z],
             tick: 0,
             planned: 0,
             working: false,
             check: None,
+            known: None,
             spare: Some((Vec::with_capacity(count), Vec::with_capacity(8), Vec::new(), Board::default())),
         };
+        battle.lift_haze(1.0);
         battle.dispatch();
         battle
     }
@@ -143,12 +165,55 @@ impl Battle {
             self.update(0.0);
         }
         self.events.clear();
+        self.lift_haze(1.0);
+    }
+
+    pub fn fogged(&self) -> bool {
+        self.board.fog && !self.watching
+    }
+
+    pub fn sees(&self, cell: usize) -> bool {
+        !self.fogged() || self.board.sight[cell] & 1 << self.board.team[self.side as usize] != 0
+    }
+
+    fn lift_haze(&mut self, part: f32) {
+        let (sight, team, open) = (&self.board.sight, self.board.team[self.side as usize], !self.fogged());
+        let seen = |x: usize, z: usize| (open || sight[x + z * SIGHT_X] & 1 << team != 0) as u32 as f32;
+        for z in 0..SIGHT_Z {
+            let (up, down) = (z.saturating_sub(1), (z + 1).min(SIGHT_Z - 1));
+            for x in 0..SIGHT_X {
+                let (left, right) = (x.saturating_sub(1), (x + 1).min(SIGHT_X - 1));
+                let side = seen(left, z) + seen(right, z) + seen(x, up) + seen(x, down);
+                let edge = seen(left, up) + seen(right, up) + seen(left, down) + seen(right, down);
+                let goal = 1.0 - (seen(x, z) * 4.0 + side * 2.0 + edge) / 16.0;
+                let now = &mut self.haze[x + z * SIGHT_X];
+                *now += (goal - *now) * part;
+            }
+        }
     }
 
     pub fn order(&mut self, order: Order) {
         if !self.watching && !self.board.out[self.side as usize] {
+            if !matches!(order.act, sim::Act::March { .. } | sim::Act::Hunt { .. } | sim::Act::Strike { .. } | sim::Act::Halt) {
+                crate::log::note(&format!("Step {}, {} units: {:?}", self.tick, order.units.len(), order.act));
+            }
             self.orders.push(order);
         }
+    }
+
+    pub fn report(&self) -> String {
+        let b = &self.board;
+        let mut text = format!("Step {}, battle part {:.2} ms, army {} is ours", self.tick, self.cost, self.side);
+        if let Some((step, sum)) = self.known {
+            text += &format!(", checksum {sum:x} at step {step}");
+        }
+        for army in (0..ARMIES).filter(|a| *a == self.side as usize || !self.shared() || !self.fogged()) {
+            let sites: Vec<String> = b.sites.iter().filter(|s| s.army as usize == army && s.alive()).map(|s| format!("{:?} {}{}", s.make, s.level, if s.ready() { "" } else { " unfinished" })).collect();
+            if b.count[army] > 0 || !sites.is_empty() {
+                text += &format!("; army {army} team {}: {} plastic, {} units, [{}]", b.team[army], b.plastic[army], b.count[army], sites.join(", "));
+            }
+        }
+        text
     }
 
     pub fn spectate(&mut self) {
@@ -174,7 +239,8 @@ impl Battle {
         };
         let Some((space, empty, events, board)) = self.spare.take() else { return };
         let orders = next.unwrap_or_else(|| std::mem::replace(&mut self.orders, empty));
-        let _ = self.send.send(Work { space, orders, events, board });
+        let side = (!self.watching).then_some(self.side);
+        let _ = self.send.send(Work { side, space, orders, events, board });
         self.tick += 1;
         self.working = true;
     }
@@ -192,6 +258,9 @@ impl Battle {
     }
 
     pub fn update(&mut self, dt: f32) {
+        if self.board.fog && dt > 0.0 || self.haze.iter().any(|h| *h > 0.01) {
+            self.lift_haze(1.0 - (-dt * 5.0).exp());
+        }
         if let Some(link) = &mut self.link {
             link.out = self.board.out;
             link.listen();
@@ -219,6 +288,7 @@ impl Battle {
             self.cost += (done.cost - self.cost) * 0.1;
             if done.check.is_some() {
                 self.check = done.check;
+                self.known = done.check;
             }
             let space = std::mem::replace(&mut self.units, done.units);
             let board = std::mem::replace(&mut self.board, done.board);
@@ -230,7 +300,7 @@ impl Battle {
 
     fn mark(&mut self) {
         self.chosen.resize(self.units.len(), false);
-        for u in self.board.sites.iter().filter_map(|s| s.guard) {
+        for u in self.board.sites.iter().flat_map(|s| s.guard.into_iter().chain(s.crew)).filter(|u| (*u as usize) < self.units.len()) {
             self.chosen[u as usize] = false;
         }
         for (u, chosen) in self.units.iter_mut().zip(&mut self.chosen) {
@@ -260,7 +330,7 @@ impl Battle {
     }
 
     pub fn posted(&self, i: usize) -> bool {
-        self.board.sites.iter().any(|s| s.guard == Some(i as u16))
+        self.board.sites.iter().any(|s| s.guard == Some(i as u16) || s.crew.contains(&(i as u16)))
     }
 
     pub fn lift(&self, i: usize) -> f32 {
@@ -275,7 +345,7 @@ impl Battle {
     pub fn besieged(&self, site: &sim::Site) -> bool {
         let at = site.at.map(|v| v as f32 / sim::ONE as f32);
         let reach = sim::ALARM as f32 / sim::ONE as f32;
-        self.units.iter().any(|u| u.figure != FALLEN && u.figure & 15 != 7 && self.foe(u.army) && (u.to[0] - at[0]).hypot(u.to[1] - at[1]) < reach)
+        self.units.iter().any(|u| u.figure != FALLEN && !matches!(u.figure & 15, 7 | 10) && self.foe(u.army) && (u.to[0] - at[0]).hypot(u.to[1] - at[1]) < reach)
     }
 
     pub fn winner(&self) -> Option<u8> {
@@ -334,6 +404,10 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    fn count(usual: u64) -> u64 {
+        std::env::var("PB_MATCHES").ok().and_then(|n| n.parse().ok()).unwrap_or(usual)
+    }
+
     fn matches(count: u64, start: Start) -> Vec<Option<(u32, u8, usize)>> {
         let scene = Scene::corners();
         let (next, ends) = (AtomicU64::new(0), Mutex::new(Vec::new()));
@@ -358,15 +432,62 @@ mod tests {
     }
 
     #[test]
+    fn full_trucks_never_wait_to_unload() {
+        use sim::{Act, Kind, Make, ONE, Order};
+        let scene = Scene::corners();
+        let next = AtomicU64::new(0);
+        let play = || loop {
+            let seed = next.fetch_add(1, Ordering::Relaxed);
+            if seed >= 40 {
+                return;
+            }
+            let mut dice = seed * 7919 + 1;
+            let mut roll = |n: u64| {
+                dice = dice.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (dice >> 33) % n
+            };
+            let start = Start { ai: [Skill::Person, Skill::Person, Skill::Empty, Skill::Empty], ..Start::default() };
+            let mut world = World::with_bases(&scene.obstacles, &scene.heaps, scene.home, seed, start);
+            let mut still = vec![0; 400];
+            let most = still.len();
+            for tick in 0..9600 {
+                let mut orders = Vec::new();
+                if roll(300) == 0 {
+                    let make = [Make::Barracks, Make::Depot, Make::Tower][roll(3) as usize] as u8;
+                    let [x, z] = world.board().sites[0].at.map(|v| v + (roll(70) as i32 - 35) * ONE);
+                    let units = (0..world.len()).filter(|&i| world.army(i) == 0 && world.alive(i) && world.kind(i) == Kind::Truck && roll(2) == 0).map(|i| i as u16).collect();
+                    orders.push(Order { army: 0, units, act: Act::Build { make, x, z } });
+                }
+                if roll(400) == 0 {
+                    orders.push(Order { army: 0, units: Vec::new(), act: Act::Train { site: roll(world.board().sites.len() as u64) as u16, pick: 0 } });
+                }
+                world.step(&orders);
+                for h in world.board().hoses.iter().filter(|h| (h.unit as usize) < most) {
+                    let i = h.unit as usize;
+                    let waits = h.load > 0 && h.flow.is_none() && world.gap(i) < ONE as i64;
+                    still[i] = if waits { still[i] + 1 } else { 0 };
+                    assert!(still[i] < 120, "seed {seed}, tick {tick}: truck {i} stands still with {} on board", h.load);
+                }
+            }
+        };
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(play);
+            }
+        });
+    }
+
+    #[test]
     #[ignore]
     fn two_armies_are_fair_wherever_they_start() {
         for spot in [[0, 1, 2, 3], [0, 2, 1, 3], [0, 3, 1, 2]] {
-            let ends = matches(192, Start { ai: [Skill::Normal, Skill::Normal, Skill::Empty, Skill::Empty], spot, ..Start::default() });
+            let all = count(192);
+            let ends = matches(all, Start { ai: [Skill::Normal, Skill::Normal, Skill::Empty, Skill::Empty], spot, ..Start::default() });
             let mut minutes: Vec<_> = ends.iter().flatten().map(|e| e.0).collect();
             minutes.sort_unstable();
             let first = ends.iter().flatten().filter(|e| e.1 == 0).count();
             println!("places {:?}: {} finished, the first won {first}, middle {} minutes, longest {:?}", &spot[..2], minutes.len(), minutes[minutes.len() / 2], minutes.last());
-            assert!(minutes.len() >= 190 && (72..=120).contains(&first));
+            assert!(all < 192 || minutes.len() >= 190 && (72..=120).contains(&first));
         }
     }
 
@@ -374,14 +495,15 @@ mod tests {
     #[ignore]
     fn every_corner_is_fair() {
         for (team, sides) in [([0, 1, 2, 3], 4), ([0, 1, 0, 1], 2), ([0, 0, 1, 1], 2)] {
-            let ends = matches(480, Start { ai: [Skill::Normal; ARMIES], team, ..Start::default() });
+            let all = count(480);
+            let ends = matches(all, Start { ai: [Skill::Normal; ARMIES], team, ..Start::default() });
             let mut wins = vec![0; sides];
             ends.iter().flatten().for_each(|e| wins[e.1 as usize] += 1);
             let mut minutes: Vec<_> = ends.iter().flatten().map(|e| e.0).collect();
             minutes.sort_unstable();
             let made = ends.iter().flatten().map(|e| e.2).max();
             println!("teams {team:?}: {} finished, wins {wins:?}, middle {} minutes, longest {:?}, most made {made:?}", minutes.len(), minutes[minutes.len() / 2], minutes.last());
-            assert!(minutes.len() >= 478 && wins.iter().all(|w| (480 / sides * 3 / 4..=480 / sides * 5 / 4).contains(w)));
+            assert!(all < 480 || minutes.len() >= 478 && wins.iter().all(|w| (480 / sides * 3 / 4..=480 / sides * 5 / 4).contains(w)));
         }
     }
 }

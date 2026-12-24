@@ -11,10 +11,10 @@ impl World {
         }
         if target & SITE != 0 {
             let site = self.base.board.sites.get((target & !SITE) as usize)?;
-            return (site.alive() && self.foes(site.army, army)).then_some(target);
+            return (site.alive() && self.foes(site.army, army) && self.base.board.knows(army, site)).then_some(target);
         }
         let t = target as usize;
-        if !*self.alive.get(t)? || !self.foes(self.army_of[t], army) {
+        if !*self.alive.get(t)? || !self.foes(self.army_of[t], army) || !self.spotted(army, t) {
             return None;
         }
         Some(self.inside(t).filter(|_| self.covered(t)).map_or(target, |n| n as u16 | SITE))
@@ -26,13 +26,16 @@ impl World {
 
     fn harms(&self, i: usize, target: u16) -> bool {
         let class = if target & SITE != 0 { Class::Building } else { self.kind[target as usize].class() };
-        self.kind[i] != Kind::Truck && self.arms(i).good[class as usize] > 0
+        self.kind[i].armed() && self.arms(i).good[class as usize] > 0
     }
 
     pub(crate) fn strike(&mut self, army: u8, units: Vec<u16>, target: u16) {
         let Some(target) = self.mark(army, target) else { return };
         let to = self.middle(target);
-        let (able, rest): (Vec<u16>, Vec<u16>) = units.into_iter().partition(|&u| self.harms(u as usize, target));
+        let (able, rest): (Vec<u16>, Vec<u16>) = units.into_iter().partition(|&u| {
+            let grounded = target & SITE != 0 || self.kind[target as usize] != Kind::Copter;
+            self.harms(u as usize, target) || self.kind[u as usize] == Kind::Fixer && grounded
+        });
         if !rest.is_empty() {
             self.march(rest, to, true);
         }
@@ -52,7 +55,7 @@ impl World {
             Some(site) if target & SITE != 0 => site.edge(here, 4 * ONE),
             _ => self.outlook(target as usize, here),
         };
-        (arms.least..range).contains(&away) && self.ground.sees(self.outlook(i, p), over)
+        (arms.least..range).contains(&away) && self.clear(i, target, self.outlook(i, p), over)
     }
 
     pub(crate) fn chase(&mut self) {
@@ -61,6 +64,11 @@ impl World {
         }
         for i in 0..self.prey.len() {
             if self.prey[i] == ALONE || !self.alive[i] {
+                continue;
+            }
+            let lost = self.prey[i];
+            if lost & SITE == 0 && self.alive[lost as usize] && !self.spotted(self.army_of[i], lost as usize) {
+                (self.prey[i], self.bold[i]) = (ALONE, true);
                 continue;
             }
             let Some(prey) = self.mark(self.army_of[i], self.prey[i]) else {

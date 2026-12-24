@@ -9,6 +9,18 @@ const BLEND: f32 = 0.012;
 const LEAF: usize = 4;
 const NEARLY: f32 = 1.0002;
 
+fn coat(color: usize) -> Paint {
+    let (color, rough, metal, team) = match color {
+        5 => ([255, 255, 255], 0.1, 0.0, 1.0),
+        6 => ([26, 25, 28], 0.2, 0.0, 0.0),
+        7 => ([176, 178, 182], 0.28, 1.0, 0.0),
+        8 => (CAPS[2], 0.17, 0.0, 0.0),
+        9 => (CAPS[3], 0.17, 0.0, 0.0),
+        _ => (CAPS[color], 0.3, 0.0, 0.0),
+    };
+    Paint { color, rough, metal, team }
+}
+
 struct Face {
     corners: [Vec3; 3],
     normals: [Vec3; 7],
@@ -359,7 +371,7 @@ impl Model for Solid {
                 }
             }
             if let Some(color) = best.1 {
-                return (color as u32 + 1, Paint { color: CAPS[color], rough: 0.3, metal: 0.0, team: 0.0 });
+                return (color as u32 + 1, coat(color));
             }
         }
         (0, Paint { color: [255, 255, 255], rough: 0.36, metal: 0.0, team: 1.0 })

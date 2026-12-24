@@ -371,6 +371,97 @@ fn set(name: &str) -> Set {
                 act: vec![(0.0, aimed), (WINDUP, aimed), (WINDUP + 1.5, aimed.with(|p| p.gun += vec3(0.0, 0.1, -0.16))), (16.0, aimed), (28.0, load), (36.0, reach(0.0)), (42.0, reach(0.6)), (48.0, reach(0.0)), (56.0, load), (ACT, aimed)],
             }
         }
+        "medic" => {
+            let ease = rest.with(|p| {
+                p.gun = vec3(-0.46, 2.9, 0.72);
+                p.aim = [vec3(0.35, 0.0, 1.0), vec3(0.45, 1.0, 0.0)];
+                p.left = free(vec3(0.7, 2.42, 0.12), vec3(0.05, -1.0, 0.15), vec3(-1.0, 0.0, 0.0));
+                p.elbows = [vec3(0.4, -0.3, -1.0), vec3(-0.8, -0.8, -0.4)];
+            });
+            let over = |a: f32, lean: f32, press: f32| rest.with(|p| {
+                let (s, c) = a.sin_cos();
+                p.torso = [vec3(0.03 * c, -0.5 - lean, 1.0), vec3(0.0, 1.0, 0.5 + lean)];
+                p.head = [vec3(0.02 - 0.05 * c, -0.72 - lean * 0.5, 1.0), vec3(0.03 * s, 1.0, 0.72)];
+                p.gun = vec3(-0.13 + 0.15 * c, 2.72 + 0.1 * s, 1.36 + 0.06 * c);
+                p.aim = [vec3(0.35, -0.4, 1.0), vec3(0.1 + 0.18 * c, 1.0, 0.4)];
+                p.left = free(vec3(0.36, 2.62 - press, 1.16), vec3(-0.42, -0.38, 0.85), vec3(-0.45, -0.85, -0.5));
+                p.elbows = [vec3(0.9, -0.7, -0.2), vec3(-0.9, -0.6, -0.2)];
+            });
+            let ready = over(0.0, 0.0, 0.0);
+            let act = (0..=16).map(|k| {
+                let part = k as f32 / 16.0;
+                let swell = 0.5 - 0.5 * (part * std::f32::consts::TAU).cos();
+                (part * ACT, over(part * 3.0 * std::f32::consts::TAU, 0.07 * swell, 0.05 * swell))
+            }).collect();
+            let peek = ease.with(|p| {
+                p.gun = vec3(-0.3, 3.24, 0.78);
+                p.aim = [vec3(0.5, 0.1, 1.0), vec3(0.2, 1.0, 0.0)];
+                p.head[0] = vec3(-0.25, -0.5, 1.0);
+            });
+            let roll = |a: f32| peek.with(|p| {
+                p.aim[1] = vec3(0.2 + a, 1.0, 0.0);
+                p.gun.y += a.abs() * 0.06;
+            });
+            Set {
+                ease,
+                ready,
+                idles: [
+                    looks(ease),
+                    vec![(0.0, ease), (0.16, peek), (0.3, roll(0.5)), (0.44, roll(-0.4)), (0.58, roll(0.5)), (0.72, peek), (0.84, peek), (1.0, ease)],
+                    stretch(ease, vec3(0.05, 0.2, 0.05)),
+                ],
+                act,
+            }
+        }
+        "radio" => {
+            let (wrist, finger, palm) = (vec3(0.5, 3.79, 0.2), vec3(-0.25, 0.85, 0.42), vec3(-1.0, -0.25, 0.05));
+            let ready = aim.with(|p| {
+                p.torso = [vec3(0.22, -0.02, 1.0), vec3(0.0, 1.0, 0.04)];
+                p.head = [vec3(-0.04, -0.03, 1.0), vec3(0.06, 1.0, 0.0)];
+                p.gun = vec3(-0.34, 3.72, 1.24);
+                p.aim = [vec3(0.05, 0.03, 1.0), Vec3::UP];
+                p.left = free(wrist, finger, palm);
+                p.elbows = [vec3(0.8, -1.0, 0.0), vec3(-0.6, -1.0, 0.0)];
+            });
+            let ease = ready.with(|p| {
+                p.torso = [vec3(-0.05, 0.0, 1.0), Vec3::UP];
+                p.head = [vec3(0.05, -0.06, 1.0), vec3(0.08, 1.0, 0.0)];
+                p.gun = vec3(-0.56, 2.72, 0.42);
+                p.aim = [vec3(0.05, -0.75, 0.66), vec3(0.0, 0.66, 0.75)];
+                p.elbows[1] = vec3(-0.6, -0.4, -1.0);
+            });
+            let down = ease.with(|p| {
+                p.left = free(vec3(0.42, 3.2, 0.62), vec3(-0.7, 0.35, 0.6), vec3(-0.6, -0.2, -0.75));
+                p.elbows[0] = vec3(0.9, -1.0, -0.1);
+            });
+            let turn = |x: f32, y: f32| down.with(|p| {
+                p.head[0] = vec3(x, y, 1.0);
+                p.torso[0].x += x * 0.22;
+            });
+            let nod = |y: f32| ease.with(|p| p.head[0].y += y);
+            let wave = |x: f32, y: f32| nod(-0.05).with(|p| {
+                p.gun = vec3(-0.62 + x, 3.3 + y, 0.95);
+                p.aim = [vec3(-0.1 + x, 0.25, 1.0), Vec3::UP];
+                p.elbows[1] = vec3(-0.8, -1.0, -0.2);
+            });
+            let call = ready.with(|p| {
+                p.torso = [vec3(0.05, 0.05, 1.0), vec3(0.0, 1.0, -0.06)];
+                p.head = [vec3(-0.12, 0.16, 1.0), vec3(0.06, 1.0, 0.0)];
+                p.gun = vec3(-0.68, 4.6, 0.58);
+                p.aim = [vec3(0.0, 0.95, 0.35), vec3(0.0, -0.35, 0.95)];
+                p.elbows[1] = vec3(-1.0, 0.0, 0.3);
+            });
+            Set {
+                ease,
+                ready,
+                idles: [
+                    vec![(0.0, ease), (0.12, down), (0.24, turn(0.8, 0.02)), (0.42, turn(0.9, 0.0)), (0.56, turn(-0.8, 0.04)), (0.76, turn(-0.85, 0.0)), (0.88, down), (1.0, ease)],
+                    vec![(0.0, ease), (0.14, wave(0.0, 0.0)), (0.28, wave(0.1, 0.12)), (0.42, wave(-0.04, 0.0)), (0.56, wave(0.08, 0.14)), (0.7, wave(0.0, 0.0)), (1.0, ease)],
+                    vec![(0.0, ease), (0.2, nod(-0.12)), (0.32, nod(0.02)), (0.44, nod(-0.12)), (0.6, nod(0.06)), (0.8, nod(0.06)), (1.0, ease)],
+                ],
+                act: vec![(0.0, ready), (WINDUP, call), (22.0, call.with(|p| p.gun.y += 0.08)), (34.0, call), (50.0, call), (60.0, ready), (ACT, ready)],
+            }
+        }
         "gunner" => {
             let hip = aim.with(|p| {
                 p.torso = [vec3(-0.6, -0.05, 1.0), vec3(0.0, 1.0, 0.05)];

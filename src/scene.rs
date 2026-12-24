@@ -20,7 +20,29 @@ pub enum Model {
     Mug,
 }
 
-pub const FIGURES: usize = 64;
+pub const FIGURES: usize = 99;
+pub const FIXER_TOOL: u32 = 98;
+pub const FIXER_REACH: u32 = 97;
+pub const FIXER_ARM: u32 = 96;
+pub const PROP: u32 = 91;
+pub const BARRACKS_TOP: u32 = 90;
+pub const ANNEX_TOP: u32 = 89;
+pub const CAR: u8 = 9;
+pub const FIXER: u8 = 10;
+pub const COPTER: u8 = 11;
+pub const WINDUP: u8 = 12;
+pub const RADIO: u8 = 13;
+pub const MEDIC: u8 = 14;
+pub const RADIO_PARTS: u32 = 69;
+pub const MEDIC_PARTS: u32 = 93;
+pub const CAR_GUN: u32 = 72;
+pub const FLAK_GUN: u32 = 75;
+pub const ROTOR: u32 = 76;
+pub const TAIL_ROTOR: u32 = 77;
+pub const FOOT: u32 = 78;
+pub const KEY: u32 = 79;
+pub const PLANE: u32 = 80;
+pub const CHUTE: u32 = 81;
 pub const FLAG: u32 = 39;
 pub const HOSE: u32 = 40;
 pub const NOZZLE: u32 = 41;
@@ -48,7 +70,36 @@ pub const SHARD: usize = 32;
 pub const BUILDING: u32 = 33;
 pub const ANNEX: u32 = 5;
 pub const ANNEX_TALL: f32 = 18.0;
-const TALL: [f32; 5] = [12.9, 5.3, 7.1, 7.9, 10.9];
+pub const TOP_TALL: f32 = 11.5;
+
+pub fn crown(make: Make) -> f32 {
+    if make == Make::Barracks { 9.4 } else { ANNEX_TALL }
+}
+const TALL: [f32; 7] = [12.9, 5.3, 7.1, 7.9, 10.9, 5.4, 3.2];
+
+pub fn house(make: Make) -> u32 {
+    match make {
+        Make::Bunker => 73,
+        Make::Flak => 74,
+        _ => BUILDING + make as u32,
+    }
+}
+
+pub fn part(shape: usize) -> u32 {
+    match shape {
+        0..=PARTS => (FIRST_PART + shape) as u32,
+        _ if shape <= PARTS + 3 => RADIO_PARTS + (shape - PARTS - 1) as u32,
+        _ => MEDIC_PARTS + (shape - PARTS - 4) as u32,
+    }
+}
+
+pub fn shape(figure: u32) -> usize {
+    match figure {
+        MEDIC_PARTS.. => (figure - MEDIC_PARTS) as usize + PARTS + 4,
+        RADIO_PARTS.. => (figure - RADIO_PARTS) as usize + PARTS + 1,
+        _ => figure as usize - FIRST_PART,
+    }
+}
 
 pub fn tall(make: Make, level: u8) -> f32 {
     match (make, level) {
@@ -67,7 +118,7 @@ pub fn brim(stock: f32) -> f32 {
 
 pub const SOLDIERS: usize = 7;
 pub const FIRST_FIGURE: usize = 5;
-pub const MESHES: [&[u8]; 69] = [
+pub const MESHES: [&[u8]; 104] = [
     include_bytes!("../assets/meshes/table.mesh"),
     include_bytes!("../assets/meshes/book.mesh"),
     include_bytes!("../assets/meshes/block.mesh"),
@@ -137,6 +188,41 @@ pub const MESHES: [&[u8]; 69] = [
     include_bytes!("../assets/meshes/tower_gun.mesh"),
     include_bytes!("../assets/meshes/mount.mesh"),
     include_bytes!("../assets/meshes/vat.mesh"),
+    include_bytes!("../assets/meshes/car.mesh"),
+    include_bytes!("../assets/meshes/fixer.mesh"),
+    include_bytes!("../assets/meshes/copter.mesh"),
+    include_bytes!("../assets/meshes/windup.mesh"),
+    include_bytes!("../assets/meshes/radio.mesh"),
+    include_bytes!("../assets/meshes/radio_legs.mesh"),
+    include_bytes!("../assets/meshes/radio_chest.mesh"),
+    include_bytes!("../assets/meshes/radio_head.mesh"),
+    include_bytes!("../assets/meshes/car_gun.mesh"),
+    include_bytes!("../assets/meshes/bunker.mesh"),
+    include_bytes!("../assets/meshes/flak.mesh"),
+    include_bytes!("../assets/meshes/flak_gun.mesh"),
+    include_bytes!("../assets/meshes/rotor.mesh"),
+    include_bytes!("../assets/meshes/tail_rotor.mesh"),
+    include_bytes!("../assets/meshes/windup_foot.mesh"),
+    include_bytes!("../assets/meshes/windup_key.mesh"),
+    include_bytes!("../assets/meshes/plane.mesh"),
+    include_bytes!("../assets/meshes/chute.mesh"),
+    include_bytes!("../assets/meshes/cap.mesh"),
+    include_bytes!("../assets/meshes/peg.mesh"),
+    include_bytes!("../assets/meshes/button.mesh"),
+    include_bytes!("../assets/meshes/die.mesh"),
+    include_bytes!("../assets/meshes/straw.mesh"),
+    include_bytes!("../assets/meshes/dino.mesh"),
+    include_bytes!("../assets/meshes/bucket.mesh"),
+    include_bytes!("../assets/meshes/annex_top.mesh"),
+    include_bytes!("../assets/meshes/barracks_top.mesh"),
+    include_bytes!("../assets/meshes/prop.mesh"),
+    include_bytes!("../assets/meshes/medic.mesh"),
+    include_bytes!("../assets/meshes/medic_legs.mesh"),
+    include_bytes!("../assets/meshes/medic_chest.mesh"),
+    include_bytes!("../assets/meshes/medic_head.mesh"),
+    include_bytes!("../assets/meshes/fixer_arm.mesh"),
+    include_bytes!("../assets/meshes/fixer_reach.mesh"),
+    include_bytes!("../assets/meshes/fixer_tool.mesh"),
 ];
 
 const WHITE: Vec3 = vec3(1.0, 1.0, 1.0);

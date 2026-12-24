@@ -363,6 +363,7 @@ impl Link {
         };
         let after = if !spectated { ". A computer has taken over their army" } else { "" };
         play.leave(place);
+        crate::log::note(&format!("Place {place} {how}{after}"));
         self.news.push(format!("{name} {how}{after}"));
         let mut table = self.table.clone();
         table.open(place as usize);
@@ -380,6 +381,7 @@ impl Link {
             }
         }
         let Some(place) = table.place(id) else { return };
+        crate::log::note(&format!("Place {place} is empty now, reason {why}"));
         table.open(place);
         if self.play.is_some() {
             self.depart(place as u8, why);
@@ -683,7 +685,7 @@ mod tests {
 
     fn arrive(room: &mut Room, name: &str, to: net::Call) -> Result<(), String> {
         let name = name.to_string();
-        let guest = std::thread::spawn(move || net::enter(&to, "1.0", &name));
+        let guest = crate::log::side("guest", move || net::enter(&to, "1.0", &name));
         while !guest.is_finished() {
             pump(room);
         }

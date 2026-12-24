@@ -49,6 +49,7 @@
     </div>
     <div id="builds" show="match">
       <button repeat="builds" class="crate {state}" action="{action}" enabled="able">
+        <img class="face" src="actions.png" frame="{face}"/>
         <span class="key" show="key">{key}</span>
         <div>
           <div class="stamp">{name}</div>
@@ -58,6 +59,17 @@
     </div>
     <div id="commands" show="match">
       <button repeat="commands" class="crate {state}" action="{action}" enabled="able">
+        <img class="face" src="actions.png" frame="{face}"/>
+        <span class="key" show="key">{key}</span>
+        <div>
+          <div class="stamp">{name}</div>
+          <div class="small">{detail}</div>
+        </div>
+      </button>
+    </div>
+    <div id="manage" show="managed">
+      <button repeat="manage" class="crate {state}" action="{action}" enabled="able">
+        <img class="face" src="actions.png" frame="{face}"/>
         <span class="key" show="key">{key}</span>
         <div>
           <div class="stamp">{name}</div>

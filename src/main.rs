@@ -6,6 +6,7 @@ mod benchmark;
 mod colors;
 mod camera;
 mod command;
+mod crane;
 mod effects;
 mod extras;
 mod gpu;
@@ -42,6 +43,7 @@ use sim::{Skill};
 use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const FILM: f32 = 1.0 / 30.0;
 const RELEASES: &str = "https://github.com/Hoyle95/plastic-battalion/releases";
 const BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("RULES"));
 const _: () = assert!(BUILD.len() <= meet::LONGEST_VERSION);
@@ -78,6 +80,7 @@ struct Options {
     max_fps: u32,
     stats: bool,
     capture: Option<String>,
+    film: Option<String>,
     bench: Option<String>,
     pose: Option<Pose>,
     validate: bool,
@@ -109,6 +112,7 @@ fn options() -> Options {
         max_fps: pace::MAX_FPS,
         stats: false,
         capture: None,
+        film: None,
         bench: None,
         pose: None,
         validate: std::env::var_os("PB_VALIDATE").is_some(),
@@ -147,7 +151,8 @@ fn options() -> Options {
             "--stats" => o.stats = true,
             "--capture" => o.capture = Some(next()),
             "--benchmark" => o.benchmark = true,
-            "--rich" => {}
+            "--rich" | "--parade" | "--workshop" | "--scuffle" => {}
+            "--film" => o.film = Some(next()),
             "--both" => o.both = true,
             "--teams" => {
                 let mut list = next().bytes().map(|b| b.wrapping_sub(b'1') % 4).collect::<Vec<_>>();
@@ -219,13 +224,60 @@ fn rescue(window: &window::Window, font: &ui::font::Font, vsync: bool, quality: 
     Err(trouble)
 }
 
+struct Watch {
+    began: Instant,
+    frames: u32,
+    worst: f32,
+    slow: u32,
+    told: Option<Instant>,
+    place: String,
+}
+
+impl Watch {
+    fn new() -> Watch {
+        Watch { began: Instant::now(), frames: 0, worst: 0.0, slow: 0, told: None, place: String::new() }
+    }
+
+    fn look(&mut self, menu: &Menu, settings: bool, small: bool, benchmark: bool) {
+        let place = format!("{}{:?}{}{}", if menu.playing { "Battle, menu " } else { "Menu " }, menu.page, if settings { ", keys" } else { "" }, if small { ", minimised" } else if benchmark { ", benchmark" } else { "" });
+        if place != self.place {
+            log::note(&format!("At: {place}"));
+            self.place = place;
+        }
+    }
+
+    fn frame(&mut self, dt: f32, renderer: &renderer::Renderer, battle: &Battle, playing: bool) {
+        let ms = dt * 1000.0;
+        self.frames += 1;
+        self.worst = self.worst.max(ms);
+        self.slow += (ms > 50.0) as u32;
+        let s = &renderer.stats;
+        if ms > 400.0 && self.told.is_none_or(|t| t.elapsed().as_secs() > 10) {
+            self.told = Some(Instant::now());
+            log::note(&format!("A picture took {ms:.0} ms, graphics card {:.1} ms, battle part {:.1} ms, {} units", s.gpu, battle.cost, s.units));
+        }
+        let seconds = self.began.elapsed().as_secs_f32();
+        if seconds < 60.0 {
+            return;
+        }
+        log::note(&format!("{:.0} pictures a second, slowest {:.0} ms, {} over 50 ms, graphics card {:.1} ms, {} MB used, {} units drawn", self.frames as f32 / seconds, self.worst, self.slow, s.gpu, s.video_memory >> 20, s.units));
+        if playing {
+            log::note(&battle.report());
+            if let Some(link) = battle.link.as_ref().filter(|l| l.shared()) {
+                log::note(&format!("Pings {:?}, paused {}", link.pings, link.paused()));
+            }
+        }
+        *self = Watch { told: self.told, place: std::mem::take(&mut self.place), ..Watch::new() };
+    }
+}
+
 fn run() -> Result<(), String> {
     let o = options();
     let started = Instant::now();
     let folder = o.folder.as_ref().map(std::path::PathBuf::from);
     let hushed = o.capture.is_some();
     log::hush(hushed);
-    let broke = (!hushed || folder.is_some()) && log::start(folder, keys::place, BUILD);
+    let broke = if !hushed || folder.is_some() { log::start(folder, keys::place, BUILD) } else { None };
     let mut window = window::Window::new(o.size.0, o.size.1, o.capture.is_some())?;
     let gpu = gpu::Gpu::new(&window, o.validate)?;
     let mut screen = panel::Screen::new()?;
@@ -260,8 +312,11 @@ fn run() -> Result<(), String> {
     let mut begun = 1u64;
     let mut settings = settings::Settings::default();
     let mut notice = (problems.iter().take(8).cloned().collect::<Vec<_>>().join("\n"), if problems.is_empty() { 0.0f32 } else { 20.0 });
-    if broke {
-        notice = (format!("The game didn't close properly last time.\nIf it crashed, please send us {}.\nTo find it: Settings, Open game folder", log::BEFORE), 20.0);
+    if let Some(broke) = broke {
+        notice = (format!("The game didn't close properly last time.\nIf it crashed, please send us this file:\n{broke}\nTo find it: Settings, Open game folder, {}", log::FOLDER), 20.0);
+    }
+    for problem in &problems {
+        log::note(&format!("Problem: {}", log::unquote(problem)));
     }
     let mut lobby = Lobby::Idle;
     let mut search: Option<net::Search> = None;
@@ -310,17 +365,27 @@ fn run() -> Result<(), String> {
     let mut missed: Option<String> = None;
     let mut times: Vec<f32> = Vec::new();
     let (mut rescues, mut rescued) = (0, Instant::now());
+    let mut watch = Watch::new();
+    log::note(&format!("Ready after {:.1} s, vsync {}, at most {} pictures a second", started.elapsed().as_secs_f32(), renderer.vsync(), o.max_fps));
     loop {
+        log::beat();
+        log::doing("waiting for the next picture");
         if benchmark.is_some() { free.wait() } else { pace.wait() }
+        log::doing("reading the keys and mouse");
         for (_, act, x, y) in o.play.iter().filter(|p| p.0 == frames) {
             if act == "lose-graphics" {
                 renderer.fail("Pretend trouble".into());
+                continue;
+            }
+            if act == "stall" {
+                std::thread::sleep(std::time::Duration::from_secs_f32(*x));
                 continue;
             }
             window.pretend(act, *x, *y);
         }
         let still = settings.open || menu.open() && menu.playing;
         let mut input = window.input(&mut keys, &mut |size| {
+            log::beat();
             if benchmark.is_some() {
                 return;
             }
@@ -488,12 +553,14 @@ fn run() -> Result<(), String> {
             Some(Choice::Effects) => sound.quieten_effects(),
             Some(Choice::Quality(n)) => {
                 renderer.quality = *n;
+                log::note(&format!("Graphics set to {}", LOOKS[*n as usize]));
                 if let Some(path) = &kept {
                     let _ = mods::remember(&path.join("settings.txt"), "graphics", LOOKS[*n as usize]);
                 }
             }
             _ => {}
         }
+        log::doing("running the menus and the battle");
         let stop = benchmark.is_some() && input.cancel;
         if input.cancel && !stop && !command.escape() {
             menu.page = Page::Main;
@@ -503,16 +570,21 @@ fn run() -> Result<(), String> {
         screen.ui.hidden = hidden;
         if input.vsync {
             renderer.set_vsync(!renderer.vsync());
+            log::note(&format!("Vsync {}", renderer.vsync()));
         }
         if input.fullscreen {
             window.toggle_fullscreen();
         }
-        let dt = last.elapsed().as_secs_f32();
+        let dt = if o.film.is_some() { FILM } else { last.elapsed().as_secs_f32() };
         last = Instant::now();
         smooth += (dt - smooth) * 0.05;
         paces[frames as usize % extras::TIMES] = dt * 1000.0;
         let shown = window.pixels();
         let small = shown.0 == 0 || shown.1 == 0;
+        watch.look(&menu, settings.open, small, benchmark.is_some());
+        if !small {
+            watch.frame(dt, &renderer, &battle, menu.playing);
+        }
         let size = if small { (1280, 720) } else { shown };
         if small && early.is_none() && battle.link.as_ref().is_none_or(|l| l.playing()) {
             window.rest();
@@ -579,10 +651,16 @@ fn run() -> Result<(), String> {
             news = None;
             menu.outdated |= told.is_none();
             newest = told.filter(|t| meet::newer(t, VERSION)).unwrap_or_default();
+            if !newest.is_empty() {
+                log::note("A newer version is out");
+            }
         }
         if menu.page == Page::Join && benchmark.is_none() {
             let search = search.get_or_insert_with(|| net::Search::new(&menu.server));
             search.look(BUILD);
+            if menu.silent != search.silent {
+                log::note(if search.silent { "The online service doesn't answer" } else { "The online service answers" });
+            }
             (menu.silent, menu.outdated) = (search.silent, search.outdated);
             if menu.found != search.found {
                 menu.found.clone_from(&search.found);
@@ -612,6 +690,7 @@ fn run() -> Result<(), String> {
                 None if battle.winner().is_some() => "Battle over".into(),
                 None => "Out of the battle".into(),
             });
+            log::note(&battle.report());
         }
         told_over = over;
         input.again &= over && menu.playing;
@@ -676,14 +755,17 @@ fn run() -> Result<(), String> {
                 setup.start.ai[!setup.watch as usize..].iter_mut().filter(|a| **a == Skill::Person).for_each(|a| *a = Skill::Normal);
                 change = Some((Setup { seed, ..setup }, None));
             } else if choice == Some(Choice::Leave) {
-                menu.playing = false;
+                (menu.playing, menu.page) = (false, Page::Main);
+                log::note("Left the battle");
                 change = Some((Setup::backdrop(seed), None));
             }
         }
         if let Some((setup, link)) = change {
             if !setup.waves {
                 (menu.playing, menu.page) = (true, Page::Shut);
-                log::note(&format!("Battle begins: {:?}, teams {:?}, {} soldiers, seed {:x}, {}", setup.start.ai, setup.start.team, setup.count, setup.seed, link.as_ref().map_or("alone".into(), |l| format!("{} people, place {}", l.table.people(), l.side))));
+                log::note(&format!("Battle begins: {:?}, teams {:?}, {} soldiers, seed {:x}, {}", setup.start.ai, setup.start.team, setup.count, setup.seed, link.as_ref().map_or("alone".into(), |l| format!("{} people, place {}, {}", l.table.people(), l.side, if l.hosting() { "host" } else { "guest" }))));
+                let s = &setup.start;
+                log::note(&format!("Corners {:?}, {} plastic, army limit {}, fog {}, watching {}, waves {}", s.spot, s.plastic, s.most, s.fog, setup.watch, setup.waves));
                 game = setup;
                 roster = match (&link, &choice) {
                     (Some(link), _) => results::Roster::shared(&link.table, &setup),
@@ -734,6 +816,7 @@ fn run() -> Result<(), String> {
             }
         }
         if let Some(why) = mods::unsaved() {
+            log::note(&format!("Settings can't be saved: {}", log::unquote(&why.to_string())));
             notice = (format!("Your settings can't be saved, so changes are lost when you quit: {why}"), 12.0);
         }
         let mut finished = false;
@@ -784,7 +867,7 @@ fn run() -> Result<(), String> {
         sound.watch(&battle, begun, menu.playing && benchmark.is_none());
         sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
         sound.stage(menu.playing);
-        sound.accompany(covered && benchmark.is_none());
+        sound.accompany(covered && benchmark.is_none(), menu.playing && benchmark.is_none() && battle.winner().is_none());
         sound.record(dt);
         let alive = [battle.living(0), battle.living(1)];
         notice.1 -= dt;
@@ -981,7 +1064,14 @@ fn run() -> Result<(), String> {
             screen.ui.undress();
             notice = (format!("The pictures could not be used: {e}"), 10.0);
         }
-        let drawn = if small { Ok(false) } else { renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), capture.as_deref()) };
+        if let Some(folder) = &o.film
+            && frames < o.frames
+        {
+            capture = Some(format!("{folder}/{frames:05}.png"));
+        }
+        let time = if o.film.is_some() { frames as f32 * FILM } else { started.elapsed().as_secs_f32() };
+        log::doing("drawing");
+        let drawn = if small { Ok(false) } else { renderer.draw(size, &scene, &battle, &effects, &camera, command.marker(), &screen, time, capture.as_deref()) };
         match drawn {
             Ok(true) if frames < 9 => log::note("First picture drawn"),
             Ok(true) => {}
@@ -1010,6 +1100,7 @@ fn run() -> Result<(), String> {
             if o.capture.is_some() && frames >= o.frames {
                 return Err(e);
             }
+            log::note(&format!("The screenshot could not be saved: {}", log::unquote(&e)));
             notice = (format!("The screenshot could not be saved: {e}"), 6.0);
         }
         if o.capture.is_some() && frames >= o.frames && missed.is_none() {

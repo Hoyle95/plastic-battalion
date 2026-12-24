@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-**Contents:** [The basics](#the-basics) • [Your army](#your-army) • [Towers](#towers) • [Trucks](#trucks) • [Playing with friends](#playing-with-friends) • [Controls](#controls)
+**Contents:** [The basics](#the-basics) • [Your army](#your-army) • [Fog of war](#fog-of-war) • [Towers, bunkers and anti-air guns](#towers-bunkers-and-anti-air-guns) • [Trucks](#trucks) • [Playing with friends](#playing-with-friends) • [Controls](#controls)
 
 ## The basics
 
@@ -12,22 +12,42 @@ You win when the enemy has no buildings left.
 2. You start with a headquarters and one truck. Make more trucks there. They collect plastic from piles of toy bricks by themselves.
 3. Build a **barracks** first, and make soldiers there.
 4. Build a **depot**, a vat of melted plastic, near a pile to shorten the trucks' trip, and **towers** to guard your base. A tower needs a soldier inside.
-5. **Upgrade your headquarters** to open the garage, for tanks, and four more kinds of soldier.
+5. **Upgrade the barracks** for more kinds of soldier, and **your headquarters** to open the garage and the bunker. A third headquarters, once you have a garage, opens the last units.
 
 The first attack comes after about three minutes, or six on easy.
 
 ## Your army
 
-| Unit | Best for |
-|---|---|
-| Grenadier | Crowds |
-| Bazooka | Stopping tanks |
-| Machine gunner, sniper | Stopping soldiers |
-| Mortar | Reaching furthest |
+| Unit | Best for | Needs |
+|---|---|---|
+| Rifleman | A cheap start | Barracks |
+| Grenadier | Crowds | Barracks |
+| Bazooka | Stopping tanks and helicopters | Upgraded barracks |
+| Machine gunner, sniper | Stopping soldiers | Upgraded barracks |
+| Mortar | Reaching furthest | Upgraded barracks |
+| Medic | Heals soldiers nearby, for free. No weapon | Upgraded barracks |
+| Radio man | Calls planes, and hears enemies in the fog | Upgraded barracks, headquarters 3 |
+| Tank | Breaking through | Garage |
+| Armoured car | Fast, good against soldiers and helicopters | Garage |
+| Repair truck | Mends vehicles, for a little plastic | Garage |
+| Helicopter | Flies over everything, hunts tanks | Garage, headquarters 3 |
+| Wind-up bomb | Walks up to a building and goes off | Garage, headquarters 3 |
+
+Choose units or a building to see how far they can shoot (orange ring) and see (dashed blue ring).
+
+**The radio man** calls paratroops (240 plastic) or a bombing run (280 plastic) to a place you can see, then waits a minute. Anti-air guns can shoot the plane down. Every few seconds he also marks enemies hidden in the fog around him with red circles. You can't attack those until someone sees them.
+
+**The repair truck** runs from enemies, but uses its arm on a soldier who comes close. Right click an enemy to make it attack.
 
 Broken soldiers melt into pools of plastic, which trucks can collect.
 
-## Towers
+## Fog of war
+
+You only see what your army and your team can see. Nobody sees through books, mugs or buildings, so send someone round. Soldiers in towers and helicopters look over them. Spectators see everything.
+
+## Towers, bunkers and anti-air guns
+
+A **bunker** holds up to four soldiers, who fire from cover. An **anti-air gun** needs nobody inside, and only shoots at things that fly.
 
 An empty tower does nothing. Choose a soldier, then right click the tower to send them up. They shoot further from there, with their own weapon.
 
@@ -138,10 +158,10 @@ These are the keys the game starts with. Press **K** to change them.
 
 | Do this | With |
 |---|---|
-| Place a building | Click its button, or press Z, X, C, V or B, then click near your base. Hold Shift to place more than one |
-| Upgrade the headquarters or a tower | Click it, then J |
-| Put a soldier in a tower | Choose the soldier, then right click the tower |
-| Make the soldier leave | Click the tower, then Space |
+| Place a building | Click its button, or press Z, X, C, V, B, comma or full stop, then click near your base. Hold Shift to place more than one |
+| Upgrade the headquarters, a barracks or a tower | Click it, then J |
+| Put soldiers in a tower or bunker | Choose them, then right click it |
+| Make them leave | Click the tower or bunker, then Space |
 | Melt down a building, finished or not | Click it, then Delete. Again to stop. Or choose trucks, then Ctrl + right click it |
 
 ### Making units
@@ -150,17 +170,28 @@ Click the building first. Hold Shift to make five.
 
 | Make | Key |
 |---|---|
-| Soldier, truck or tank | T |
-| Grenadier | Y |
-| Bazooka | U |
-| Machine gunner | I |
-| Sniper | O |
+| Rifleman, truck or tank | T |
+| Grenadier or armoured car | Y |
+| Bazooka or repair truck | U |
+| Machine gunner or helicopter | I |
+| Sniper or wind-up bomb | O |
 | Mortar | P |
+| Radio man | [ |
+| Medic | ] |
 | Cancel one | G |
 
 To choose where new soldiers gather, click the barracks, then right click the table. A flag marks the place while the building is selected.
 
 All your barracks share one queue and train at the same time, so more barracks means a faster army. Garages do the same. Double click a building to choose every one of that kind in view, then right click once to give them all the same gathering place.
+
+### Radio man
+
+Choose him first, then click a place you can see.
+
+| Call | Key |
+|---|---|
+| Paratroops | ; |
+| Bombing run | ' |
 
 ### Trucks
 
@@ -198,7 +229,7 @@ Choose the trucks first.
 
 **Running slowly?** Turn **Shadows** down in Settings.
 
-**Did it crash?** Send us `plastic-battalion-log.txt`, from the game's folder: choose **Settings**, then **Open game folder**. If the game won't start, on Windows paste `%LOCALAPPDATA%\Programs\Plastic Battalion` into File Explorer's address bar to open it. On Linux, it's the folder you unpacked. The log lists your version of Windows or Linux, your graphics card and driver, and what the game was doing. It has no names, folders, chat or network addresses in it, and it never leaves your computer unless you send it. If you have started the game again since, send `plastic-battalion-log-before.txt`.
+**Did it crash?** Send us the newest file in `logs`, in the game's folder, and your computer's specs (processor, graphics card, memory, and Windows or Linux version): choose **Settings**, then **Open game folder**. If the game won't start, on Windows paste `%LOCALAPPDATA%\Programs\Plastic Battalion` into File Explorer's address bar to open it. On Linux, it's the folder you unpacked. There is a log for each of the last 30 times you started the game, named with the date and time. A log lists your computer's parts, your version of Windows or Linux, and what the game was doing. It has no names, folders, chat or network addresses in it, and it never leaves your computer unless you send it.
 
 **Want a huge battle?** The Benchmark page has battles without bases, with up to 5,000 soldiers.
 

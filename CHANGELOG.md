@@ -2,6 +2,36 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
+## Not released yet
+
+### Added
+
+- **Fog of war.** You only see what your army and your team can see. Nobody sees through books, mugs or buildings, so send someone round. Manned towers and helicopters look over them. Spectators see everything.
+- **Armoured car:** fast, fires on the move, and good against soldiers and helicopters.
+- **Repair truck:** welds your team's vehicles with its long arm, for a little plastic. It runs from enemies, but uses the arm on a soldier who comes too close, or on whatever you tell it to attack.
+- **Medic:** heals hurt soldiers nearby, for free, but has no weapon.
+- **Bunker:** put up to four soldiers inside to fire from cover.
+- **Helicopter:** flies over everything and hunts tanks. Bazookas, machine gunners, armoured cars and anti-air guns bring it down.
+- **Wind-up bomb:** walks up to a building and goes off.
+- **Radio man:** calls paratroops or a bombing run, and listens for enemies hidden in the fog.
+- **Anti-air gun:** only shoots at things that fly.
+- A third headquarters, which needs a garage first, and unlocks the last four.
+- Rings show how far the units or buildings you choose can shoot (orange) and see (blue), and a tower, bunker or anti-air gun before you place it.
+- A picture on every action button: each unit, building, upgrade and order.
+- Five tunes for battles, in any order, with a short rest between them.
+
+### Changed
+
+- **The barracks can be upgraded.** A new one makes riflemen and grenadiers. Upgrade it for the rest.
+- The soldier is now called the rifleman.
+- The headquarters has two windows on each side, and the upgrade no longer covers them.
+- There is a log for each time you start the game, in the `logs` folder, named with the date and time. The last 30 are kept, and they say much more about what went wrong. They still have no names, folders, chat or network addresses in them.
+
+### Fixed
+
+- A full truck could stop just short of the headquarters or a depot and wait there.
+- Choosing Quit when a battle was over left you with no menu.
+
 ## 0.9.0-pre-alpha (2026-12-24)
 
 ### Added

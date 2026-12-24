@@ -1,5 +1,5 @@
 use crate::keys::{Deed, Keys, keep};
-use crate::panel::{ICONS, LAYOUT, LETTERS, STYLE, Screen};
+use crate::panel::{ACTIONS, ICONS, LAYOUT, LETTERS, STYLE, Screen};
 use sdl3_sys::everything::SDL_OpenURL;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -372,6 +372,7 @@ fn starter(folder: &Path, name: &str) -> std::io::Result<()> {
     std::fs::write(examples.join("extras.html"), format!("{GUIDE}{EXTRAS}"))?;
     std::fs::write(examples.join("extras.css"), EXTRAS_STYLE)?;
     std::fs::write(examples.join("icons.png"), ICONS)?;
+    std::fs::write(examples.join("actions.png"), ACTIONS)?;
     std::fs::write(examples.join("pixel.png"), LETTERS)
 }
 
@@ -592,7 +593,7 @@ mod tests {
         mods.watch(&mut screen, false, 1.0);
         assert!(screen.ui.atlas().is_some());
         screen.ui.update([1600.0, 900.0], 1.0, None, false);
-        assert_eq!(screen.ui.place("a").unwrap()[2..], [128.0, 80.0]);
+        assert_eq!(screen.ui.place("a").unwrap()[2..], [128.0, 96.0]);
         picture(&place, "units/tank.png", b"not a picture");
         mods.watch(&mut screen, false, 1.0);
         assert!(mods.problems[0].starts_with("units/tank.png: "), "{:?}", mods.problems);

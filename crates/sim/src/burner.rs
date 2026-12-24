@@ -5,15 +5,16 @@ const FLAME: i64 = 9 * ONE as i64;
 const NEAR_BY: i64 = 18 * ONE as i64;
 const WALL: i32 = 9 * ONE;
 pub const ALARM: i64 = 32 * ONE as i64;
+const WARY: i64 = 40 * ONE as i64;
 const SCORCH: u64 = 5;
 const CROWD: usize = 2;
 const CALM: u32 = 60;
 const SAFE: i32 = 14 * ONE;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Menace {
     pub close: u16,
-    danger: Option<[i32; 2]>,
+    pub danger: Option<[i32; 2]>,
 }
 
 impl Default for Menace {
@@ -35,7 +36,7 @@ impl World {
                 for &u in &self.camp_units[foe][from..to] {
                     let i = u as usize;
                     let away = length((self.position[i][0] - at[0]) as i64, (self.position[i][1] - at[1]) as i64);
-                    if self.alive[i] && self.kind[i] != Kind::Truck && away < reach {
+                    if self.alive[i] && self.kind[i].armed() && away < reach && self.spotted(army, i) {
                         see(i, away);
                     }
                 }
@@ -57,11 +58,12 @@ impl World {
         count > 0
     }
 
-    fn menace(&self, i: usize) -> Menace {
+    pub(crate) fn menace(&self, i: usize) -> Menace {
         let (here, army) = (self.position[i], self.army_of[i]);
-        let (mut close, mut nearest) = ((NEAR_BY, ALONE), (ALARM, None));
+        let alarm = if self.kind[i] == Kind::Fixer { WARY } else { ALARM };
+        let (mut close, mut nearest) = ((NEAR_BY, ALONE), (alarm, None));
         let (mut count, mut strong) = (0, false);
-        self.threats(here, army, ALARM, &mut |u, away| {
+        self.threats(here, army, alarm, &mut |u, away| {
             if !self.ground.sees(here, self.outlook(u, here)) {
                 return;
             }
@@ -80,7 +82,7 @@ impl World {
         Menace { close: close.1, danger: if fair { None } else { nearest.1.or(shot) } }
     }
 
-    fn scorch(&mut self, u: u16, target: u16) {
+    pub(crate) fn scorch(&mut self, u: u16, target: u16) {
         let i = u as usize;
         self.target[i] = target;
         if !(self.tick + u as u64).is_multiple_of(SCORCH) {
@@ -93,7 +95,7 @@ impl World {
         }
         let n = (target & !SITE) as usize;
         let own = self.base.board.sites[n].army == self.army_of[i];
-        if own && self.base.board.sites[n].guard.is_some() {
+        if own && (self.base.board.sites[n].guard.is_some() || self.base.board.sites[n].crewed() > 0) {
             return self.dismiss(n);
         }
         let harm = if own { 100 } else { 20 };
@@ -156,11 +158,15 @@ impl World {
     }
 
     fn flee(&mut self, k: usize, from: [i32; 2]) {
-        let u = self.base.trucks[k].unit;
-        let i = u as usize;
-        let here = self.position[i];
         let t = &mut self.base.trucks[k];
         (t.job, t.since, t.work, t.prey) = (Job::Fleeing, 0, None, ALONE);
+        let u = t.unit;
+        self.escape(u, from);
+    }
+
+    pub(crate) fn escape(&mut self, u: u16, from: [i32; 2]) {
+        let i = u as usize;
+        let here = self.position[i];
         let Some(n) = self.home(here, self.army_of[i]) else {
             let away = unit((here[0] - from[0]) as i64, (here[1] - from[1]) as i64);
             let to = [here[0] + away[0] * 30, here[1] + away[1] * 30];
@@ -196,10 +202,10 @@ impl World {
     fn fuel(&self, prey: u16, army: u8) -> bool {
         if prey & SITE == 0 {
             let i = prey as usize;
-            return i < self.position.len() && self.alive[i] && self.foes(self.army_of[i], army);
+            return i < self.position.len() && self.alive[i] && self.foes(self.army_of[i], army) && self.spotted(army, i);
         }
         let n = (prey & !SITE) as usize;
-        self.base.board.sites.get(n).is_some_and(|s| s.alive() && (self.foes(s.army, army) || s.army == army && s.doomed))
+        self.base.board.sites.get(n).is_some_and(|s| s.alive() && (self.foes(s.army, army) && self.base.board.knows(army, s) || s.army == army && s.doomed))
     }
 
     pub(crate) fn ignite(&mut self, army: u8, units: &[u16], prey: u16) {

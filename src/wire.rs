@@ -48,6 +48,7 @@ fn turn_out(out: &mut Vec<u8>, turn: &Turn) {
             Act::Enter { site } => (13, 0, 0, site),
             Act::Out { site } => (14, 0, 0, site),
             Act::Strike { target } => (15, 0, 0, target),
+            Act::Call { what, x, z } => (16, x, z, what as u16),
         };
         out.push(kind);
         signed(out, x);
@@ -120,6 +121,7 @@ fn turn_in(r: &mut Reader, army: u8) -> Option<Turn> {
             13 => Act::Enter { site: what },
             14 => Act::Out { site: what },
             15 => Act::Strike { target: what },
+            16 => Act::Call { what: u8::try_from(what).ok()?, x, z },
             _ => return None,
         };
         let size = r.number()? as usize;

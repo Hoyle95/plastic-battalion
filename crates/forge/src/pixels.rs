@@ -607,12 +607,193 @@ const ALERT: &str = "
 kyyyyyyyyyyyyyyk
 kkkkkkkkkkkkkkkk";
 
-const SHEET: [&[&str]; 5] = [
+const CAR: &str = "
+................
+................
+................
+.....kkkkkk.....
+....kllllgkkkkkk
+....kgggggssssss
+....kddddgkkkkkk
+..kkkkkkkkkkkk..
+.kllllllllllllk.
+klggkkkkgggkwbkk
+kggggggggggggggk
+kdkkkkddddkkkkdk
+kkksskkkkkksskkk
+..ksssk..kssskk.
+..kkskk..kkskk..
+...kkk....kkk...";
+
+const FIXER: &str = "
+...........kk...
+.........kkssk..
+.......kksskkk..
+.....kksskk.ks..
+...kksskk...ksk.
+..ksskk....kk.k.
+..kyyk......kkk.
+..kyyk..kkkkkk..
+kkkkkkkkklllgkk.
+klllllllkgwwkgk.
+kgkskskgkgwwbkk.
+kgsksksgkggggggk
+kddddddddddddyyk
+kkksskkkkkksskkk
+..ksssk..ksssk..
+...kkk....kkk...";
+
+const BUNKER: &str = "
+................
+................
+................
+................
+....kkkkkkkk....
+..kkllllllllkk..
+.kllggggggggllk.
+.kggggggggggggk.
+kkkkkkkkkkkkkkkk
+kgkssssssssskkgk
+kgkkkkkkkkkkkkgk
+kggggggggggggggk
+kdkkkkdddkkkkddk
+kkyyyykkkyyyykkk
+kyykkyyykyykkyyk
+kkkkkkkkkkkkkkkk";
+
+const COPTER: &str = "
+................
+.kkkkkkkkkkkkkk.
+.kssssssssssssk.
+.kkkkkkkkkkkkkk.
+kk......ks......
+ksk..kkkkkkk....
+kskkkklllllgkk..
+kggggggggggkwwk.
+kkddggggggdkwwbk
+..kkkkgggddggggk
+.....kksskkdddk.
+......kksskkkkkk
+..kkkkkskkskkk..
+..kssssssssssk..
+...kkkkkkkkkkk..
+................";
+
+const WINDUP: &str = "
+........kkk.....
+.......kyrrk....
+......kkkkk.....
+.....kklllkk....
+....kllggggdk...
+.kk.klkkkkggdkk.
+kssklkwwwwkgdksk
+kskkkgkwrwwkgkkk
+kskkkgkwrrwkgkkk
+kssklkwwwwkgdksk
+.kk.kgkkkkggdkk.
+....kdgggggdk...
+.....kkdddkk....
+....kskkkksk....
+...kggk.kggk....
+...kkkk.kkkk....";
+
+const RADIO: &str = "
+.kwk............
+.ksk..kkkk......
+.kskkkllggkk....
+.kskkllggggkk...
+.kskkkkkkkkkkk..
+.kskkkllgkksk...
+.kkkkkggdkkskk..
+.ksskkkkkkksggk.
+.kwkkllggggkggk.
+.ksskglllgkkkk..
+.ksskkgggdk.....
+.kkkkkggddk.....
+....kggkkgdk....
+....kgk..kdk....
+...klgk..kgdk...
+...kkkk..kkkk...";
+
+const FLAK: &str = "
+..........kkkkk.
+.........kkskskk
+........ksskssk.
+.......ksskssk..
+......ksskssk...
+..kkkksskssk....
+.klllkskssk.....
+.kggggkssk......
+.kgggggkk.......
+.kkdddkk........
+...kggk.........
+..kkggkk........
+kkkkkkkkkkkkkkkk
+kyyykyyyykyyyyyk
+kkyyyykyyyykyykk
+kkkkkkkkkkkkkkkk";
+
+const DROP: &str = "
+....kkkkkkkk....
+..kklllggggdkk..
+.klllglgggdggdk.
+.kllgglggggdgdk.
+klkkglkkkkgdkkdk
+kskkksk..kskkksk
+.ksk.ksk.ksk.sk.
+..kskkskkskkksk.
+...kskskkskksk..
+....kskllksk....
+.....kkkkkk.....
+.....kkggkk.....
+.....kgggdk.....
+......kgdk......
+......k..k......
+.....kk..kk.....";
+
+const BOMBS: &str = "
+.kk....kkkkk....
+.kgk...klllgk...
+.kggk...klllgk..
+.kgggk...klllgk.
+.kgggkkkkkkkkkk.
+.kllllllllllkwwk
+.kgggggkkkggkbbk
+..kkkdkssskddddk
+.....kksssskkkk.
+......kkkkkk....
+................
+...kk..kk..kk...
+..kssk.krrkkssk.
+..kddk.kddkkddk.
+..kddk.kddkkddk.
+...kk...kk..kk..";
+
+const MEDIC: &str = "
+................
+.....kkkkkk.....
+....kssssssk....
+....kskkkksk....
+.kkkkkkkkkkkkkk.
+klllllllllllllgk
+klggggggggggggdk
+kggrrrggggrrrgdk
+kgrrwrrggrrrrrdk
+kgrwrrrrrrrrrrdk
+kgrrrrrrrrrrrrdk
+kggrrrrrrrrrrgdk
+kgggrrrrrrrrggdk
+kgggggrrrrggggdk
+kddddddrrdddddkk
+.kkkkkkkkkkkkkk.";
+
+const SHEET: [&[&str]; 6] = [
     &[SOLDIER, GRENADIER, BAZOOKA, GUNNER, SNIPER, MORTAR, TRUCK, TANK],
     &[QUARTERS, BARRACKS, DEPOT, TOWER, GARAGE, TICK, GROUP, MOVE],
     &[PLASTIC, CANCEL, UPGRADE, EYE, HELMET, LOCK, SERVER, PERSON],
     &[PLAY, COG, EXIT, ARROW, SWAP, QUICK, FAIR, SLOW],
-    &[ALERT],
+    &[ALERT, CAR, FIXER, BUNKER, COPTER, WINDUP, RADIO, FLAK],
+    &[DROP, BOMBS, MEDIC],
 ];
 
 const LETTERS: [[u8; 7]; 64] = [
