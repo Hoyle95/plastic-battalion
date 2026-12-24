@@ -63,14 +63,14 @@ A lobby holds up to 16 people, on the same network or over the internet. Everyon
 
 The map sets how many can play. The table has four places, and everyone else watches.
 
-1. One of you chooses **Host a game**, picks **Online** or **My network only**, then **Create lobby**. If Windows asks, let the game use private networks.
+1. One of you chooses **Host a game**, picks **Online** or **LAN** (your own network), then **Create lobby**. If Windows asks, let the game use private networks.
 2. The others choose **Join a game** and pick the lobby. The list shows every online lobby, and says why if one can't be joined: it's full, already in battle, or on a different version of the game. A padlock means it needs a password, and the game asks for it.
 3. Everyone joins as a spectator, shown in white with an eye in the list beside the chat. The host presses **Play** beside a name, then the place they should have. Choosing a place someone already has swaps the two.
 4. Players click their colour to choose another, pick a team, then press **Ready**. The host starts the battle.
 
 **The host** also sets the starting plastic and army size, sets each place to Open, Empty or a computer, and can remove anyone, in the lobby or from the pause menu (**Esc**) in a battle. Someone who is removed can't come back to that lobby. If a player leaves, a computer takes over their army.
 
-**Where you start:** the host clicks an army on the little map, then where it should start. With two armies, one click swaps them.
+**Where you start:** the host clicks a place on the little map and picks who starts there. They swap with whoever had it.
 
 **Watching:** spectators see the whole battle and give no orders. The host can watch too: press **Watch** beside your name. It also works in **Play alone**, so you can watch computers fight each other. Nobody can join once a battle has started.
 

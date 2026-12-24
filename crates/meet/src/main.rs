@@ -122,7 +122,8 @@ fn main() -> std::io::Result<()> {
     let (mut counted, mut unsaved) = (0, false);
     let mut tried = Instant::now();
     let (mut written, mut shown) = (Instant::now(), String::new());
-    let (mut data, mut out) = ([0; 2048], Vec::new());
+    let (mut data, mut out) = (vec![0; 1 << 16], Vec::new());
+    let mut failing = false;
     loop {
         match socket.recv_from(&mut data) {
             Ok((size, SocketAddr::V4(from))) => {
@@ -149,10 +150,13 @@ fn main() -> std::io::Result<()> {
         }
         if let Some(path) = state.as_ref().filter(|_| now - holding > WRITE) {
             holding = now;
-            if let Err(e) = hold(path, &server.keep(now)) {
-                eprintln!("The state could not be saved, so a restart would end relayed battles: {}", e.kind());
-                state = None;
+            let failed = hold(path, &server.keep(now)).err();
+            if let Some(e) = failed.as_ref().filter(|_| !failing) {
+                eprintln!("The state could not be saved, so a restart now would end relayed battles. Still trying: {}", e.kind());
+            } else if failing && failed.is_none() {
+                println!("The state is being saved again");
             }
+            failing = failed.is_some();
         }
         if now - swept > SWEEP {
             swept = now;

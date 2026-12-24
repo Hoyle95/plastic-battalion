@@ -13,6 +13,11 @@ What changed in each version of Plastic Battalion, newest first.
 - Every online lobby is in the list, always. To keep one private, give it a password.
 - Only the latest release can play online. Any other version is asked to download it. Playing on your own network still works with any version, as long as everyone has the same one.
 - Join a game is simpler: click a lobby to join it, and lobbies with a password have a padlock, and the password box only appears when you pick one. The box for typing a name or network address is gone.
+- Host a game: "My network only" is now **LAN**. A lobby stays online or LAN once it's made, and its title says which. To switch, make a new one.
+- Choosing where everyone starts: click a place on the lobby's little map and pick a name from the list. The two swap places.
+- Removing someone asks "Sure?" first, as they can't come back to that lobby.
+- New icons in the lobby: a server for the host, a person for players and eyes for people watching.
+- The light in an online lobby is amber while it connects, green once it's online, and red if it failed or your game needs an update.
 - The main sound button in Settings is now **Mute all**. It fades the other three switches, and they come back as you left them.
 - The truck you start with is set to Build. New trucks still start on Collect.
 - Keys are now called keybinds, and "Put them all back" is "Reset changes".
@@ -23,6 +28,11 @@ What changed in each version of Plastic Battalion, newest first.
 
 ### Fixed
 
+- Joining a lobby could fail if someone was chatting at that moment.
+- A lobby with a name like an internet address sent people who clicked it to that address instead.
+- At most 8 people from one internet address can be in a lobby, so one person can't fill it.
+- Oversized junk sent to a host on Windows could slow their lobby or battle to a crawl.
+- Long names and long chat messages without spaces stay inside their boxes in the lobby.
 - In the keybinds window, the longest list ran off the bottom. It scrolls now.
 - Soldiers seen from further away had pale, broken shards around their legs and bases. They have new models for that distance.
 - Zoomed in close, a click could pick a building behind the camera.

@@ -407,6 +407,44 @@ mod tests {
     }
 
     #[test]
+    fn whatever_happens_in_a_lobby_it_can_be_sent() {
+        let mut random = 5u64;
+        let mut pick = |most: usize| {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (random >> 33) as usize % most
+        };
+        let names = ["", "Sam", "WWWWWWWWWWWWWWWW", "世界世界世界世界世界世界世界世界", "x\u{202e}y"];
+        let mut table = Table::new("");
+        for n in 0..60_000 {
+            let place = pick(PLACES);
+            let ask = match pick(5) {
+                0 => Ask::Color(pick(256) as u8),
+                1 => Ask::Team(pick(256) as u8),
+                2 => Ask::Ready(pick(2) == 0),
+                3 => Ask::Name(names[pick(names.len())].into()),
+                _ => Ask::Watch,
+            };
+            match pick(10) {
+                0 | 1 => _ = (1..=LOBBY as u8 + 4).find(|id| table.place(*id).is_none()).and_then(|id| table.welcome(id, names[pick(names.len())])),
+                2 => table.open(place),
+                3 => table.seat(pick(ARMIES), pick(5) as u8),
+                4 => table.sit(pick(20) as u8, pick(ARMIES)),
+                5 => table.trade(pick(ARMIES), pick(ARMIES)),
+                6 => table.limit(pick(20000) as i32 - 5000, pick(2000)),
+                _ if table.id(place).is_some() => table.ask(place, ask),
+                _ => {}
+            }
+            let Some(Message::Table(got, 1)) = decode(&encode(&Message::Table(table.clone(), 1))[4..]) else { panic!("step {n}: {table:?}") };
+            assert_eq!(got, table);
+            let ids: Vec<u8> = (0..PLACES).filter_map(|p| table.id(p)).collect();
+            assert!((1..ids.len()).all(|i| !ids[..i].contains(&ids[i])) && ids.contains(&HOST) && ids.len() <= LOBBY, "step {n}: {table:?}");
+            let mut spots = table.start().spot;
+            spots.sort_unstable();
+            assert_eq!(spots, [0, 1, 2, 3], "step {n}: {table:?}");
+        }
+    }
+
+    #[test]
     fn broken_messages_are_refused() {
         for data in [body(&sample()), encode(&Message::Table(room(), 1))[4..].to_vec(), encode(&Message::Start(7, 3, room()))[4..].to_vec()] {
             for size in 0..data.len() {
