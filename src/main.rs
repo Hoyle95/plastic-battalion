@@ -41,6 +41,7 @@ use sim::{Skill};
 use std::time::Instant;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const RELEASES: &str = "https://github.com/Hoyle95/plastic-battalion/releases";
 const BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("RULES"));
 const _: () = assert!(BUILD.len() <= meet::LONGEST_VERSION);
 const HELP: [(&str, Deed); 3] = [("stats", Deed::Stats), ("screenshot", Deed::Screenshot), ("hide screen", Deed::Hide)];
@@ -239,9 +240,11 @@ fn run() -> Result<(), String> {
     }
     let mut lobby = Lobby::Idle;
     let mut search: Option<net::Search> = None;
+    let mut newest = String::new();
     let known = kept.as_ref().and_then(|p| std::fs::read_to_string(p.join("settings.txt")).ok());
     menu.rename(known.as_ref().and_then(|t| mods::setting(t, "name")).unwrap_or_default());
     menu.server = o.server.clone().or_else(|| known.as_ref().and_then(|t| mods::setting(t, "server").map(str::to_string))).unwrap_or(net::SERVER.into());
+    let mut news = menu.open().then(|| net::newest(&menu.server));
     if let Some(private) = o.host {
         menu.invite();
         menu.address = net::own_address();
@@ -298,7 +301,7 @@ fn run() -> Result<(), String> {
                 effects.take(event, &battle);
             }
             effects.update(flow);
-            effects.stand(&battle, command.picked_site(), None);
+            effects.stand(&battle, command.picked_sites(), None);
             sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
             if !menu.playing {
                 camera.jump(drift(started.elapsed().as_secs_f32()));
@@ -424,6 +427,11 @@ fn run() -> Result<(), String> {
             Some(Choice::Mute) => sound.silence(),
             Some(Choice::Music) => sound.quieten(),
             Some(Choice::Backdrop) => sound.quieten_backdrop(),
+            Some(Choice::Update) => {
+                if !mods::visit(RELEASES) {
+                    notice = (format!("The newest version is at {RELEASES}"), 12.0);
+                }
+            }
             Some(Choice::Effects) => sound.quieten_effects(),
             Some(Choice::Quality(n)) => {
                 renderer.quality = *n;
@@ -513,6 +521,10 @@ fn run() -> Result<(), String> {
         }
         menu.waiting = matches!(lobby, Lobby::Joining(_));
         menu.online = if let Lobby::Open(link) = &lobby { link.door().and_then(net::Door::online) } else { None };
+        if let Some(told) = news.as_ref().and_then(|n| n.try_recv().ok()) {
+            news = None;
+            newest = if meet::newer(&told, VERSION) { told } else { String::new() };
+        }
         if menu.page == Page::Join && benchmark.is_none() {
             let search = search.get_or_insert_with(|| net::Search::new(&menu.server));
             search.look(BUILD);
@@ -684,7 +696,7 @@ fn run() -> Result<(), String> {
         }
         effects.update(flow);
         let ghost = command.ghost(&camera, size.0 as f32 / size.1 as f32, &battle, &scene.obstacles);
-        effects.stand(&battle, command.picked_site(), ghost);
+        effects.stand(&battle, command.picked_sites(), ghost);
         sound.watch(&battle, begun, menu.playing && benchmark.is_none());
         sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
         sound.stage(menu.playing);
@@ -801,7 +813,8 @@ fn run() -> Result<(), String> {
             values.set(state, format_args!("{}", if on { "" } else { "off" }));
             values.set(button, format_args!("{}", if on { "Mute" } else { "Muted" }));
         }
-        values.set("backdrop.corner", format_args!("{}", if sound.backdrop { "Mute background" } else { "Background muted" }));
+        values.flag("update", !newest.is_empty());
+        values.set("update.version", format_args!("{}", meet::release(&newest)));
         values.rows("graphics", LOOKS.len());
         for (n, name) in LOOKS.iter().enumerate() {
             values.put("graphics", n, "n", format_args!("{n}"));

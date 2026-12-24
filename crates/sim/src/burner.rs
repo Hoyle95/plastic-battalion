@@ -49,6 +49,14 @@ impl World {
         count > 0
     }
 
+    pub(crate) fn besieged(&self, n: usize) -> bool {
+        let site = &self.base.board.sites[n];
+        let [x, z] = site.make.plan().half;
+        let mut count = 0;
+        self.threats(site.at, site.army, ALARM + (x.max(z) + 3 * ONE) as i64, &mut |_, _| count += 1);
+        count > 0
+    }
+
     fn menace(&self, i: usize) -> Menace {
         let (here, army) = (self.position[i], self.army_of[i]);
         let (mut close, mut nearest) = ((NEAR_BY, ALONE), (ALARM, None));
@@ -244,8 +252,10 @@ impl World {
 
     pub(crate) fn burn(&mut self, k: usize) {
         let t = &self.base.trucks[k];
-        let (u, prey, since) = (t.unit, t.prey, t.since);
+        let (u, since) = (t.unit, t.since);
         let i = u as usize;
+        let prey = self.mark(self.army_of[i], t.prey).unwrap_or(t.prey);
+        self.base.trucks[k].prey = prey;
         let (here, army) = (self.position[i], self.army_of[i]);
         self.base.trucks[k].flame = None;
         if !self.fuel(prey, army) {

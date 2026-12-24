@@ -16,7 +16,7 @@ pub struct Command {
     mouse: [f32; 2],
     groups: [Vec<u16>; 9],
     marker: Option<([f32; 2], f32, bool)>,
-    site: Option<u16>,
+    sites: Vec<u16>,
     placing: Option<Make>,
     mapping: bool,
     assault: bool,
@@ -42,11 +42,15 @@ impl Command {
     }
 
     pub fn picked_site(&self) -> Option<u16> {
-        self.site
+        self.sites.first().copied()
+    }
+
+    pub fn picked_sites(&self) -> &[u16] {
+        &self.sites
     }
 
     pub fn site<'a>(&self, battle: &'a Battle) -> Option<&'a Site> {
-        battle.board.sites.get(self.site? as usize)
+        battle.board.sites.get(self.picked_site()? as usize)
     }
 
     pub fn placing(&self) -> Option<Make> {
@@ -72,7 +76,7 @@ impl Command {
     }
 
     pub fn escape(&mut self) -> bool {
-        std::mem::take(&mut self.assault) || self.placing.take().is_some() || self.site.take().is_some()
+        std::mem::take(&mut self.assault) || self.placing.take().is_some() || !std::mem::take(&mut self.sites).is_empty()
     }
 
     pub fn ghost(&self, camera: &Camera, aspect: f32, battle: &Battle, scenery: &[Obstacle]) -> Option<(Make, [f32; 2], bool)> {
@@ -99,9 +103,7 @@ impl Command {
         if !battle.based {
             return;
         }
-        if self.site(battle).is_none_or(|s| !s.alive()) {
-            self.site = None;
-        }
+        self.sites.retain(|&n| battle.board.sites.get(n as usize).is_some_and(|s| s.alive() && s.army == battle.side));
         if let Some(n) = input.menu {
             let make = MENU[n].0;
             if battle.board.tier[battle.side as usize] < make.tier() {
@@ -115,17 +117,26 @@ impl Command {
                 battle.order(Order { army: battle.side, units, act: Act::Duty { what: what as u8 } });
             }
         }
-        if let Some(site) = self.site.filter(|_| input.upgrade) {
+        for &site in self.sites.iter().filter(|_| input.upgrade) {
             battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Upgrade { site } });
         }
-        if let Some(site) = self.site.filter(|_| input.out) {
+        for &site in self.sites.iter().filter(|_| input.out) {
             battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Out { site } });
         }
-        if let Some(site) = self.site.filter(|&s| input.melt && battle.board.meltable(s as usize, battle.side)) {
+        let marked = self.site(battle).is_some_and(|s| s.doomed);
+        for &site in self.sites.iter().filter(|_| input.melt) {
+            if battle.board.sites[site as usize].doomed != marked || !battle.board.meltable(site as usize, battle.side) {
+                continue;
+            }
             battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Burn { target: site | SITE } });
         }
-        for _ in 0..if input.shift { 5 } else { 1 } {
-            let Some(site) = self.site else { break };
+        let mut line = self.sites.clone();
+        line.sort_by_key(|&n| battle.board.sites[n as usize].queue);
+        if input.undo {
+            line.reverse();
+        }
+        for n in 0..if input.shift { 5 } else { 1 } {
+            let Some(&site) = line.get(n % line.len().max(1)) else { break };
             if let Some(pick) = input.train {
                 battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Train { site, pick: pick as u8 } });
             }
@@ -180,7 +191,7 @@ impl Command {
                 return;
             };
             if battle.count() == 0 {
-                if let Some(site) = self.site.filter(|&s| battle.board.sites[s as usize].army == battle.side) {
+                for &site in &self.sites {
                     battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Rally { site, x: fixed(x), z: fixed(z) } });
                     self.marker = Some(([x, z], 0.0, false));
                 }
@@ -242,18 +253,18 @@ impl Command {
                         if found.iter().any(|&u| !battle.truck(u as usize)) {
                             found.retain(|&u| !battle.truck(u as usize));
                         }
-                        self.site = None;
+                        self.sites.clear();
                         battle.choose(&found, input.shift);
                     }
                     None => match self.under(|a| a == battle.side, at, camera, aspect, battle) {
                         Some(u) if input.shift && battle.chosen(u) => battle.drop(u),
                         Some(u) => {
                             battle.choose(&[u], input.shift);
-                            self.site = None;
+                            self.sites.clear();
                         }
                         None if !input.shift => {
                             battle.choose(&[], false);
-                            self.site = self.building(at, camera, aspect, battle).filter(|&n| battle.board.sites[n as usize].army == battle.side);
+                            self.sites = self.building(at, camera, aspect, battle).filter(|&n| battle.board.sites[n as usize].army == battle.side).into_iter().collect();
                             return self.press = None;
                         }
                         None => {}
@@ -264,14 +275,14 @@ impl Command {
         }
         if input.everyone {
             let all: Vec<u16> = (0..battle.units.len()).filter(|&i| battle.units[i].army & 127 == battle.side && battle.units[i].figure != FALLEN && !battle.truck(i) && !battle.posted(i)).map(|i| i as u16).collect();
-            self.site = None;
+            self.sites.clear();
             battle.choose(&all, false);
         }
         if let Some((n, save)) = input.group {
             if save {
                 self.groups[n] = battle.picked();
             } else if !self.groups[n].is_empty() {
-                self.site = None;
+                self.sites.clear();
                 battle.choose(&self.groups[n], input.shift);
             }
         }
@@ -363,8 +374,23 @@ impl Command {
         best
     }
 
-    fn alike(&self, at: [f32; 2], camera: &Camera, aspect: f32, battle: &mut Battle) {
-        let Some(u) = self.under(|a| a == battle.side, at, camera, aspect, battle) else { return };
+    fn akin(&mut self, at: [f32; 2], camera: &Camera, aspect: f32, battle: &mut Battle) {
+        let sites = &battle.board.sites;
+        let Some(first) = self.building(at, camera, aspect, battle).filter(|&n| sites[n as usize].army == battle.side) else { return };
+        let seen = |s: &Site| {
+            let [x, z] = s.at.map(|v| v as f32 / ONE as f32);
+            camera.project(vec3(x, 3.0, z), aspect).is_some_and(|p| (0..2).all(|i| (0.0..=1.0).contains(&p[i])))
+        };
+        let same = |s: &Site| s.alive() && s.army == battle.side && s.make == sites[first as usize].make && seen(s);
+        let others = sites.iter().enumerate().filter(|(n, s)| *n != first as usize && same(s)).map(|(n, _)| n as u16);
+        self.sites = std::iter::once(first).chain(others).collect();
+        battle.choose(&[], false);
+    }
+
+    fn alike(&mut self, at: [f32; 2], camera: &Camera, aspect: f32, battle: &mut Battle) {
+        let Some(u) = self.under(|a| a == battle.side, at, camera, aspect, battle) else {
+            return self.akin(at, camera, aspect, battle);
+        };
         let figure = battle.units[u as usize].figure & 15;
         let mut found = Self::seen(camera, aspect, battle, |p| (0..2).all(|i| (0.0..=1.0).contains(&p[i])));
         found.retain(|&i| battle.units[i as usize].figure & 15 == figure);
@@ -385,12 +411,44 @@ mod tests {
         let mut battle = Battle::new(Setup::new(0, sim::Rules { roam: [false; 2], fight: true }), &scene, 0, None);
         battle.skip(1);
         let own = battle.units.iter().position(|u| u.army & 127 == battle.side).unwrap() as u16;
-        let mut command = Command { site: Some(0), ..Default::default() };
+        let mut command = Command { sites: vec![0], ..Default::default() };
         command.groups[2] = vec![own];
         let (mut screen, mut camera) = (Screen::new().unwrap(), Camera::new(crate::camera::START));
         let mut input = Input { group: Some((2, false)), ..Default::default() };
         command.update(&mut input, &mut screen, &mut camera, (1600, 900), &mut battle, &scene.obstacles, 0.02);
         assert_eq!((battle.picked(), command.picked_site()), (vec![own], None));
+    }
+
+    #[test]
+    fn a_double_click_chooses_every_building_of_that_kind() {
+        let scene = Scene::corners();
+        let start = Start { plastic: 9000, trucks: 1, ..Start::default() };
+        let mut battle = Battle::new(Setup { start, ..Setup::new(0, sim::Rules { roam: [false; 2], fight: true }) }, &scene, 0, None);
+        battle.skip(1);
+        let home = battle.board.sites[0].at;
+        let trucks: Vec<u16> = (0..battle.units.len()).filter(|&i| battle.units[i].army & 127 == battle.side).map(|i| i as u16).collect();
+        for (x, z) in [(24, 0), (0, 24), (24, 24), (-24, 0), (0, -24), (24, -24)] {
+            battle.order(Order { army: 0, units: trucks.clone(), act: Act::Build { make: Make::Barracks as u8, x: home[0] + x * ONE, z: home[1] + z * ONE } });
+        }
+        battle.skip(3);
+        let own: Vec<u16> = (0..battle.board.sites.len()).filter(|&n| battle.board.sites[n].army == 0 && battle.board.sites[n].make == Make::Barracks).map(|n| n as u16).collect();
+        assert!(own.len() > 1, "{own:?}");
+        let focus = vec3((home[0] / ONE) as f32, 1.0, (home[1] / ONE) as f32);
+        let (mut screen, mut camera) = (Screen::new().unwrap(), Camera::new(crate::camera::Pose { focus, distance: 160.0, yaw: 0.0, pitch: 0.85 }));
+        let aspect = 1600.0 / 900.0;
+        let [x, z] = battle.board.sites[own[0] as usize].at.map(|v| v as f32 / ONE as f32);
+        let p = camera.project(vec3(x, 0.0, z), aspect).unwrap();
+        let mut command = Command::default();
+        let mut go = |command: &mut Command, battle: &mut Battle, mut input: Input| command.update(&mut input, &mut screen, &mut camera, (1600, 900), battle, &scene.obstacles, 0.02);
+        go(&mut command, &mut battle, Input { press: Some(([p[0], p[1]], 1)), release: Some([p[0], p[1]]), ..Default::default() });
+        assert_eq!(command.picked_sites(), [own[0]]);
+        go(&mut command, &mut battle, Input { press: Some(([p[0], p[1]], 2)), release: Some([p[0], p[1]]), ..Default::default() });
+        assert!(command.picked_sites().len() > 1 && command.picked_site() == Some(own[0]));
+        let picked = command.picked_sites().to_vec();
+        go(&mut command, &mut battle, Input { send: Some([0.5, 0.5]), ..Default::default() });
+        battle.skip(3);
+        let rally = battle.board.sites[own[0] as usize].rally;
+        assert!(rally.is_some() && picked.iter().all(|&n| battle.board.sites[n as usize].rally == rally));
     }
 
     #[test]

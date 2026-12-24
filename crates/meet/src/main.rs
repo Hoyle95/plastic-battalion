@@ -1,6 +1,6 @@
-use meet::PORT;
+use meet::{LONGEST_VERSION, PORT};
 use meet::tally::Tally;
-use meet::server::{Limits, Server};
+use meet::server::{Limits, Server, numbered};
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,11 @@ fn save(path: &Path, text: &str) -> bool {
     std::fs::write(&fresh, text).and_then(|()| std::fs::rename(&fresh, path)).is_ok()
 }
 
+fn newest(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default().trim().to_string();
+    if text.len() <= LONGEST_VERSION && numbered(&text) { text } else { String::new() }
+}
+
 fn recall(path: &Path) -> std::io::Result<Tally> {
     let text = match std::fs::read_to_string(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Tally::default()),
@@ -32,16 +37,17 @@ fn recall(path: &Path) -> std::io::Result<Tally> {
 }
 
 fn main() -> std::io::Result<()> {
-    let (mut port, mut limits, mut board, mut games) = (PORT, Limits::default(), None::<PathBuf>, None::<PathBuf>);
+    let (mut port, mut limits, mut board, mut games, mut latest) = (PORT, Limits::default(), None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--port" => port = args.next().and_then(|v| v.parse().ok()).unwrap_or(PORT),
             "--no-relay" => limits.relay = false,
             "--board" => board = args.next().map(PathBuf::from),
+            "--newest" => latest = args.next().map(PathBuf::from),
             "--games" => games = args.next().map(PathBuf::from),
             _ => {
-                println!("Usage: meeting-server [--port {PORT}] [--no-relay] [--board FILE] [--games FILE]");
+                println!("Usage: meeting-server [--port {PORT}] [--no-relay] [--board FILE] [--games FILE] [--newest FILE]");
                 return Ok(());
             }
         }
@@ -50,6 +56,7 @@ fn main() -> std::io::Result<()> {
     socket.set_read_timeout(Some(Duration::from_secs(1)))?;
     println!("Listening on UDP port {}, relay {}", socket.local_addr()?.port(), if limits.relay { "on" } else { "off" });
     let mut server = Server::new(limits, Instant::now());
+    server.newest = latest.as_deref().map(newest).unwrap_or_default();
     let (mut swept, mut told, mut last) = (Instant::now(), Instant::now(), server.count());
     let mut tally = Tally::default();
     if let Some(path) = &games {
@@ -92,6 +99,7 @@ fn main() -> std::io::Result<()> {
         if now - swept > SWEEP {
             swept = now;
             server.sweep(now);
+            server.newest = latest.as_deref().map(newest).unwrap_or_default();
         }
         if let Some(path) = board.as_ref().filter(|_| shown.is_empty() || now - written > WRITE) {
             written = now;

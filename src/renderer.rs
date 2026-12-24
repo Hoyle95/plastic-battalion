@@ -9,6 +9,7 @@ use ui::Quad;
 use ash::vk::{self, Format, ImageLayout as Layout, ImageUsageFlags as Usage};
 use kit::math::{Mat4, Vec3, vec3};
 
+const RINGS: usize = 16;
 const FRAMES: usize = 2;
 const MAX_UNITS: usize = sim::MAX_UNITS;
 const MAX_PROPS: usize = 64;
@@ -73,10 +74,9 @@ struct Globals {
     marker: [f32; 2],
     marker_age: f32,
     marker_kind: f32,
-    chosen: [f32; 2],
-    chosen_radius: f32,
     quality: u32,
     shadow_part: f32,
+    chosen: [[f32; 3]; RINGS],
 }
 
 #[repr(C)]
@@ -864,10 +864,9 @@ impl Renderer {
                 marker: marker.0,
                 marker_age: marker.1,
                 marker_kind: marker.2 as u32 as f32,
-                chosen: [effects.chosen[0], effects.chosen[1]],
-                chosen_radius: effects.chosen[2],
                 quality: self.quality,
                 shadow_part: side as f32 / SHADOW_SIZE as f32,
+                chosen: std::array::from_fn(|n| effects.chosen.get(n).copied().unwrap_or_default()),
             };
             (frame.globals.mapped as *mut Globals).write(globals);
             if frame.version != battle.version {
@@ -1019,7 +1018,7 @@ impl Renderer {
             send(&base);
             d.cmd_draw(cmd, 3, 1, 0, 0);
             bind(self.pipelines.ring);
-            d.cmd_draw(cmd, 6, globals.unit_count + 2, 0, 0);
+            d.cmd_draw(cmd, 6, globals.unit_count + 1 + RINGS as u32, 0, 0);
             if !effects.sparks.is_empty() {
                 bind(self.pipelines.spark);
                 send(&Push { instances: frame.sparks.address, ..base });

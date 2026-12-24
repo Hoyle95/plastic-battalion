@@ -20,7 +20,7 @@ pub enum Model {
     Mug,
 }
 
-pub const FIGURES: usize = 63;
+pub const FIGURES: usize = 64;
 pub const FLAG: u32 = 39;
 pub const HOSE: u32 = 40;
 pub const NOZZLE: u32 = 41;
@@ -38,6 +38,7 @@ pub const TORCH: u32 = 58;
 pub const HATCH: u32 = 59;
 pub const TOWERS: [u32; 3] = [36, 60, 61];
 pub const MOUNT: u32 = 62;
+pub const VAT: u32 = 63;
 pub const PARTS: usize = 23;
 pub const TRUCK: u8 = 7;
 pub const TURRET: usize = 21;
@@ -47,7 +48,7 @@ pub const SHARD: usize = 32;
 pub const BUILDING: u32 = 33;
 pub const ANNEX: u32 = 5;
 pub const ANNEX_TALL: f32 = 18.0;
-const TALL: [f32; 5] = [12.9, 5.3, 6.9, 7.9, 10.9];
+const TALL: [f32; 5] = [12.9, 5.3, 7.1, 7.9, 10.9];
 
 pub fn tall(make: Make, level: u8) -> f32 {
     match (make, level) {
@@ -57,9 +58,16 @@ pub fn tall(make: Make, level: u8) -> f32 {
     }
 }
 
+pub const RIM: f32 = 4.75;
+pub const VAT_WIDE: f32 = 3.4;
+
+pub fn brim(stock: f32) -> f32 {
+    3.0 + 1.2 * (stock / 1500.0).clamp(0.0, 1.0).sqrt()
+}
+
 pub const SOLDIERS: usize = 7;
 pub const FIRST_FIGURE: usize = 5;
-pub const MESHES: [&[u8]; 68] = [
+pub const MESHES: [&[u8]; 69] = [
     include_bytes!("../assets/meshes/table.mesh"),
     include_bytes!("../assets/meshes/book.mesh"),
     include_bytes!("../assets/meshes/block.mesh"),
@@ -128,6 +136,7 @@ pub const MESHES: [&[u8]; 68] = [
     include_bytes!("../assets/meshes/tower_roof.mesh"),
     include_bytes!("../assets/meshes/tower_gun.mesh"),
     include_bytes!("../assets/meshes/mount.mesh"),
+    include_bytes!("../assets/meshes/vat.mesh"),
 ];
 
 const WHITE: Vec3 = vec3(1.0, 1.0, 1.0);

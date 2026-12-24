@@ -38,7 +38,7 @@ fn same_result_every_time() {
     let sums = [march(1000, 400).checksum(), march(1000, 400).checksum()];
     assert_eq!(sums[0], sums[1]);
     println!("checksum {:#x}", sums[0]);
-    assert_eq!(sums[0], 0xb1c0e9cb61ff51d1);
+    assert_eq!(sums[0], 0xca7e1ebc744e6870);
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn same_battle_every_time() {
     let (a, b) = (war(1200), war(1200));
     assert_eq!(a.checksum(), b.checksum());
     println!("battle {:#x}, left {} and {}", a.checksum(), living(&a, 0), living(&a, 1));
-    assert_eq!(a.checksum(), 0x25b860a67697518e);
+    assert_eq!(a.checksum(), 0x137a1ad86f434ee5);
 }
 
 #[test]

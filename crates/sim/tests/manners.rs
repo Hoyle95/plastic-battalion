@@ -71,3 +71,25 @@ fn friends_step_around_each_other() {
     assert!(overlaps < 400, "{overlaps} overlaps");
     assert!(home > 145, "{home} in place");
 }
+
+#[test]
+fn nobody_shoots_while_walking() {
+    let mut world = World::new(240, &[], 5, Rules { roam: [false; 2], fight: true });
+    let foes = army(&world, 1);
+    world.step(&[send(&army(&world, 0), 120, 40), Order { army: 1, units: foes, act: Act::Hunt { x: -90 * ONE, z: 0 } }]);
+    let (mut shots, mut walking) = (0, 0);
+    let mut was = world.positions().to_vec();
+    for _ in 0..1200 {
+        world.step(&[]);
+        for event in world.events() {
+            if let sim::Event::Shot { from, .. } = event {
+                let (a, b) = (world.positions()[*from as usize], was[*from as usize]);
+                shots += 1;
+                walking += ((a[0] - b[0]).abs() + (a[1] - b[1]).abs() > 220) as usize;
+            }
+        }
+        was = world.positions().to_vec();
+    }
+    println!("{walking} of {shots} shots while walking");
+    assert!(shots > 300 && walking * 50 < shots);
+}

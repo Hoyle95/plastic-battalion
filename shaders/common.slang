@@ -36,10 +36,9 @@ struct Globals
     float2 marker;
     float marker_age;
     float marker_kind;
-    float2 chosen;
-    float chosen_radius;
     uint quality;
     float shadow_part;
+    float chosen[48];
 };
 
 struct Vertex

@@ -46,6 +46,10 @@ const SHOVE: i64 = 900;
 const WARY: u8 = 80;
 const DRILL: u8 = 68;
 const WINDUP: u8 = 8;
+const STROLL: u8 = 30;
+const LINGER: u8 = 12;
+const BRAKE: u8 = 8;
+const STILL: i64 = 110;
 const KICK: u8 = 7;
 
 pub const BULLET: i32 = 13 * ONE;
@@ -201,6 +205,7 @@ pub struct World {
     front: Vec<[i32; 2]>,
     route: Vec<u16>,
     blind: Vec<u8>,
+    stroll: Vec<u8>,
     settle: Vec<u8>,
     rest: Vec<bool>,
     rest_next: Vec<bool>,
@@ -272,6 +277,7 @@ impl World {
             front: vec![[0; 2]; count],
             route: vec![0; count],
             blind: vec![0; count],
+            stroll: vec![0; count],
             settle: vec![0; count],
             rest: vec![true; count],
             rest_next: vec![true; count],
@@ -528,6 +534,9 @@ impl World {
         }
         if matches!(order.act, Act::Strike { .. } | Act::March { .. } | Act::Hunt { .. } | Act::Halt) {
             units.iter().for_each(|&u| self.post[u as usize] = ALONE);
+        }
+        if !matches!(order.act, Act::Work { .. }) {
+            self.base.trucks.iter_mut().filter(|t| units.contains(&t.unit)).for_each(|t| t.chore = None);
         }
         self.decree(order.army, order.act, &units);
         if units.is_empty() {
@@ -823,6 +832,7 @@ impl World {
         for i in 0..self.position.len() {
             self.kick[i] = self.kick[i].saturating_sub(1);
             self.reload[i] = self.reload[i].saturating_sub(1);
+            self.stroll[i] = self.stroll[i].saturating_sub(1);
             if !self.alive[i] || self.kind[i] == Kind::Truck {
                 continue;
             }
@@ -874,16 +884,17 @@ impl World {
                 continue;
             }
             let away = length(dx, dz);
-            let walking = length(self.velocity[i][0] as i64, self.velocity[i][1] as i64) > 150;
-            if walking && arms.steady {
-                self.reload[i] = 10;
+            if self.inside(i).is_none() && length(self.velocity[i][0] as i64, self.velocity[i][1] as i64) > STILL {
                 continue;
+            }
+            if self.stroll[i] == 0 {
+                self.stroll[i] = STROLL + LINGER;
             }
             if arms.blast.is_some() {
                 self.fire(i, target, b, away);
                 continue;
             }
-            let odds = (arms.odds - away / ONE as i64) / if walking { 2 } else { 1 };
+            let odds = arms.odds - away / ONE as i64;
             let hit = (self.chance(100) as i64) < odds || target & SITE != 0;
             self.reload[i] = arms.reload[0] + self.chance(arms.reload[1] as u64) as u8;
             self.kick[i] = KICK;
@@ -1088,7 +1099,7 @@ impl World {
                     continue;
                 }
                 let along = (self.drift[k][0] as i64 * wx + self.drift[k][1] as i64 * wz) / one;
-                if along > SPEED as i64 / 2 || self.route[self.sorted[k] as usize] == self.route[i] {
+                if along > SPEED as i64 / 2 || !self.rest_packed[k] && self.route[self.sorted[k] as usize] == self.route[i] {
                     continue;
                 }
                 let way = if side == 0 { hand } else { -side.signum() };
@@ -1175,7 +1186,8 @@ impl World {
                 look[0] * wish[0] + look[1] * wish[1] > ONE * ONE / 2
             };
             let free = if self.prey[i] == ALONE { self.bold[i] } else { foe == self.prey[i] };
-            let stand = foe != ALONE && self.post[i] == ALONE && (free || self.prey[i] == ALONE && !truck && foe & SITE == 0 && ahead());
+            let pause = self.kind[i] != Kind::Truck && (self.stroll[i] > STROLL || self.stroll[i] == 0 && self.reload[i] <= BRAKE);
+            let stand = foe != ALONE && self.post[i] == ALONE && (free || self.prey[i] == ALONE && (pause || !truck && foe & SITE == 0 && ahead()));
             if stand {
                 wish = [0, 0];
             }
@@ -1197,7 +1209,7 @@ impl World {
                     if dx.abs() >= SPACING || dz.abs() >= SPACING {
                         continue;
                     }
-                    let spacing = if self.rest_packed[k] == self.rest[i] { SPACING } else { SQUEEZE };
+                    let spacing = if !stand && self.rest_packed[k] == self.rest[i] { SPACING } else { SQUEEZE };
                     let square = dx * dx + dz * dz;
                     if square >= spacing * spacing || self.sorted[k] as usize == i {
                         continue;

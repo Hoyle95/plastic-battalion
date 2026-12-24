@@ -8,7 +8,42 @@ fn gather(folder: &Path, all: &mut Vec<PathBuf>) {
     }
 }
 
+fn resource(kind: u16, name: u16, data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend(32u32.to_le_bytes());
+    for v in [0xffffu16, kind, 0xffff, name, 0, 0, 0x1030, 0x0409, 0, 0, 0, 0] {
+        out.extend(v.to_le_bytes());
+    }
+    out.extend(data);
+    out.resize(out.len().next_multiple_of(4), 0);
+    out
+}
+
+fn icon() {
+    println!("cargo:rerun-if-changed=installer/icon.ico");
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        return;
+    }
+    let ico = std::fs::read("installer/icon.ico").unwrap();
+    let count = u16::from_le_bytes([ico[4], ico[5]]);
+    let mut out = resource(0, 0, &[]);
+    let mut group = ico[..6].to_vec();
+    for i in 0..count {
+        let entry = &ico[6 + i as usize * 16..][..16];
+        let [size, at] = [8, 12].map(|o| u32::from_le_bytes(entry[o..o + 4].try_into().unwrap()) as usize);
+        out.extend(resource(3, i + 1, &ico[at..at + size]));
+        group.extend(&entry[..12]);
+        group.extend((i + 1).to_le_bytes());
+    }
+    out.extend(resource(14, 1, &group));
+    let path = Path::new(&std::env::var("OUT_DIR").unwrap()).join("icon.res");
+    std::fs::write(&path, out).unwrap();
+    println!("cargo:rustc-link-arg-bins={}", path.display());
+}
+
 fn main() {
+    icon();
     let mut all: Vec<PathBuf> = FILES.iter().map(PathBuf::from).collect();
     gather(Path::new("crates/sim/src"), &mut all);
     let mut named: Vec<(String, PathBuf)> = all.into_iter().map(|p| (p.to_string_lossy().replace('\\', "/"), p)).collect();

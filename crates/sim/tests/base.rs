@@ -294,7 +294,7 @@ fn same_match_every_time() {
     let (a, b) = (play(6000), play(6000));
     println!("match {:#x}, {:?}", a.checksum(), a.board().count);
     assert_eq!(a.checksum(), b.checksum());
-    assert_eq!(a.checksum(), 0xc59699855405a48);
+    assert_eq!(a.checksum(), 0x7548951436935cd0);
 }
 
 #[test]
@@ -416,7 +416,7 @@ fn a_barracks_keeps_its_order() {
     assert!((before - 70..=before - 70 + 60).contains(&world.board().plastic[0]));
     let mut seen = Vec::new();
     let mut view = Vec::new();
-    for _ in 0..(50 + 80 + 5) {
+    for _ in 0..Kind::Soldier.ticks() + Kind::Grenadier.ticks() + 5 {
         world.step(&[]);
         world.view(&mut view);
         for u in &view[30..] {
@@ -730,7 +730,7 @@ fn units_can_be_queued_before_the_barracks_is_built() {
         assert_eq!((world.board().sites[2].progress, world.board().count[0]), (0, count));
         world.step(&[]);
     }
-    for _ in 0..120 {
+    for _ in 0..Kind::Soldier.ticks() * 2 + 20 {
         world.step(&[]);
     }
     assert_eq!(world.board().count[0], count + 2);
@@ -796,7 +796,7 @@ fn meet(foes: usize, kind: Kind) -> (World, usize) {
         world.step(&[Order { army: 1, units: Vec::new(), act: Act::Build { make: Make::Garage as u8, x: 96 * ONE, z: -34 * ONE } }]);
         until_ready(&mut world, 2);
         world.step(&[Order { army: 1, units: Vec::new(), act: Act::Train { site: 2, pick: 0 } }]);
-        for _ in 0..300 {
+        for _ in 0..Kind::Tank.ticks() + 40 {
             world.step(&[]);
         }
     }
@@ -982,4 +982,142 @@ fn armies_start_where_they_are_told() {
     for army in 0..2 {
         assert!(world.board().sites.iter().filter(|s| s.army == army).count() > 1);
     }
+}
+
+fn pair() -> World {
+    let mut world = begin([false; 2]);
+    world.step(&[crew(&TRUCKS, barracks())]);
+    until_ready(&mut world, 2);
+    while world.board().plastic[0] < 200 {
+        world.step(&[]);
+    }
+    let spot = (-140..0).step_by(4).flat_map(|x| (-80..80).step_by(4).map(move |z| (x, z)));
+    for (x, z) in spot {
+        world.step(&[crew(&TRUCKS, Act::Build { make: Make::Barracks as u8, x: x * ONE, z: z * ONE })]);
+        if world.board().sites.len() > 3 {
+            break;
+        }
+    }
+    until_ready(&mut world, 3);
+    while world.board().plastic[0] < 200 {
+        world.step(&[]);
+    }
+    world
+}
+
+#[test]
+fn barracks_share_their_queue() {
+    let mut world = pair();
+    let queues = |w: &World| [2, 3].map(|n: usize| w.board().sites[n].queue);
+    world.step(&vec![give(Act::Train { site: 2, pick: 0 }); 6]);
+    assert_eq!(queues(&world), [3, 3]);
+    world.step(&[give(Act::Cancel { site: 2 }), give(Act::Cancel { site: 2 })]);
+    assert_eq!(queues(&world), [2, 2]);
+    let before = world.board().count[0];
+    for _ in 0..Kind::Soldier.ticks() * 2 + 4 {
+        world.step(&[]);
+    }
+    assert_eq!((world.board().count[0], queues(&world)), (before + 4, [0, 0]));
+}
+
+#[test]
+fn a_marked_barracks_hands_its_queue_over() {
+    let mut world = pair();
+    world.step(&vec![give(Act::Train { site: 2, pick: 0 }); 4]);
+    let before = world.board().count[0];
+    world.step(&[crew(&TRUCKS, Act::Duty { what: 0 }), give(Act::Burn { target: 2 | SITE })]);
+    for _ in 0..Kind::Soldier.ticks() * 4 + 8 {
+        world.step(&[]);
+    }
+    assert!(world.board().sites[2].doomed);
+    assert_eq!((world.board().sites[2].queue, world.board().count[0]), (0, before + 4));
+}
+
+#[test]
+fn a_truck_sent_to_a_building_goes_back_to_its_job() {
+    let mut world = begin([false; 2]);
+    let duty = |w: &World| w.board().hoses.iter().find(|h| h.unit == TRUCKS[0]).unwrap().duty as u8;
+    world.step(&[give(Act::Build { make: Make::Barracks as u8, x: -96 * ONE, z: 34 * ONE }), crew(&TRUCKS, Act::Duty { what: 0 })]);
+    world.step(&[crew(&TRUCKS[..1], Act::Work { site: 2 })]);
+    until_ready(&mut world, 2);
+    assert_eq!(duty(&world), sim::Duty::Collect as u8);
+    hit(&mut world, 2, 60);
+    world.step(&[crew(&TRUCKS[..1], Act::Work { site: 2 })]);
+    let mut mended = 0;
+    while world.board().sites[2].hurt() && mended < 8000 {
+        world.step(&[]);
+        mended += 1;
+    }
+    assert!(!world.board().sites[2].hurt(), "{:?}", world.board().hoses);
+    let before = world.board().plastic[0];
+    for _ in 0..1200 {
+        world.step(&[]);
+    }
+    assert_eq!(duty(&world), sim::Duty::Collect as u8);
+    assert!(world.board().plastic[0] > before + 130, "{before} {}", world.board().plastic[0]);
+}
+
+#[test]
+fn a_truck_told_to_attack_does_not_give_up() {
+    for (kind, seed) in [(Kind::Soldier, 1), (Kind::Truck, 2), (Kind::Soldier, 3)] {
+        let mut world = World::with_bases(&scenery(), &piles(), HOME, seed, Start { plastic: 3000, ..computers([false; 2]) });
+        world.step(&[]);
+        let foe = (0..world.len()).find(|&i| world.army(i) == 1 && world.kind(i) == kind).unwrap() as u16;
+        world.step(&[crew(&TRUCKS[..1], Act::Burn { target: foe })]);
+        for t in 0..6000 {
+            if t % 200 == 0 {
+                let way = if t % 400 == 0 { 60 } else { 110 };
+                world.step(&[Order { army: 1, units: vec![foe], act: Act::March { x: way * ONE, z: 60 * ONE } }]);
+            }
+            world.step(&[]);
+            if !world.alive(TRUCKS[0] as usize) || !world.alive(foe as usize) {
+                break;
+            }
+            let prey = world.board().hoses.iter().find(|h| h.unit == TRUCKS[0]).unwrap().prey;
+            assert_eq!(prey, Some(foe), "gave up on {kind:?} after {t}");
+        }
+        assert!(!world.alive(TRUCKS[0] as usize) || !world.alive(foe as usize), "never got there: {kind:?}");
+    }
+}
+
+#[test]
+fn a_truck_keeps_burning_a_building_or_a_hidden_soldier() {
+    let keeps = |world: &mut World, target: u16, name: &str| {
+        world.step(&[crew(&TRUCKS, Act::Burn { target })]);
+        let start = world.board().hoses.iter().filter(|h| TRUCKS.contains(&h.unit) && h.prey.is_some()).count();
+        assert!(start > 0, "{name}: nobody went");
+        for t in 0..9000 {
+            world.step(&[]);
+            let over = if target & SITE != 0 { !world.board().sites[(target & !SITE) as usize].alive() } else { !world.alive(target as usize) };
+            if over || TRUCKS.iter().all(|&u| !world.alive(u as usize)) {
+                println!("{name}: ended after {t}, target gone: {over}");
+                return;
+            }
+            for h in world.board().hoses.iter().filter(|h| TRUCKS.contains(&h.unit)) {
+                assert!(h.prey.is_some(), "{name}: truck {} gave up after {t}", h.unit);
+            }
+        }
+        panic!("{name}: never got there {:?}", world.board().hoses);
+    };
+    let mut world = begin([false; 2]);
+    world.step(&[]);
+    keeps(&mut world, 1 | SITE, "headquarters");
+    let mut world = World::with_bases(&scenery(), &piles(), HOME, 5, Start { plastic: 5000, ..computers([false; 2]) });
+    world.step(&[]);
+    let theirs: Vec<u16> = (0..world.len()).filter(|&i| world.army(i) == 1).map(|i| i as u16).collect();
+    let (men, trucks): (Vec<u16>, Vec<u16>) = theirs.into_iter().partition(|&u| world.kind(u as usize) == Kind::Soldier);
+    let order = |units: &[u16], act: Act| Order { army: 1, units: units.to_vec(), act };
+    world.step(&[order(&trucks, Act::Build { make: Make::Tower as u8, x: 96 * ONE, z: -34 * ONE })]);
+    until_ready(&mut world, 2);
+    world.step(&[order(&trucks, Act::Upgrade { site: 2 })]);
+    for _ in 0..4000 {
+        world.step(&[]);
+    }
+    assert_eq!(world.board().sites[2].level, 2);
+    world.step(&[order(&men[1..], Act::March { x: 120 * ONE, z: 70 * ONE })]);
+    world.step(&[crew(&TRUCKS, Act::Burn { target: men[0] }), order(&men[..1], Act::Enter { site: 2 })]);
+    for _ in 0..200 {
+        world.step(&[]);
+    }
+    keeps(&mut world, men[0], "soldier in a tower");
 }

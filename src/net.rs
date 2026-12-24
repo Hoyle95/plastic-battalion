@@ -519,6 +519,32 @@ fn find_server(address: &str) -> Option<SocketAddrV4> {
     lookup(&full)
 }
 
+pub fn newest(server: &str) -> Receiver<String> {
+    let (tell, answer) = channel();
+    let address = server.to_string();
+    std::thread::spawn(move || ask_newest(&address).map(|version| tell.send(version)));
+    answer
+}
+
+fn ask_newest(address: &str) -> Option<String> {
+    let server = find_server(address)?;
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    let (mut cookie, mut data) = (0, [0; 256]);
+    for _ in 0..5 {
+        socket.send_to(&Ask::Newest.encode(cookie), server).ok()?;
+        match socket.recv_from(&mut data) {
+            Ok((size, from)) if from == SocketAddr::V4(server) => match Tell::decode(&data[..size]) {
+                Some(Tell::Cookie(new)) => cookie = new,
+                Some(Tell::Newest(version)) => return Some(version),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    None
+}
+
 fn lookup(address: &str) -> Option<SocketAddrV4> {
     address.to_socket_addrs().ok()?.find_map(|a| if let SocketAddr::V4(a) = a { Some(a) } else { None })
 }
@@ -989,6 +1015,7 @@ pub mod tests {
         let (end, behind) = (stop.clone(), wall.clone());
         std::thread::spawn(move || {
             let mut server = Server::new(Limits::default(), Instant::now());
+            server.newest = "9.9.9".into();
             let (mut data, mut out) = ([0; 2048], Vec::new());
             while !end.load(Ordering::Relaxed) {
                 let Ok((size, SocketAddr::V4(from))) = socket.recv_from(&mut data) else { continue };
@@ -1037,6 +1064,12 @@ pub mod tests {
         search.found[0].seen -= FORGET * 2;
         search.look_at("1.1", port);
         assert!(search.found.is_empty());
+    }
+
+    #[test]
+    fn the_newest_version_is_told() {
+        let middle = middle();
+        assert_eq!(newest(&middle.at).recv_timeout(Duration::from_secs(8)).as_deref(), Ok("9.9.9"));
     }
 
     #[test]

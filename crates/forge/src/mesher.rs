@@ -486,6 +486,45 @@ pub fn finish_in(m: &dyn Model, lod: &Raw, detail: f32, reach: f32, (center, ext
     (vertices, indices)
 }
 
+const CREASE: f32 = 0.64;
+const ALIKE: f32 = 0.99;
+const SMALL: f32 = 0.2;
+
+pub fn crisp((vertices, indices): (Vec<Vertex>, Vec<u16>)) -> (Vec<Vertex>, Vec<u16>) {
+    let at = |i: u16| {
+        let [x, y, z] = vertices[i as usize].position.map(|c| c as f32);
+        vec3(x, y, z)
+    };
+    let faces: Vec<Vec3> = indices.chunks(3).map(|t| (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0]))).collect();
+    let mut around: Vec<Vec<usize>> = vec![Vec::new(); vertices.len()];
+    for (k, i) in indices.iter().enumerate() {
+        around[*i as usize].push(k / 3);
+    }
+    let mut known: Vec<Vec<(Vec3, usize)>> = vec![Vec::new(); vertices.len()];
+    let mut out: Vec<Vertex> = Vec::new();
+    let turned: Vec<usize> = indices.iter().enumerate().map(|(k, &i)| {
+        let own = faces[k / 3].normalize();
+        let ring = || around[i as usize].iter().map(|&f| faces[f]).filter(|f| f.length() > 0.0);
+        let whole = ring().fold(Vec3::ZERO, |sum, f| sum + f);
+        let widest = ring().fold(0.0, |most: f32, f| most.max(f.length()));
+        let shared = faces[k / 3].length() < widest * SMALL || whole.normalize().dot(own) > ALIKE;
+        let sum = if shared { whole } else { ring().filter(|f| f.normalize().dot(own) > CREASE).fold(Vec3::ZERO, |sum, f| sum + f) };
+        let known = &mut known[i as usize];
+        if sum.length() == 0.0 && !known.is_empty() {
+            return known[0].1;
+        }
+        let normal = sum.normalize();
+        if let Some(k) = known.iter().find(|k| k.0.dot(normal) > ALIKE) {
+            return k.1;
+        }
+        known.push((normal, out.len()));
+        out.push(Vertex { normal: encode_normal(normal), ..vertices[i as usize] });
+        out.len() - 1
+    }).collect();
+    assert!(out.len() < 65536);
+    (out, turned.into_iter().map(|i| i as u16).collect())
+}
+
 pub fn bevel_box(half: Vec3, bevel: f32, color: [u8; 3], rough: f32) -> (Vec<Vertex>, Vec<u16>) {
     let extent = half.max_element();
     let axis = |i: usize, s: f32| match i {

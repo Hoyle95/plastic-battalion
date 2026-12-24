@@ -109,6 +109,11 @@ fn small(path: &Path) -> std::io::Result<Option<String>> {
     }
 }
 
+pub fn visit(address: &str) -> bool {
+    let link = std::ffi::CString::new(address).unwrap_or_default();
+    unsafe { SDL_OpenURL(link.as_ptr()) }
+}
+
 impl Mods {
     pub fn load(place: Option<PathBuf>, screen: &mut Screen) -> Mods {
         let mut mods = Mods { place, ..Default::default() };
@@ -260,8 +265,7 @@ impl Mods {
         self.message.clear();
         let Some(folder) = self.folder() else { return };
         let _ = std::fs::create_dir_all(&folder);
-        let link = std::ffi::CString::new(address(&folder.to_string_lossy())).unwrap_or_default();
-        if !unsafe { SDL_OpenURL(link.as_ptr()) } {
+        if !visit(&address(&folder.to_string_lossy())) {
             self.message = format!("Your mods are in {}", folder.display());
         }
     }

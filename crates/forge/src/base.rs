@@ -722,6 +722,26 @@ impl Model for Goo {
     }
 }
 
+pub struct Vat;
+
+impl Model for Vat {
+    fn distance(&self, p: Vec3) -> f32 {
+        let r = p.x.hypot(p.z);
+        let bend = noise(vec3(p.x * 0.7 + 4.0, 0.0, p.z * 0.7));
+        let curl = (p.z.atan2(p.x) * 4.0 + r * 2.6 + bend * 2.2).sin() * (r * 0.6).min(1.0);
+        let top = 0.17 * curl + 0.2 * bend + 0.1 * noise(vec3(p.x * 1.9, 3.0, p.z * 1.9)) + 0.06 * (r - 1.5);
+        smax(r - 3.13, (p.y - top) * 0.7, 0.05).max(-0.4 - p.y)
+    }
+
+    fn paint(&self, _: Vec3) -> (u32, Paint) {
+        moulded()
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        (vec3(-3.25, -0.5, -3.25), vec3(3.25, 0.8, 3.25))
+    }
+}
+
 pub struct Pool;
 
 impl Model for Pool {

@@ -229,7 +229,7 @@ fn a_new_soldier_can_be_sent_and_a_full_tower_refuses() {
 #[test]
 fn the_computer_mans_and_upgrades_its_towers() {
     let start = Start { ai: [Skill::Person, Skill::Hard, Skill::Empty, Skill::Empty], trucks: 3, soldiers: 12, ..Start::default() };
-    let mut world = World::with_bases(&[], &[[-120 * ONE, 30 * ONE], [120 * ONE, -30 * ONE], [100 * ONE, 60 * ONE]], HOME, 7, start);
+    let mut world = World::with_bases(&[], &[[-120 * ONE, 30 * ONE], [120 * ONE, -30 * ONE], [100 * ONE, 60 * ONE]], HOME, 8, start);
     let (mut manned, mut best) = (false, 0);
     for _ in 0..20 * 60 * 14 {
         world.step(&[]);

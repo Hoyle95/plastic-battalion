@@ -1,0 +1,67 @@
+name: Linux build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "installer/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux
+  cancel-in-progress: true
+
+env:
+  SDL: 3.4.22
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what SDL needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy ninja-build pkg-config libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev libwayland-dev libdecor-0-dev
+      - name: Keep SDL
+        id: sdl
+        uses: actions/cache@v4
+        with:
+          path: sdl
+          key: sdl-${{ env.SDL }}-ubuntu-22.04
+      - name: Build SDL
+        if: steps.sdl.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 --branch "release-$SDL" https://github.com/libsdl-org/SDL.git "$RUNNER_TEMP/sdl"
+          cmake -S "$RUNNER_TEMP/sdl" -B "$RUNNER_TEMP/sdl-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/sdl" -DCMAKE_INSTALL_LIBDIR=lib -DSDL_STATIC=OFF -DSDL_TESTS=OFF
+          cmake --build "$RUNNER_TEMP/sdl-build"
+          cmake --install "$RUNNER_TEMP/sdl-build"
+      - name: Set up
+        run: |
+          rustup update --no-self-update stable
+          echo "PKG_CONFIG_PATH=$PWD/sdl/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/sdl/lib" >> "$GITHUB_ENV"
+          echo 'RUSTFLAGS=-C link-arg=-Wl,-rpath,$ORIGIN' >> "$GITHUB_ENV"
+      - name: Test
+        run: cargo test --release --workspace --no-fail-fast
+      - name: Build
+        run: cargo build --release
+      - name: Pack
+        run: |
+          mkdir plastic-battalion
+          cp target/release/plastic-battalion LICENSE BRANDING.md THIRD-PARTY.txt plastic-battalion/
+          cp assets/LICENSE plastic-battalion/LICENSE-ART.txt
+          cp -L sdl/lib/libSDL3.so.0 plastic-battalion/
+          env -u LD_LIBRARY_PATH ldd plastic-battalion/plastic-battalion | tee linked.txt
+          ! grep "not found" linked.txt
+          grep -q "plastic-battalion/libSDL3" linked.txt
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tar czf "plastic-battalion-$version-linux.tar.gz" plastic-battalion
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: plastic-battalion-*-linux.tar.gz
+          retention-days: 14

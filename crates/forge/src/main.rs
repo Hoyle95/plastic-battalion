@@ -72,6 +72,8 @@ const POSTS: [(&str, f32, [usize; 3]); 22] = [
     ("rocket", 0.018, [2400, 800, 240]),
 ];
 
+const FLAT: [&str; 4] = ["quarters", "barracks", "depot", "garage"];
+
 fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
     let start = Instant::now();
     let model = solid::Figure::load(&format!("{folder}/{name}.obj")).solid(None, None);
@@ -86,6 +88,9 @@ fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
         let bold = mesher::Bold { model: &model, grow: cell * coarse * 0.45 };
         let raw = mesher::surface_nets(&bold, cell * coarse);
         lods.push(mesher::finish(&bold, &mesher::simplify(&bold, &raw, &[target])[0], cell * coarse, 0.9));
+    }
+    if FLAT.contains(&name) {
+        lods = lods.into_iter().map(mesher::crisp).collect();
     }
     let (center, extent) = mesher::frame_of(&model);
     save(&format!("meshes/{name}.mesh"), &kit::mesh::write(center, extent, &lods));
@@ -352,6 +357,7 @@ fn main() {
             s.spawn(|| sculpt("../old/torch", &Torch, 0.022, &[1600, 700, 260], Some(110), 0.5));
             s.spawn(|| sculpt("../old/hatch", &Hatch, 0.025, &[900, 400, 160], Some(70), 0.5));
             s.spawn(|| sculpt("../old/nozzle", &Nozzle, 0.035, &[900, 400, 160], Some(80), 0.5));
+            s.spawn(|| sculpt("vat", &Vat, 0.05, &[6000, 2000, 700], Some(160), 0.5));
             s.spawn(|| sculpt("pool", &Pool, 0.025, &[1200, 500, 200], Some(90), 0.5));
             s.spawn(|| sculpt("blob", &Blob, 0.09, &[500, 200, 90], Some(50), 0.5));
             s.spawn(|| sculpt("../old/shard", &Shard, 0.045, &[900, 400, 160], Some(80), 0.5));
