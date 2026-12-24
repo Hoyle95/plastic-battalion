@@ -6,12 +6,12 @@ pub const CLIMB: u8 = 30;
 const WALK: i32 = 6;
 const RUNGS: i32 = 18;
 pub const BEHIND: i32 = 1075;
-const HIGH: i64 = 8 * ONE as i64;
+pub(crate) const HIGH: i64 = 8 * ONE as i64;
 const HAND: i64 = 3 * ONE as i64;
 
 impl Site {
     pub fn covered(&self) -> bool {
-        self.make == Make::Tower && self.level > 1
+        self.make == Make::Tower && self.level > 1 || self.make == Make::Bunker
     }
 
     pub fn exposed(&self) -> bool {
@@ -23,11 +23,11 @@ impl Site {
     }
 
     pub fn manned(&self) -> bool {
-        self.guard.is_some() && self.climb == CLIMB && !self.leaving
+        self.guard.is_some() && self.climb == CLIMB && !self.leaving || self.crewed() > 0
     }
 
     pub fn welcomes(&self) -> bool {
-        self.make == Make::Tower && self.ready() && self.guard.is_none() && !self.doomed
+        self.room() > 0 && self.ready() && !self.doomed
     }
 
     fn foot(&self) -> [i32; 2] {
@@ -42,7 +42,7 @@ impl World {
             return None;
         }
         let n = n as usize;
-        (self.base.board.sites[n].guard == Some(i as u16)).then_some(n)
+        (self.base.board.sites[n].guard == Some(i as u16) || self.base.board.sites[n].crew.contains(&(i as u16))).then_some(n)
     }
 
     pub(crate) fn gunning(&self, i: usize) -> bool {
@@ -61,19 +61,25 @@ impl World {
         let own = self.kind[i].arms();
         let Some(n) = self.inside(i) else { return own };
         let arms = if self.base.board.sites[n].mounted() { arms::mounted() } else { own };
-        Arms { range: arms.range + HIGH, odds: arms.odds + 12, ..arms }
+        let more = if self.base.board.sites[n].make == Make::Bunker { HIGH + 2 * ONE as i64 } else { HIGH };
+        Arms { range: arms.range + more, odds: arms.odds + 12, ..arms }
     }
 
     pub(crate) fn enter(&mut self, army: u8, n: usize, units: &[u16]) {
         let at = self.base.board.sites[n].at;
-        let fit = |u: &u16| self.kind[*u as usize].class() == Class::Soldier && self.inside(*u as usize).is_none();
-        let Some(u) = units.iter().copied().filter(fit).min_by_key(|&u| (self.away(u as usize, at), u)) else { return };
+        let fit = |u: &u16| self.kind[*u as usize].class() == Class::Soldier && self.kind[*u as usize] != Kind::Windup && self.inside(*u as usize).is_none();
+        let mut chosen: Vec<u16> = units.iter().copied().filter(fit).collect();
+        if chosen.is_empty() {
+            return;
+        }
+        chosen.sort_by_key(|&u| (self.away(u as usize, at), u));
+        chosen.truncate(self.base.board.sites[n].room());
         for i in 0..self.post.len() {
-            if self.post[i] == n as u16 && self.army_of[i] == army {
+            if self.post[i] == n as u16 && self.army_of[i] == army && self.inside(i).is_none() {
                 self.post[i] = ALONE;
             }
         }
-        self.approach(u, n);
+        chosen.into_iter().for_each(|u| self.approach(u, n));
     }
 
     fn approach(&mut self, u: u16, n: usize) {
@@ -83,6 +89,9 @@ impl World {
     }
 
     pub(crate) fn dismiss(&mut self, n: usize) {
+        if self.base.board.sites[n].make == Make::Bunker {
+            return self.evict(n, false);
+        }
         let door = self.open_spot(self.base.board.sites[n].door(), 0);
         let site = &mut self.base.board.sites[n];
         if site.guard.is_some() && !site.leaving {
@@ -133,7 +142,7 @@ impl World {
             if !site.welcomes() {
                 self.post[i] = ALONE;
             } else if self.away(i, self.aim[i]) < HAND && self.away(i, site.door()) < 4 * HAND {
-                self.board_tower(i, n);
+                if site.make == Make::Bunker { self.man(i, n) } else { self.board_tower(i, n) }
             } else if (self.tick + i as u64).is_multiple_of(100) {
                 self.approach(i as u16, n);
             }
@@ -143,6 +152,10 @@ impl World {
     pub(crate) fn perch(&mut self, i: usize) -> bool {
         let Some(n) = self.inside(i) else { return false };
         let site = self.base.board.sites[n];
+        if site.make == Make::Bunker {
+            self.peer(i, n);
+            return true;
+        }
         let (climb, foot) = (site.climb as i32, site.foot());
         let mix = |a: [i32; 2], b: [i32; 2], part: i32, whole: i32| [0, 1].map(|k| a[k] + (b[k] - a[k]) * part / whole);
         let look = if climb < CLIMB as i32 {
@@ -182,7 +195,7 @@ impl World {
     pub(crate) fn garrison(&mut self, army: u8) {
         for n in 0..self.base.board.sites.len() {
             let site = self.base.board.sites[n];
-            if site.army != army || !site.welcomes() || self.post.contains(&(n as u16)) {
+            if site.army != army || !site.welcomes() || self.post.iter().filter(|p| **p == n as u16).count() >= if site.make == Make::Bunker { CREW } else { 1 } {
                 continue;
             }
             let fit = |i: &usize| self.army_of[*i] == army && matches!(self.kind[*i], Kind::Soldier | Kind::Grenadier | Kind::Gunner) && self.away(*i, site.at) < 70 * ONE as i64;

@@ -5,6 +5,7 @@ pub enum Class {
     Soldier,
     Vehicle,
     Building,
+    Air,
 }
 
 pub(crate) struct Arms {
@@ -13,7 +14,7 @@ pub(crate) struct Arms {
     pub reload: [u8; 2],
     pub harm: [i32; 2],
     pub odds: i64,
-    pub good: [i32; 3],
+    pub good: [i32; 4],
     pub blast: Option<Blast>,
 }
 
@@ -28,28 +29,45 @@ pub(crate) struct Blast {
 const CM: i64 = ONE as i64;
 
 pub(crate) fn mounted() -> Arms {
-    Arms { range: 38 * CM, least: 0, reload: [2, 2], harm: [26, 14], odds: 84, good: [100, 25, 30], blast: None }
+    Arms { range: 38 * CM, least: 0, reload: [2, 2], harm: [26, 14], odds: 84, good: [100, 25, 30, 45], blast: None }
 }
 
 impl Kind {
     pub fn class(self) -> Class {
         match self {
-            Kind::Truck | Kind::Tank => Class::Vehicle,
+            Kind::Truck | Kind::Tank | Kind::Car | Kind::Fixer => Class::Vehicle,
+            Kind::Copter => Class::Air,
             _ => Class::Soldier,
         }
     }
 
+    pub fn armed(self) -> bool {
+        !matches!(self, Kind::Truck | Kind::Fixer | Kind::Medic)
+    }
+
+    pub(crate) fn roams(self) -> bool {
+        matches!(self, Kind::Car | Kind::Copter)
+    }
+
+    pub(crate) fn turret(self) -> bool {
+        matches!(self, Kind::Tank | Kind::Car)
+    }
+
     pub(crate) fn arms(self) -> Arms {
         let blast = |reach: i64, edge, wreck, flight, stray| Some(Blast { reach: reach * CM / 2, edge, wreck, flight, stray });
-        let rifle = Arms { range: 32 * CM, least: 0, reload: [26, 18], harm: [25, 26], odds: 72, good: [100, 40, 100], blast: None };
+        let rifle = Arms { range: 32 * CM, least: 0, reload: [26, 18], harm: [25, 26], odds: 72, good: [100, 40, 100, 30], blast: None };
         match self {
-            Kind::Soldier | Kind::Truck => rifle,
-            Kind::Gunner => Arms { range: 34 * CM, reload: [5, 2], harm: [23, 13], odds: 80, good: [100, 25, 40], ..rifle },
-            Kind::Sniper => Arms { range: 58 * CM, reload: [74, 16], harm: [160, 40], odds: 130, good: [100, 0, 0], ..rifle },
-            Kind::Grenadier => Arms { range: 24 * CM, reload: [74, 24], harm: [115, 0], good: [100, 45, 100], blast: blast(12, 25, 140, [9, 3000], 9), ..rifle },
-            Kind::Bazooka => Arms { range: 38 * CM, reload: [100, 24], harm: [150, 0], good: [40, 230, 100], blast: blast(8, 60, 420, [2, 4 * CM], 16), ..rifle },
-            Kind::Mortar => Arms { range: 66 * CM, least: 14 * CM, reload: [120, 30], harm: [130, 0], good: [70, 50, 100], blast: blast(14, 25, 520, [26, 3 * CM], 14), ..rifle },
-            Kind::Tank => Arms { range: 42 * CM, reload: [64, 16], harm: [150, 0], good: [70, 100, 100], blast: blast(6, 40, 460, [1, 7 * CM], 18), ..rifle },
+            Kind::Soldier | Kind::Truck | Kind::Fixer | Kind::Medic => rifle,
+            Kind::Radio => Arms { reload: [30, 20], ..rifle },
+            Kind::Gunner => Arms { range: 34 * CM, reload: [5, 2], harm: [23, 13], odds: 80, good: [100, 25, 40, 45], ..rifle },
+            Kind::Sniper => Arms { range: 58 * CM, reload: [74, 16], harm: [160, 40], odds: 130, good: [100, 0, 0, 0], ..rifle },
+            Kind::Car => Arms { range: 34 * CM, reload: [5, 2], harm: [24, 14], odds: 76, good: [100, 40, 35, 60], ..rifle },
+            Kind::Copter => Arms { range: 36 * CM, reload: [6, 3], harm: [26, 14], odds: 82, good: [100, 90, 60, 60], ..rifle },
+            Kind::Grenadier => Arms { range: 24 * CM, reload: [74, 24], harm: [115, 0], good: [100, 45, 100, 0], blast: blast(12, 25, 140, [9, 3000], 9), ..rifle },
+            Kind::Bazooka => Arms { range: 38 * CM, reload: [100, 24], harm: [150, 0], good: [40, 230, 100, 130], blast: blast(8, 60, 420, [2, 4 * CM], 16), ..rifle },
+            Kind::Mortar => Arms { range: 66 * CM, least: 14 * CM, reload: [120, 30], harm: [130, 0], good: [70, 50, 100, 0], blast: blast(14, 25, 520, [26, 3 * CM], 14), ..rifle },
+            Kind::Tank => Arms { range: 42 * CM, reload: [64, 16], harm: [150, 0], good: [70, 100, 100, 0], blast: blast(6, 40, 460, [1, 7 * CM], 18), ..rifle },
+            Kind::Windup => Arms { range: 30 * CM, harm: [420, 0], good: [100, 130, 100, 0], blast: blast(26, 60, 3000, [1, CM], 100), ..rifle },
         }
     }
 }

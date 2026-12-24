@@ -1,7 +1,7 @@
 use crate::battle::Battle;
 use crate::camera::Camera;
 use crate::panel::{MENU, Press, Screen};
-use crate::scene::TRUCK;
+use crate::scene::{RADIO, TRUCK};
 use crate::window::Input;
 use kit::math::vec3;
 use sim::{Act, FALLEN, Make, ONE, Obstacle, Order, Pile, SITE, Site};
@@ -18,6 +18,7 @@ pub struct Command {
     marker: Option<([f32; 2], f32, bool)>,
     sites: Vec<u16>,
     placing: Option<Make>,
+    calling: Option<usize>,
     mapping: bool,
     assault: bool,
 }
@@ -57,6 +58,10 @@ impl Command {
         self.placing
     }
 
+    pub fn calling(&self) -> Option<usize> {
+        self.calling
+    }
+
     pub fn assault(&self) -> bool {
         self.assault
     }
@@ -76,7 +81,7 @@ impl Command {
     }
 
     pub fn escape(&mut self) -> bool {
-        std::mem::take(&mut self.assault) || self.placing.take().is_some() || !std::mem::take(&mut self.sites).is_empty()
+        std::mem::take(&mut self.assault) || self.calling.take().is_some() || self.placing.take().is_some() || !std::mem::take(&mut self.sites).is_empty()
     }
 
     pub fn ghost(&self, camera: &Camera, aspect: f32, battle: &Battle, scenery: &[Obstacle]) -> Option<(Make, [f32; 2], bool)> {
@@ -111,6 +116,14 @@ impl Command {
                 return;
             }
             self.placing = if self.placing == Some(make) { None } else { Some(make) };
+        }
+        let radios = |battle: &Battle| battle.board.radios.iter().filter(|r| r.wait == 0 && battle.chosen(r.unit)).map(|r| r.unit).collect::<Vec<_>>();
+        if let Some(n) = input.call {
+            self.calling = if self.calling == Some(n) || radios(battle).is_empty() { None } else { Some(n) };
+            self.placing = None;
+        }
+        if self.placing.is_some() || radios(battle).is_empty() {
+            self.calling = None;
         }
         if let Some(what) = input.duty {
             let units = Self::trucks(battle);
@@ -150,6 +163,14 @@ impl Command {
             let press = screen.press(at, size);
             match press {
                 Press::Table => {
+                    if let Some(what) = self.calling {
+                        let at = camera.ground(at, aspect).map(|p| p.map(fixed)).filter(|p| battle.board.sees(battle.side, *p));
+                        if let Some([x, z]) = at {
+                            battle.order(Order { army: battle.side, units: radios(battle), act: Act::Call { what: what as u8, x, z } });
+                            self.calling = None;
+                        }
+                        input.press = None;
+                    }
                     if let Some(make) = self.placing {
                         if let Some((_, [x, z], true)) = self.ghost(camera, aspect, battle, scenery) {
                             battle.order(Order { army: battle.side, units: Self::trucks(battle), act: Act::Build { make: make as u8, x: fixed(x), z: fixed(z) } });
@@ -331,7 +352,7 @@ impl Command {
             }
             let post = self.building(at, camera, aspect, battle).filter(|&n| table && battle.board.sites[n as usize].army == army && battle.board.sites[n as usize].welcomes());
             soldiers.append(&mut trucks);
-            if let Some(site) = post.filter(|_| soldiers.iter().any(|&u| battle.units[u as usize].figure & 15 < TRUCK)) {
+            if let Some(site) = post.filter(|_| soldiers.iter().any(|&u| matches!(battle.units[u as usize].figure & 15, 0..TRUCK | RADIO))) {
                 battle.order(Order { army, units: soldiers, act: Act::Enter { site } });
             } else if !soldiers.is_empty() {
                 let (x, z) = (fixed(x), fixed(z));

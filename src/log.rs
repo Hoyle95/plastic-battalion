@@ -3,13 +3,16 @@ use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
-pub const FILE: &str = "plastic-battalion-log.txt";
-pub const BEFORE: &str = "plastic-battalion-log-before.txt";
+pub const FOLDER: &str = "logs";
+const NAME: &str = "plastic-battalion-log ";
+const OLD: [&str; 2] = ["plastic-battalion-log.txt", "plastic-battalion-log-before.txt"];
+const KEPT: usize = 30;
 const END: &str = "Closed normally";
-const MOST: usize = 200_000;
+const MOST: usize = 1_000_000;
+const STUCK: u64 = 5000;
 
 struct Log {
     file: File,
@@ -21,6 +24,9 @@ struct Log {
 
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
 static QUIET: AtomicBool = AtomicBool::new(false);
+static OWN: Mutex<String> = Mutex::new(String::new());
+static DOING: Mutex<&str> = Mutex::new("starting");
+static BEAT: AtomicU64 = AtomicU64::new(0);
 
 pub fn beside(name: &str) -> Option<PathBuf> {
     std::env::current_exe().ok().map(|p| p.with_file_name(name))
@@ -34,13 +40,42 @@ fn create(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
-fn open(folder: &Path) -> std::io::Result<(File, bool)> {
-    let (now, before) = (folder.join(FILE), folder.join(BEFORE));
-    let broke = std::fs::read_to_string(&now).is_ok_and(|t| !t.trim_end().ends_with(END));
-    if now.exists() {
-        std::fs::rename(&now, &before)?;
+fn ours(name: &str) -> bool {
+    let date = name.strip_prefix(NAME).and_then(|n| n.strip_suffix(".txt")).unwrap_or_default();
+    date.len() >= 19 && date.chars().all(|c| c.is_ascii_digit() || c == '-' || c == ' ')
+}
+
+fn running(path: &Path) -> bool {
+    match OpenOptions::new().write(true).open(path) {
+        Ok(file) => cfg!(unix) && file.try_lock().is_err(),
+        Err(_) => true,
     }
-    Ok((create(&now)?, broke))
+}
+
+struct Opened {
+    file: File,
+    name: String,
+    broke: Option<String>,
+}
+
+fn open(place: &Path, date: &str) -> std::io::Result<Opened> {
+    let folder = place.join(FOLDER);
+    std::fs::create_dir_all(&folder)?;
+    let mut names: Vec<String> = std::fs::read_dir(&folder)?.filter_map(|f| f.ok()?.file_name().into_string().ok()).filter(|n| ours(n)).collect();
+    names.sort_by(|a, b| a.trim_end_matches(".txt").cmp(b.trim_end_matches(".txt")));
+    let name = (1..100).map(|n| if n == 1 { format!("{NAME}{date}.txt") } else { format!("{NAME}{date} {n:02}.txt") }).find(|n| !names.contains(n)).ok_or(std::io::ErrorKind::AlreadyExists)?;
+    let file = create(&folder.join(&name))?;
+    #[cfg(unix)]
+    let _ = file.try_lock();
+    let last = names.last().filter(|n| !running(&folder.join(n)));
+    let broke = last.filter(|n| std::fs::read(folder.join(n)).is_ok_and(|t| !String::from_utf8_lossy(&t).trim_end().ends_with(END))).cloned();
+    for old in names.iter().rev().skip(KEPT - 1) {
+        let _ = std::fs::remove_file(folder.join(old));
+    }
+    for old in OLD {
+        let _ = std::fs::remove_file(place.join(old));
+    }
+    Ok(Opened { file, name, broke })
 }
 
 fn private() -> Vec<String> {
@@ -78,7 +113,7 @@ fn hide(text: &str, private: &[String]) -> String {
     out
 }
 
-fn unquote(text: &str) -> String {
+pub fn unquote(text: &str) -> String {
     let mark = ['`', '"', '\''];
     match (text.find(mark), text.rfind(mark)) {
         (Some(from), Some(to)) => format!("{}(text){}", &text[..from], &text[to + 1..]),
@@ -109,8 +144,11 @@ fn write(log: &mut Log, text: &str) {
     if text == log.last || log.size > MOST {
         return;
     }
-    let line = format!("[{:9.3}] {text}\n", log.started.elapsed().as_secs_f32());
+    let mut line = format!("[{:9.3}] {text}\n", log.started.elapsed().as_secs_f32());
     log.size += line.len();
+    if log.size > MOST {
+        line += "The log is full\n";
+    }
     let _ = log.file.write_all(line.as_bytes());
     log.last = text;
 }
@@ -133,7 +171,47 @@ fn last(text: &str) {
 }
 
 pub fn end() {
+    BEAT.store(u64::MAX, Ordering::Relaxed);
     last(END);
+}
+
+pub fn doing(what: &'static str) {
+    if let Ok(mut doing) = DOING.lock() {
+        *doing = what;
+    }
+}
+
+fn clock() -> u64 {
+    static FIRST: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    FIRST.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+pub fn beat() {
+    BEAT.store(clock(), Ordering::Relaxed);
+}
+
+fn guard() {
+    let mut since = None;
+    loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let beat = BEAT.load(Ordering::Relaxed);
+        match since {
+            None if clock().saturating_sub(beat) > STUCK => {
+                let what = DOING.lock().map_or("something", |d| *d);
+                note(&format!("NOT MOVING for {} seconds, while {what}", STUCK / 1000));
+                since = Some(beat);
+            }
+            Some(from) if beat == u64::MAX => {
+                let _ = from;
+                since = None;
+            }
+            Some(from) if beat != from => {
+                note(&format!("Moving again after {:.1} seconds", (beat - from) as f32 / 1000.0));
+                since = None;
+            }
+            _ => {}
+        }
+    }
 }
 
 pub fn hush(quiet: bool) {
@@ -141,22 +219,32 @@ pub fn hush(quiet: bool) {
 }
 
 pub fn alert(message: &str) {
+    BEAT.store(u64::MAX, Ordering::Relaxed);
     if !QUIET.load(Ordering::Relaxed) {
         crate::window::alert(&format!("{message}{}", hint()));
     }
 }
 
 fn hint() -> String {
-    if LOG.try_lock().is_ok_and(|l| l.is_some()) { format!("\n\nPlease send us {FILE}, from the game's folder.") } else { String::new() }
+    match OWN.try_lock() {
+        Ok(name) if !name.is_empty() => format!("\n\nPlease send us this file, from {FOLDER} in the game's folder:\n{name}"),
+        _ => String::new(),
+    }
 }
 
-pub fn start(folder: Option<PathBuf>, spare: impl Fn() -> Option<PathBuf>, version: &str) -> bool {
-    let beside = folder.clone().or_else(|| beside("")).and_then(|f| open(&f).ok());
-    let Some((file, broke)) = beside.or_else(|| if folder.is_none() { open(&spare()?).ok() } else { None }) else { return false };
+pub fn start(folder: Option<PathBuf>, spare: impl Fn() -> Option<PathBuf>, version: &str) -> Option<String> {
+    let (date, zone) = crate::window::date();
+    let beside = folder.clone().or_else(|| beside("")).and_then(|f| open(&f, &date).ok());
+    let Opened { file, name, broke } = beside.or_else(|| if folder.is_none() { open(&spare()?, &date).ok() } else { None })?;
+    *OWN.lock().unwrap() = name;
     *LOG.lock().unwrap() = Some(Log { file, started: Instant::now(), size: 0, last: String::new(), private: private() });
-    note(&format!("Plastic Battalion {version}"));
+    note(&format!("Plastic Battalion {version}, started {date}, clock {zone}"));
     note("This file has no names, folders, chat or network addresses in it");
-    note(&format!("{}, {} processor threads", system(), std::thread::available_parallelism().map_or(0, |n| n.get())));
+    note(&system());
+    note(&format!("Processor {}, {} threads, {}", processor(), std::thread::available_parallelism().map_or(0, |n| n.get()), crate::window::machine()));
+    if broke.is_some() {
+        note("The game didn't close properly the time before");
+    }
     let options: Vec<String> = std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()).filter(|a| a.starts_with("--") && a[2..].chars().all(|c| c.is_ascii_lowercase() || c == '-')).collect();
     if !options.is_empty() {
         note(&format!("Started with {}", options.join(" ")));
@@ -165,7 +253,9 @@ pub fn start(folder: Option<PathBuf>, spare: impl Fn() -> Option<PathBuf>, versi
         let said = info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
         let place = info.location().map(|l| format!("{} line {}", l.file().rsplit(['/', '\\']).next().unwrap_or_default(), l.line())).unwrap_or_default();
         eprintln!("{said} ({place})");
-        last(&format!("CRASHED in {place}: {}", unquote(&said)));
+        let thread = std::thread::current().name().unwrap_or("another").to_string();
+        let what = DOING.try_lock().map_or("something", |d| *d);
+        last(&format!("CRASHED in {place}, {thread} thread, while {what}: {}", unquote(&said)));
         alert("Sorry, the game has crashed.");
     }));
     #[cfg(windows)]
@@ -174,7 +264,24 @@ pub fn start(folder: Option<PathBuf>, spare: impl Fn() -> Option<PathBuf>, versi
     if let Some(log) = LOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         crash::watch(&log.file);
     }
+    beat();
+    side("watchdog", guard);
     broke
+}
+
+#[cfg(target_arch = "x86_64")]
+fn processor() -> String {
+    use std::arch::x86_64::__cpuid;
+    if __cpuid(0x8000_0000).eax < 0x8000_0004 {
+        return "unknown".into();
+    }
+    let bytes: Vec<u8> = (0x8000_0002..=0x8000_0004u32).map(|n| __cpuid(n)).flat_map(|r| [r.eax, r.ebx, r.ecx, r.edx]).flat_map(u32::to_le_bytes).take_while(|b| *b != 0).collect();
+    String::from_utf8_lossy(&bytes).trim().to_string()
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn processor() -> String {
+    std::env::consts::ARCH.into()
 }
 
 #[cfg(windows)]
@@ -186,7 +293,9 @@ fn system() -> String {
 fn system() -> String {
     let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let name = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|n| n.trim_matches('"').to_string());
-    name.unwrap_or_else(|| std::env::consts::OS.into())
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    let desk = ["XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"].map(|n| std::env::var(n).unwrap_or_else(|_| "unknown".into()));
+    format!("{}, kernel {}, desktop {}, {}", name.unwrap_or_else(|| std::env::consts::OS.into()), kernel.trim(), desk[0], desk[1])
 }
 
 #[cfg(target_os = "linux")]
@@ -304,6 +413,10 @@ mod crash {
     }
 }
 
+pub fn side<T: Send + 'static>(name: &str, work: impl FnOnce() -> T + Send + 'static) -> std::thread::JoinHandle<T> {
+    std::thread::Builder::new().name(name.into()).spawn(work).expect("a thread can start")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,23 +464,48 @@ mod tests {
     }
 
     #[test]
+    fn logs_are_dated_and_thirty_are_kept() {
+        let place = std::env::temp_dir().join(format!("pb-logs-{}", std::process::id()));
+        std::fs::create_dir_all(place.join(FOLDER)).unwrap();
+        std::fs::write(place.join(OLD[0]), "old").unwrap();
+        std::fs::write(place.join(FOLDER).join("mine.txt"), "kept").unwrap();
+        std::fs::write(place.join(FOLDER).join("plastic-battalion-log notes.txt"), "kept").unwrap();
+        let mut names = Vec::new();
+        for n in 0..40 {
+            let mut opened = open(&place, &format!("2026-12-24 10-{:02}-00", n / 2)).unwrap();
+            assert_eq!(opened.broke, None, "{n}");
+            writeln!(opened.file, "{END}").unwrap();
+            names.push(opened.name);
+        }
+        assert_eq!(names[..2], ["plastic-battalion-log 2026-12-24 10-00-00.txt", "plastic-battalion-log 2026-12-24 10-00-00 02.txt"]);
+        let mut left: Vec<String> = std::fs::read_dir(place.join(FOLDER)).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        assert_eq!(left.len(), KEPT + 2);
+        left.retain(|n| ours(n));
+        assert!(names[10..].iter().all(|n| left.contains(n)));
+        assert!(!place.join(OLD[0]).exists());
+        std::fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
     fn the_last_log_is_kept_and_a_crash_is_noticed() {
         let folder = std::env::temp_dir().join(format!("pb-log-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let begin = |f| Log { file: f, started: Instant::now(), size: 0, last: String::new(), private: Vec::new() };
-        let (file, broke) = open(&folder).unwrap();
-        assert!(!broke);
-        let mut log = begin(file);
+        let first = open(&folder, "2026-12-24 10-00-00").unwrap();
+        assert!(first.broke.is_none());
+        let mut log = begin(first.file);
         for _ in 0..3 {
             write(&mut log, "Making cull");
         }
-        #[cfg(windows)]
-        assert!(open(&folder).is_err());
+        let beside = open(&folder, "2026-12-24 10-00-01").unwrap();
+        assert!(beside.broke.is_none(), "a game still running hasn't crashed");
+        begin(beside.file).file.write_all(END.as_bytes()).unwrap();
+        std::fs::remove_file(folder.join(FOLDER).join(beside.name)).unwrap();
         drop(log);
-        let (file, broke) = open(&folder).unwrap();
-        assert!(broke);
-        assert_eq!(std::fs::read_to_string(folder.join(BEFORE)).unwrap().lines().count(), 1);
-        let mut log = begin(file);
+        let second = open(&folder, "2026-12-24 10-00-02").unwrap();
+        assert_eq!(second.broke.as_ref(), Some(&first.name));
+        assert_eq!(std::fs::read_to_string(folder.join(FOLDER).join(&first.name)).unwrap().lines().count(), 1);
+        let mut log = begin(second.file);
         for n in 0..20_000 {
             write(&mut log, &format!("line number {n}"));
         }
@@ -375,7 +513,7 @@ mod tests {
         log.size = 0;
         write(&mut log, END);
         drop(log);
-        assert!(!open(&folder).unwrap().1);
+        assert!(open(&folder, "2026-12-24 10-00-03").unwrap().broke.is_none());
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

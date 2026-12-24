@@ -109,7 +109,12 @@ impl Gpu {
                 let words = |t: &[std::ffi::c_char]| CStr::from_ptr(t.as_ptr()).to_string_lossy().into_owned();
                 let memory = instance.get_physical_device_memory_properties(physical);
                 let own = memory.memory_heaps[..memory.memory_heap_count as usize].iter().filter(|h| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL)).map(|h| h.size).max();
-                log::note(&format!("Graphics card {name}, {} MB, Vulkan {major}.{minor}, {} {}", own.unwrap_or(0) >> 20, words(&driver.driver_name), words(&driver.driver_info)));
+                log::note(&format!("Graphics card {name}, {}, {} MB, Vulkan {major}.{minor}, {} {}", match properties.device_type {
+                    vk::PhysicalDeviceType::DISCRETE_GPU => "its own card",
+                    vk::PhysicalDeviceType::INTEGRATED_GPU => "part of the processor",
+                    vk::PhysicalDeviceType::CPU => "pretend, done by the processor",
+                    _ => "another kind",
+                }, own.unwrap_or(0) >> 20, words(&driver.driver_name), words(&driver.driver_info)));
                 let family = instance.get_physical_device_queue_family_properties(physical).iter().enumerate().position(|(i, q)| {
                     q.queue_flags.contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE)
                         && surfaces.get_physical_device_surface_support(physical, i as u32, surface).unwrap_or(false)

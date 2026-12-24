@@ -9,10 +9,18 @@ use sim::{FALLEN, Kind, ONE};
 use ui::draw::Pen;
 use ui::{Hit, Values};
 
-const KINDS: [Kind; 8] = [Kind::Soldier, Kind::Grenadier, Kind::Bazooka, Kind::Gunner, Kind::Sniper, Kind::Mortar, Kind::Truck, Kind::Tank];
-const ICONS: [&str; 21] = [
-    "soldier", "grenadier", "bazooka", "machine gunner", "sniper", "mortar", "truck", "tank", "headquarters", "barracks", "depot", "tower", "garage", "", "", "",
-    "plastic", "cancel", "upgrade", "eye", "helmet",
+const KINDS: [Kind; 14] = [Kind::Soldier, Kind::Grenadier, Kind::Bazooka, Kind::Gunner, Kind::Sniper, Kind::Mortar, Kind::Truck, Kind::Tank, Kind::Car, Kind::Fixer, Kind::Copter, Kind::Windup, Kind::Radio, Kind::Medic];
+const ICONS: [&str; 43] = [
+    "rifleman", "grenadier", "bazooka", "machine gunner", "sniper", "mortar", "truck", "tank", "headquarters", "barracks", "depot", "tower", "garage", "", "", "",
+    "plastic", "cancel", "upgrade", "eye", "helmet", "", "", "", "", "", "", "", "", "", "", "", "",
+    "armoured car", "repair truck", "bunker", "helicopter", "wind-up bomb", "radio man", "anti-air gun", "paratroops", "bombing run", "medic",
+];
+const ACTIONS: [&str; 34] = [
+    "rifleman", "grenadier", "bazooka", "machine gunner", "sniper", "mortar", "radio man", "medic",
+    "truck", "tank", "armoured car", "repair truck", "helicopter", "wind-up bomb", "headquarters", "barracks",
+    "depot", "tower", "garage", "bunker", "anti-air gun", "paratroops", "bombing run", "attack move",
+    "headquarters 2", "headquarters 3", "barracks 2", "tower 2", "tower 3", "cancel", "melt down", "leave",
+    "collect", "build",
 ];
 pub const TIMES: usize = 120;
 pub const SIZE: usize = 500;
@@ -25,6 +33,11 @@ pub fn icon(values: &mut Values, list: &str, row: usize, name: &str) {
     let n = frame(name);
     values.put(list, row, "frame", format_args!("{}", if n < ICONS.len() { n } else { 13 }));
     values.put(list, row, "icon", format_args!("{}", ICONS.get(n).unwrap_or(&"other")));
+}
+
+pub fn face(values: &mut Values, list: &str, row: usize, name: &str) {
+    let n = ACTIONS.iter().position(|n| n.eq_ignore_ascii_case(name)).unwrap_or(ACTIONS.len());
+    values.put(list, row, "face", format_args!("{n}"));
 }
 
 fn mine(name: &str) -> bool {

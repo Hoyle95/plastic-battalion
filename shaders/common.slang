@@ -9,6 +9,8 @@ struct Globals
 {
     Bone* bones;
     float4* poses;
+    float* haze;
+    uint2 haze_size;
     float4x4 view_projection;
     float4x4 sun_projection;
     float3 eye;
@@ -38,7 +40,7 @@ struct Globals
     float marker_kind;
     uint quality;
     float shadow_part;
-    float chosen[48];
+    float chosen[256];
 };
 
 struct Vertex

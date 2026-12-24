@@ -92,9 +92,12 @@ map { width: 285px; height: 171px; background: #151a12; border: 2px solid; borde
 .health { height: 9px; background: var(--good); }
 .health.low { background: var(--bad); }
 
-#commands, #builds { display: flex; gap: 6px; }
-#commands .crate, #builds .crate { appearance: crate; padding: 15px 20px 8px 20px; }
-#commands .crate:active, #builds .crate:active { padding: 16px 19px 7px 21px; }
+#commands, #builds, #manage { display: flex; gap: 6px; }
+#commands .crate, #builds .crate, #manage .crate { appearance: crate; padding: 10px 12px 5px 9px; position: relative; gap: 5px; }
+.crate .face { width: 46px; height: 46px; margin: 0 0 -2px 0; sprite-cell: 96px 96px; }
+.crate .key { position: absolute; left: 5px; top: 5px; font-size: 12px; line-height: 1.1; padding: 0 3px; background: #1c2118d0; }
+button:disabled .face { opacity: 0.45; }
+#commands .crate:active, #builds .crate:active, #manage .crate:active { padding: 11px 11px 4px 10px; }
 
 .shade { position: absolute; left: 0; right: 0; top: 0; bottom: 0; background: #0b0f0770; display: flex; justify-content: center; align-items: center; }
 #menu { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 0 0 90px; }

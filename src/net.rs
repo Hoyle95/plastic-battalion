@@ -254,7 +254,7 @@ impl Hub {
         socket.set_read_timeout(Some(Duration::from_millis(5)))?;
         let hub = Arc::new(Hub { socket, state: Mutex::new(state) });
         let own = hub.clone();
-        std::thread::spawn(move || own.run());
+        crate::log::side("network", move || own.run());
         Ok(hub)
     }
 
@@ -631,7 +631,7 @@ fn find_server(service: &str) -> Option<(SocketAddrV4, Public)> {
 pub fn newest(server: &str) -> Receiver<Option<String>> {
     let (tell, answer) = channel();
     let address = server.to_string();
-    std::thread::spawn(move || ask_newest(&address).map(|version| tell.send(version)));
+    crate::log::side("version check", move || ask_newest(&address).map(|version| tell.send(version)));
     answer
 }
 
@@ -757,7 +757,7 @@ impl Door {
         let key = notice.key;
         self.hub.state().shown = Some(Shown { notice, desk: None, asked: None, misses: 0, how: Online::Asking });
         let (hub, server) = (Arc::downgrade(&self.hub), server.to_string());
-        std::thread::spawn(move || {
+        crate::log::side("listing", move || {
             loop {
                 let found = find_server(&server);
                 let Some(hub) = hub.upgrade() else { return };
@@ -855,7 +855,7 @@ impl Search {
         if self.server.is_none() && self.looking.is_none() && !self.address.is_empty() && self.sought.is_none_or(|s| s.elapsed() > RETRY) {
             let (tell, answer) = channel();
             let address = self.address.clone();
-            std::thread::spawn(move || tell.send(find_server(&address)));
+            crate::log::side("find server", move || tell.send(find_server(&address)));
             (self.looking, self.sought) = (Some(answer), Some(Instant::now()));
         }
         if let Some(found) = self.looking.as_ref().and_then(|l| l.try_recv().ok()) {
@@ -943,7 +943,7 @@ pub type Joined = Result<(Line, Table, u8), String>;
 pub fn join(call: Call, version: &'static str, name: &str) -> Receiver<Joined> {
     let (tell, answer) = channel();
     let name = name.to_string();
-    std::thread::spawn(move || {
+    crate::log::side("join", move || {
         let _ = tell.send(enter(&call, version, &name));
     });
     answer

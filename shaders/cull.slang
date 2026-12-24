@@ -1,6 +1,11 @@
 #include "common.slang"
 
-static const uint FIGURES = 64;
+static const uint FIGURES = 99;
+static const uint SPARE = 55;
+static const uint RADIO = 68;
+static const uint MEDIC = 92;
+static const uint PLANE = 80;
+static const uint TOYS = 82;
 static const uint TRUCK = 7;
 static const uint SHARD = 32;
 static const uint HOSE = 40;
@@ -28,7 +33,12 @@ float4 spin(float3 axis, float angle)
 
 bool small(uint figure)
 {
-    return figure < 7 || figure > 8 && figure < 30;
+    return figure < 7 || figure > 8 && figure < 30 || figure >= RADIO && figure < 72;
+}
+
+bool building(uint figure)
+{
+    return figure > SHARD && figure < HOSE || figure >= TOWER && figure < 64 || figure == 73 || figure == 74 || figure == 89 || figure == 90;
 }
 
 float thrift(uint figure)
@@ -52,12 +62,12 @@ void sort(uint slot, uint figure, float3 middle, float radius)
         && abs(dot(to, right)) < along * g.side_slope + radius * sqrt(1.0 + g.side_slope * g.side_slope)
         && abs(dot(to, up)) < along * g.up_slope + radius * sqrt(1.0 + g.up_slope * g.up_slope);
     float size = g.resolution.y / (max(length(to), 1.0) * g.up_slope);
-    bool house = figure > SHARD && figure < HOSE || figure >= TOWER;
+    bool house = building(figure);
     if (house)
         size *= 2.6;
-    else if (figure == POOL || figure >= BRICK)
+    else if (figure == POOL || figure >= BRICK && figure < TOWER || figure >= TOYS && figure < 89)
         size *= radius * 0.5;
-    else if (figure >= HOSE)
+    else if (figure >= HOSE && figure < TOWER)
         size *= 0.5;
     size *= thrift(figure);
     uint level = size > 85.0 ? 0 : size > 30.0 ? 1 : size > 11.0 ? 2 : 3;
@@ -84,6 +94,11 @@ void sort(uint slot, uint figure, float3 middle, float radius)
     }
 }
 
+uint slot_of(uint id)
+{
+    return push.globals.prop_count + BUCKET + id;
+}
+
 void piece(uint id)
 {
     if (id >= push.target)
@@ -92,8 +107,16 @@ void piece(uint id)
     if (item.scale <= 0.0)
         return;
     uint figure = item.kind & 255;
+    bool gear = figure >= 64 && figure != 73 && figure != 74 && figure < TOYS || figure >= 91;
+    if (gear)
+    {
+        item.kind = (item.kind >> 8 & 3) | 8;
+        push.instances[slot_of(id)] = item;
+        sort(slot_of(id), figure, item.position, figure == PLANE ? 17.0 : figure == 81 ? 13.0 : 5.0);
+        return;
+    }
     item.kind = (item.kind >> 8 & 3) | (figure > SHARD ? item.kind & 0xfffffc00 : 0) | (figure > SHARD ? 24 : 8);
-    uint slot = push.globals.prop_count + BUCKET + id;
+    uint slot = slot_of(id);
     if (figure == HOSE)
     {
         bool last = (item.kind & 0x400) != 0;
@@ -104,7 +127,7 @@ void piece(uint id)
         return;
     }
     push.instances[slot] = item;
-    if (figure >= HOSE && figure < TOWER)
+    if (figure >= HOSE && figure < TOWER || figure >= TOYS && figure < 89)
         sort(slot, figure, item.position, figure == POOL ? item.scale * 1.2 : figure >= BRICK ? item.scale * 2.1 : 1.8);
     else if (figure > SHARD)
         sort(slot, figure, item.position + float3(0, 5, 0), 12.0);
@@ -189,10 +212,13 @@ float3 apply(Bone b, float3 p)
     return rotate(b.turn, p) * b.size + b.shift;
 }
 
+static const uint2 RIGS = uint2(7, 8);
+
 void joint(uint id, uint figure, Unit u, float t, float gait, float kick)
 {
     Globals* g = push.globals;
-    uint rig = uint(g.poses[figure / 4][figure & 3]);
+    uint own_rig = figure == RADIO ? RIGS.x : figure == MEDIC ? RIGS.y : figure;
+    uint rig = uint(g.poses[own_rig / 4][own_rig & 3]);
     float4* head = g.poses + rig;
     uint keys = rig + HEAD;
     Pose pose = fetch(keys);
@@ -292,6 +318,8 @@ void main(uint id : SV_DispatchThreadID)
         push.instances[slot].kind = 0;
         return;
     }
+    if (figure > 8)
+        figure = figure == 14 ? MEDIC : figure + SPARE;
     float t = g.tick_blend;
     float2 at = lerp(u.from, u.to, t);
     float2 facing = normalize(lerp(snorm2(u.facing_from), snorm2(u.facing_to), t) + 1e-5);
@@ -302,7 +330,7 @@ void main(uint id : SV_DispatchThreadID)
 
     float swing = sin(stride * 2.0 * PI);
     float hop = abs(swing);
-    bool truck = figure >= TRUCK;
+    bool truck = figure >= TRUCK && figure != RADIO;
     if (truck)
     {
         hop = 0.0;
@@ -312,6 +340,17 @@ void main(uint id : SV_DispatchThreadID)
     float lean = swing * 0.17 * gait;
     float3 position = float3(at.x, hop * 0.3 * gait + abs(sin(lean)) * 0.9 + lerp(float(u.lift & 0x7fff), float(u.lift >> 16 & 0x7fff), t) / 1024.0, at.y);
     float4 turn = spin(float3(0, 1, 0), atan2(facing.x, facing.y) + (truck ? 0.0 : cos(stride * 2.0 * PI) * 0.1 * gait));
+    if (truck && (u.lift >> 15 & 1) != 0)
+    {
+        float beat = floor(fmod(g.time, 256.0) * 15.0);
+        float jerk = hash(float2(float(id), beat));
+        float left = 1.0 - frac(fmod(g.time, 256.0) * 15.0);
+        float push = jerk > 0.4 ? left * (jerk - 0.3) : 0.0;
+        float2 way = float2(hash(float2(beat, 3.0)), hash(float2(beat, 7.0))) * 2.0 - 1.0;
+        lean += way.x * push * 0.07;
+        position.y += push * 0.12;
+        position.xz += way * push * 0.12;
+    }
     kick *= kick;
     position.xz -= facing * (kick * 0.35);
     float4 rock = multiply(spin(float3(0, 0, 1), lean), spin(float3(1, 0, 0), (truck ? 0.0 : 0.05 * gait) - 0.2 * kick));

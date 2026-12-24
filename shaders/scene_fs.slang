@@ -138,6 +138,21 @@ float2 split_sum(float rough, float nv)
     return float2(-1.04, 1.04) * a + r.zw;
 }
 
+float haze(float3 p)
+{
+    uint2 size = push.globals.haze_size;
+    float2 half_way = float2(size) * 1.5;
+    float2 out_by = max(abs(p.xz) - half_way, 0.0);
+    float2 at = clamp((p.xz + half_way) / 3.0 - 0.5, 0.0, float2(size) - 1.001);
+    uint2 low = uint2(at);
+    float2 f = at - float2(low);
+    float* map = push.globals.haze;
+    uint row = low.x + low.y * size.x;
+    float a = lerp(map[row], map[row + 1], f.x);
+    float b = lerp(map[row + size.x], map[row + size.x + 1], f.x);
+    return smoothstep(0.15, 0.85, lerp(a, b, f.y)) * saturate(1.0 - max(out_by.x, out_by.y) * 0.05);
+}
+
 [shader("fragment")]
 float4 fragment_main(Varying v) : SV_Target
 {
@@ -289,5 +304,12 @@ float4 fragment_main(Varying v) : SV_Target
     if (tallness(item) != 0 && v.local.y > float(tallness(item)) * 0.01 - 0.22)
         ambient += float3(0.3, 0.17, 0.06);
 
-    return float4(squeeze(clamp(direct * light + ambient, 0.0, 200.0)), 1.0);
+    float3 lit = direct * light + ambient;
+    if (push.globals.haze_size.x != 0)
+    {
+        float veil = haze(v.world);
+        float grey = dot(lit, float3(0.2126, 0.7152, 0.0722));
+        lit = lerp(lit, lerp(grey, lit, 0.45) * float3(0.29, 0.35, 0.47), veil);
+    }
+    return float4(squeeze(clamp(lit, 0.0, 200.0)), 1.0);
 }

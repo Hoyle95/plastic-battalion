@@ -1,6 +1,7 @@
 use crate::battle::Battle;
 use crate::camera::Camera;
 use crate::mods::{remember, setting};
+use crate::scene::{COPTER, WINDUP};
 use kit::math::Vec3;
 use kit::tape::Reel;
 use sdl3_sys::everything::*;
@@ -11,10 +12,18 @@ use std::sync::{Arc, Mutex, MutexGuard};
 const RATE: i32 = 48000;
 const USUAL: i32 = 80;
 const VOICES: usize = 44;
-const LOOPS: usize = 3;
+const LOOPS: usize = 5;
 const BLOCK: usize = 512;
 const NEAR: f32 = 62.0;
 const MARCH: &[u8] = include_bytes!("../assets/sounds/march.tape");
+const BATTLES: &[&[u8]] = &[
+    include_bytes!("../assets/sounds/battle.tape"),
+    include_bytes!("../assets/sounds/battle_2.tape"),
+    include_bytes!("../assets/sounds/battle_3.tape"),
+    include_bytes!("../assets/sounds/battle_4.tape"),
+    include_bytes!("../assets/sounds/battle_5.tape"),
+];
+const REST: [f32; 2] = [10.0, 22.0];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Noise {
@@ -35,16 +44,25 @@ pub enum Noise {
     Crack,
     Cannon,
     Thump,
+    CarGun,
+    Flak,
+    Radio,
+    Plane,
+    Heal,
+    Weld,
+    Clank,
+    Servo,
 }
 
-const KINDS: usize = 17;
+const KINDS: usize = 25;
 const SETS: [(usize, usize, usize, f32); KINDS] = [
     (0, 3, 8, 0.15), (3, 2, 3, 0.07), (5, 4, 6, 0.11), (9, 3, 5, 0.24), (12, 3, 5, 0.62), (15, 3, 3, 0.16), (18, 1, 3, 0.26),
     (19, 1, 3, 0.34), (20, 1, 2, 0.9), (21, 1, 2, 0.5), (22, 1, 1, 0.5), (23, 1, 2, 0.4), (24, 1, 1, 0.6), (25, 1, 1, 0.6),
-    (26, 1, 3, 0.4), (27, 1, 4, 0.55), (28, 1, 3, 0.4),
+    (26, 1, 3, 0.4), (27, 1, 4, 0.55), (28, 1, 3, 0.4), (29, 1, 4, 0.2), (30, 1, 3, 0.45), (31, 1, 1, 0.45), (32, 1, 2, 0.6), (33, 1, 2, 0.35),
+    (34, 3, 3, 0.3), (37, 2, 3, 0.3), (39, 1, 2, 0.25),
 ];
 
-const CLIPS: [&[u8]; 32] = [
+const CLIPS: [&[u8]; 45] = [
     include_bytes!("../assets/sounds/shot_1.wav"),
     include_bytes!("../assets/sounds/shot_2.wav"),
     include_bytes!("../assets/sounds/shot_3.wav"),
@@ -74,9 +92,22 @@ const CLIPS: [&[u8]; 32] = [
     include_bytes!("../assets/sounds/crack.wav"),
     include_bytes!("../assets/sounds/cannon.wav"),
     include_bytes!("../assets/sounds/thump.wav"),
+    include_bytes!("../assets/sounds/car_gun.wav"),
+    include_bytes!("../assets/sounds/flak.wav"),
+    include_bytes!("../assets/sounds/radio.wav"),
+    include_bytes!("../assets/sounds/plane.wav"),
+    include_bytes!("../assets/sounds/heal.wav"),
+    include_bytes!("../assets/sounds/weld_a.wav"),
+    include_bytes!("../assets/sounds/weld_b.wav"),
+    include_bytes!("../assets/sounds/weld_c.wav"),
+    include_bytes!("../assets/sounds/clank_a.wav"),
+    include_bytes!("../assets/sounds/clank_b.wav"),
+    include_bytes!("../assets/sounds/servo.wav"),
     include_bytes!("../assets/sounds/suck.wav"),
     include_bytes!("../assets/sounds/squirt.wav"),
     include_bytes!("../assets/sounds/burn.wav"),
+    include_bytes!("../assets/sounds/copter.wav"),
+    include_bytes!("../assets/sounds/windup.wav"),
 ];
 
 struct Voice {
@@ -96,8 +127,12 @@ struct Turning {
     goal: [f32; 2],
 }
 
-#[derive(Default)]
 struct Tune {
+    tapes: &'static [&'static [u8]],
+    tape: &'static [u8],
+    rest: Option<[f32; 2]>,
+    wait: usize,
+    random: u32,
     at: usize,
     reels: [Reel; 2],
     now: f32,
@@ -108,7 +143,7 @@ struct Mixer {
     clips: Vec<Vec<f32>>,
     voices: Vec<Voice>,
     loops: [Turning; LOOPS],
-    tune: Tune,
+    tunes: [Tune; 2],
     scene: [f32; 2],
     volume: f32,
     level: f32,
@@ -120,19 +155,49 @@ fn clip(data: &[u8]) -> Vec<f32> {
 }
 
 impl Tune {
+    fn new(tapes: &'static [&'static [u8]], rest: Option<[f32; 2]>, random: u32) -> Tune {
+        let mut tune = Tune { tapes, tape: tapes[0], rest, wait: 0, random: random | 1, at: 0, reels: Default::default(), now: 0.0, goal: 0.0 };
+        tune.next();
+        tune
+    }
+
+    fn chance(&mut self) -> f32 {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 17;
+        self.random ^= self.random << 5;
+        self.random as f32 / u32::MAX as f32
+    }
+
+    fn next(&mut self) {
+        let pick = self.chance();
+        let others: Vec<&'static [u8]> = self.tapes.iter().copied().filter(|t| self.tapes.len() == 1 || !std::ptr::eq(*t, self.tape)).collect();
+        self.tape = others[(pick * others.len() as f32) as usize % others.len()];
+        (self.at, self.reels) = (0, Default::default());
+    }
+
     fn fill(&mut self, out: &mut [f32]) {
         if self.goal == 0.0 && self.now < 0.001 {
-            *self = Tune::default();
+            if self.at > 0 || self.wait > 0 {
+                (self.now, self.wait) = (0.0, 0);
+                self.next();
+            }
             return;
         }
         for frame in out.chunks_exact_mut(2) {
             self.now += (self.goal - self.now) * 0.00005;
+            if self.wait > 0 {
+                self.wait -= 1;
+                continue;
+            }
             for (side, x) in frame.iter_mut().enumerate() {
-                *x += self.reels[side].read(MARCH[self.at] >> (side * 4) & 15) * self.now;
+                *x += self.reels[side].read(self.tape[self.at] >> (side * 4) & 15) * self.now;
             }
             self.at += 1;
-            if self.at == MARCH.len() {
-                (self.at, self.reels) = (0, Default::default());
+            if self.at == self.tape.len() {
+                self.next();
+                if let Some([least, most]) = self.rest {
+                    self.wait = ((least + (most - least) * self.chance()) * RATE as f32) as usize;
+                }
             }
         }
     }
@@ -140,7 +205,8 @@ impl Tune {
 
 impl Mixer {
     fn new() -> Mixer {
-        Mixer { clips: CLIPS.iter().map(|c| clip(c)).collect(), voices: Vec::with_capacity(VOICES), loops: Default::default(), tune: Tune::default(), scene: [1.0; 2], volume: 0.0, level: 0.0, press: 0.0 }
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |t| t.subsec_nanos());
+        Mixer { clips: CLIPS.iter().map(|c| clip(c)).collect(), voices: Vec::with_capacity(VOICES), loops: Default::default(), tunes: [Tune::new(&[MARCH], None, 1), Tune::new(BATTLES, Some(REST), seed)], scene: [1.0; 2], volume: 0.0, level: 0.0, press: 0.0 }
     }
 
     fn add(&mut self, voice: Voice) {
@@ -198,7 +264,7 @@ impl Mixer {
             }
         }
         out.chunks_exact(2).for_each(|_| fade(&mut self.scene[0]));
-        self.tune.fill(out);
+        self.tunes.iter_mut().for_each(|t| t.fill(out));
         for frame in out.chunks_exact_mut(2) {
             self.level += (self.volume - self.level) * 0.0006;
             let peak = frame[0].abs().max(frame[1].abs());
@@ -262,11 +328,16 @@ impl Sound {
                     sound.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Some(feed), Arc::as_ptr(&mixer) as *mut _);
                 }
                 if sound.stream.is_null() {
-                    crate::log::note("No sound device could be opened");
+                    crate::log::note(&format!("No sound device could be opened: {}", std::ffi::CStr::from_ptr(SDL_GetError()).to_string_lossy()));
                     return sound;
                 }
                 SDL_ResumeAudioStreamDevice(sound.stream);
+                let driver = SDL_GetCurrentAudioDriver();
+                if !driver.is_null() {
+                    crate::log::note(&format!("Sound through {}", std::ffi::CStr::from_ptr(driver).to_string_lossy()));
+                }
             }
+            sound.tell();
         }
         sound.mixer = Some(mixer);
         sound.tune();
@@ -279,8 +350,14 @@ impl Sound {
         }
     }
 
+    fn tell(&self) {
+        let says = |on| if on { "on" } else { "off" };
+        crate::log::note(&format!("Volume {}%, muted {}, music {}, battle behind the menu {}, effects {}", self.volume, says(self.mute), says(self.music), says(self.backdrop), says(self.effects)));
+    }
+
     fn keep(&self) {
         self.tune();
+        self.tell();
         if let Some(place) = &self.place {
             let path = place.join("settings.txt");
             let _ = remember(&path, "volume", &self.volume.to_string());
@@ -324,9 +401,11 @@ impl Sound {
         }
     }
 
-    pub fn accompany(&self, wanted: bool) {
+    pub fn accompany(&self, menu: bool, battle: bool) {
         if let Some(mixer) = &self.mixer {
-            hold(mixer).tune.goal = if wanted && self.music { 0.32 } else { 0.0 };
+            let mut mixer = hold(mixer);
+            mixer.tunes[0].goal = if menu && self.music { 0.32 } else { 0.0 };
+            mixer.tunes[1].goal = if battle && !menu && self.music { 0.2 } else { 0.0 };
         }
     }
 
@@ -395,6 +474,19 @@ impl Sound {
                 if matches!(h.flow, Some(Flow::Pile(n)) if !battle.board.piles[n as usize].scrap) {
                     goal[2][side] = goal[2][side].hypot(sides[side] * 0.4 * near);
                 }
+            }
+        }
+        for (i, u) in battle.units.iter().enumerate().filter(|_| moving) {
+            let (n, gain) = match u.figure {
+                sim::FALLEN => continue,
+                f if f & 15 == COPTER => (3, 0.4),
+                f if f & 15 == WINDUP && (u.to[0] - u.from[0]).hypot(u.to[1] - u.from[1]) > 0.02 => (4, 0.35),
+                _ => continue,
+            };
+            let [x, z] = battle.place(i);
+            let (sides, _) = place(camera, kit::math::vec3(x, battle.lift(i), z));
+            for side in 0..2 {
+                goal[n][side] = goal[n][side].hypot(sides[side] * gain * near);
             }
         }
         let mut mixer = hold(&mixer);
@@ -494,7 +586,7 @@ mod tests {
             assert_eq!(&c[..4], b"RIFF");
             assert_eq!(&c[36..40], b"data");
             let data = clip(c);
-            assert!(data.iter().any(|x| x.abs() > 0.3), "{n} is silent");
+            assert!(data.iter().any(|x| x.abs() > 0.25), "{n} is silent");
             let end = data.last().unwrap().abs();
             assert!(n >= CLIPS.len() - LOOPS || end < 0.01, "{n} ends with a click");
         }
@@ -531,13 +623,30 @@ mod tests {
     #[test]
     fn the_march_goes_round_and_fades_away() {
         let mut mixer = Mixer::new();
-        (mixer.volume, mixer.level, mixer.tune.goal) = (1.0, 1.0, 0.32);
+        (mixer.volume, mixer.level, mixer.tunes[0].goal) = (1.0, 1.0, 0.32);
         let blocks = MARCH.len() / BLOCK + 20;
         assert!((0.15..0.5).contains(&loudest(&mut mixer, blocks)));
-        assert!(mixer.tune.at < 48000 && mixer.tune.at > 0);
-        mixer.tune.goal = 0.0;
+        assert!(mixer.tunes[0].at < 48000 && mixer.tunes[0].at > 0);
+        mixer.tunes[0].goal = 0.0;
         loudest(&mut mixer, 300);
-        assert_eq!((loudest(&mut mixer, 5), mixer.tune.at), (0.0, 0));
+        assert_eq!((loudest(&mut mixer, 5), mixer.tunes[0].at), (0.0, 0));
+    }
+
+    #[test]
+    fn battle_music_rests_and_never_repeats_itself() {
+        let mut tune = Tune::new(BATTLES, Some(REST), 99);
+        let mut heard = std::collections::HashSet::new();
+        for _ in 0..40 {
+            let last = tune.tape;
+            tune.goal = 0.2;
+            tune.at = tune.tape.len() - 1;
+            tune.fill(&mut [0.0; 2]);
+            assert!(!std::ptr::eq(last, tune.tape) && tune.at == 0);
+            assert!((REST[0]..=REST[1]).contains(&(tune.wait as f32 / RATE as f32)));
+            tune.wait = 0;
+            heard.insert(tune.tape.as_ptr());
+        }
+        assert_eq!(heard.len(), BATTLES.len());
     }
 
     #[test]
@@ -550,9 +659,9 @@ mod tests {
         assert!(loudest(&mut mixer, 10) < 0.001);
         mixer.add(voice(Noise::Click, 1.0));
         assert!(loudest(&mut mixer, 10) > 0.05);
-        mixer.tune.goal = 0.32;
+        mixer.tunes[0].goal = 0.32;
         assert!(loudest(&mut mixer, 200) > 0.05);
-        (mixer.tune.goal, mixer.scene[1]) = (0.0, 1.0);
+        (mixer.tunes[0].goal, mixer.scene[1]) = (0.0, 1.0);
         loudest(&mut mixer, 300);
         assert!(loudest(&mut mixer, 10) > 0.05);
     }

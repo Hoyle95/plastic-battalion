@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use kit::math::{Vec3, vec3};
 use kit::mesh::{Vertex, encode_normal};
 use std::cmp::Ordering;
@@ -59,6 +60,8 @@ const BLOCK: usize = 8;
 
 pub fn surface_nets(m: &dyn Model, cell: f32) -> Raw {
     let (lo, hi) = m.bounds();
+    let edge = vec3(1.5, 1.5, 1.5) * cell;
+    let (lo, hi) = (lo - edge, hi + edge);
     let size = hi - lo;
     let n = [(size.x / cell) as usize + 2, (size.y / cell) as usize + 2, (size.z / cell) as usize + 2];
     let stride = [1, n[0], n[0] * n[1]];
@@ -446,6 +449,17 @@ pub fn thickness(m: &dyn Model, p: Vec3, n: Vec3, reach: f32) -> f32 {
         sum += travel.min(reach);
     }
     sum / 64.0
+}
+
+pub fn loose(mesh: &Raw) -> Vec<Vec3> {
+    let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+    for t in &mesh.triangles {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            *edges.entry((a.min(b), a.max(b))).or_insert(0) += if a < b { 1 } else { -1 };
+        }
+    }
+    edges.iter().filter(|(_, n)| **n != 0).map(|((a, _), _)| mesh.positions[*a as usize]).collect()
 }
 
 pub fn frame_of(m: &dyn Model) -> (Vec3, f32) {

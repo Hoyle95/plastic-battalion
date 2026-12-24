@@ -2,10 +2,11 @@ use crate::battle::Battle;
 use crate::bricks::{Bricks, Strays};
 use crate::colors::{USUAL, blend, tints};
 use crate::hoses::{Hoses, toward};
-use crate::scene::{ANNEX, ANNEX_TALL, BLOB, BOMB, BUILDING, FIRST_FIGURE, FIRST_PART, FLAG, GRENADE, Instance, MESHES, MOUNT, PARTS as PIECES, POOL, PUFF, ROCKET, SHARD, TOWERS, TRACK, TURRET, VAT, brim, tall};
+use crate::scene::{ANNEX, ANNEX_TOP, BARRACKS_TOP, crown, BLOB, BOMB, BUILDING, FIRST_FIGURE, FIRST_PART, FLAG, GRENADE, Instance, MESHES, MOUNT, PARTS as PIECES, POOL, PUFF, ROCKET, SHARD, TOWERS, TRACK, TURRET, VAT, CAR, CAR_GUN, CHUTE, COPTER, FLAK_GUN, FOOT, KEY, PLANE, PROP, MEDIC, MEDIC_PARTS, RADIO_PARTS, TOP_TALL, ROTOR, TAIL_ROTOR, WINDUP, brim, house, part, tall};
+use crate::crane::Crane;
 use crate::sound::Noise;
 use kit::math::{Quat, Vec3, vec3};
-use sim::{ARMIES, BEHIND, DECK, Event, HALF_X, HALF_Z, Kind, MOUNTED, Make, ONE, Obstacle, Pile, SITE};
+use sim::{CRUISE, HIGH, ARMIES, BEHIND, DECK, Event, HALF_X, HALF_Z, Kind, MOUNTED, Make, ONE, Obstacle, Pile, SITE};
 
 pub const MAX_PIECES: usize = 12288;
 pub const FIXTURES: usize = 8192;
@@ -29,6 +30,18 @@ const TUBE: Vec3 = vec3(0.0, 2.55, 1.68);
 const MOUNTED_GUN: Vec3 = vec3(0.0, 3.12, 2.5 + BEHIND as f32 / ONE as f32);
 const UP_THERE: f32 = DECK as f32 / ONE as f32;
 const RING: Vec3 = vec3(0.0, 2.1, -0.2);
+const CAR_RING: Vec3 = vec3(0.0, 2.48, -0.2);
+const CAR_MUZZLE: Vec3 = vec3(0.23, 0.5, 2.8);
+const NOSE_GUN: Vec3 = vec3(0.0, 0.6, 3.8);
+const PISTOL: Vec3 = vec3(-0.3, 3.8, 1.9);
+const SLIT: Vec3 = vec3(0.0, 2.72, 1.6);
+const HUB: Vec3 = vec3(0.0, 3.6, -0.2);
+const TAIL: Vec3 = vec3(0.2, 3.05, -3.85);
+const ANKLE: Vec3 = vec3(1.0, 1.72, 0.0);
+const KEYHOLE: Vec3 = vec3(0.0, 3.7, -2.15);
+const FLAK_RING: Vec3 = vec3(0.0, 2.6, 0.0);
+const FLAK_MUZZLE: Vec3 = vec3(0.4, 0.32, 4.31);
+const ENGINE: Vec3 = vec3(5.6, 2.1, 6.85);
 const CANNON: Vec3 = vec3(0.0, 2.72, 5.0);
 const MUZZLES: [Vec3; 4] = [vec3(-0.1, 4.02, 2.53), vec3(-0.16, 3.19, 2.3), vec3(-0.12, 3.07, 2.5), vec3(-0.05, 2.9, 3.11)];
 
@@ -136,6 +149,9 @@ pub struct Effects {
     hoses: Hoses,
     bricks: Bricks,
     strays: Strays,
+    crane: Crane,
+    called: Vec<(u8, u16, [i32; 2])>,
+    healing: f32,
     drawn: Vec<Drawn>,
     melts: Vec<Melt>,
     pools: Vec<Pool>,
@@ -147,9 +163,11 @@ pub struct Effects {
     trails_key: Vec<(u16, [i32; 2])>,
     march: f32,
     mounts: Vec<[f32; 2]>,
+    flak: Vec<[f32; 2]>,
+    whirl: f32,
     brims: [f32; sim::ARMIES],
     stir: f32,
-    pub chosen: Vec<[f32; 3]>,
+    pub chosen: Vec<[f32; 4]>,
     pub pieces: Vec<Instance>,
     pub sparks: Vec<Spark>,
     pub version: u64,
@@ -214,10 +232,16 @@ impl Flier {
     }
 }
 
+impl Spark {
+    pub fn new(a: Vec3, b: Vec3, width: f32, strength: f32, color: Vec3) -> Spark {
+        Spark { a, width, b, strength, color, spare: 0.0 }
+    }
+}
+
 impl Effects {
     pub fn new(obstacles: &[Obstacle]) -> Effects {
         Effects {
-            shapes: MESHES[FIRST_FIGURE + FIRST_PART..FIRST_FIGURE + FIRST_PART + PIECES].iter().chain([&MESHES[FIRST_FIGURE + SHARD]]).map(|m| shape(m)).collect(),
+            shapes: MESHES[FIRST_FIGURE + FIRST_PART..FIRST_FIGURE + FIRST_PART + PIECES].iter().chain([&MESHES[FIRST_FIGURE + SHARD]]).chain(&MESHES[FIRST_FIGURE + RADIO_PARTS as usize..FIRST_FIGURE + RADIO_PARTS as usize + PARTS]).chain(&MESHES[FIRST_FIGURE + MEDIC_PARTS as usize..FIRST_FIGURE + MEDIC_PARTS as usize + PARTS]).map(|m| shape(m)).collect(),
             bodies: Vec::new(),
             shots: Vec::new(),
             flashes: Vec::new(),
@@ -231,6 +255,9 @@ impl Effects {
             hoses: Hoses::default(),
             bricks: Bricks::default(),
             strays: Strays::default(),
+            crane: Crane::new(),
+            called: Vec::new(),
+            healing: 0.0,
             drawn: Vec::new(),
             melts: Vec::new(),
             pools: Vec::new(),
@@ -242,6 +269,8 @@ impl Effects {
             trails_key: Vec::new(),
             march: 0.0,
             mounts: Vec::new(),
+            flak: Vec::new(),
+            whirl: 0.0,
             brims: [3.0; sim::ARMIES],
             stir: 0.0,
             chosen: Vec::new(),
@@ -255,6 +284,8 @@ impl Effects {
     }
 
     pub fn clear(&mut self, obstacles: &[Obstacle]) {
+        self.crane.clear();
+        self.called.clear();
         self.scenery = obstacles.to_vec();
         self.obstacles = obstacles.to_vec();
         self.strays.forget();
@@ -267,6 +298,7 @@ impl Effects {
         self.trails.clear();
         self.trails_key.clear();
         self.mounts.clear();
+        self.flak.clear();
         self.brims = [3.0; sim::ARMIES];
         self.bodies.clear();
         self.shots.clear();
@@ -282,8 +314,10 @@ impl Effects {
     pub fn stand(&mut self, battle: &Battle, picked: &[u16], ghost: Option<(sim::Make, [f32; 2], bool)>) {
         self.fixtures.clear();
         self.chosen.clear();
+        self.scopes(battle, picked, ghost);
         let dt = std::mem::take(&mut self.pace);
         self.turrets(battle);
+        self.gear(battle, dt);
         if !battle.based {
             self.puddles(battle, dt);
             self.fly();
@@ -300,21 +334,20 @@ impl Effects {
         }
         for (n, s) in board.sites.iter().enumerate().filter(|(_, s)| s.alive()) {
             let plan = s.make.plan();
-            let make = s.make as usize;
             self.obstacles.push(Obstacle::Rect { x: s.at[0], z: s.at[1], half_x: plan.half[0], half_z: plan.half[1], cos: ONE, sin: 0 });
             let left = 1.0 - s.melted as f32 / s.most() as f32;
             let sunk = |tall: f32| ((tall * left.max(0.0) + 0.1) * 100.0) as u32;
             let high = tall(s.make, s.level);
             let height = if s.melted > 0 { sunk(high) } else if s.built < plan.ticks { ((high * s.built as f32 / plan.ticks as f32 + 0.45) * 100.0) as u32 } else { 0 };
-            let next = if s.make == Make::Tower { tall(s.make, s.level + 1) } else { ANNEX_TALL };
+            let next = if s.make == Make::Tower { tall(s.make, s.level + 1) } else if s.make == Make::Quarters && s.level > 1 { TOP_TALL } else { crown(s.make) };
             let taller = if s.melted > 0 { sunk(next) } else if s.rising { ((next * s.extra as f32 / s.price() as f32 + 0.45) * 100.0) as u32 } else { 0 };
             if picked.contains(&(n as u16)) {
-                self.chosen.push([real(s.at[0]), real(s.at[1]), real(plan.half[0]).hypot(real(plan.half[1])) + 0.9]);
+                self.chosen.push([real(s.at[0]), real(s.at[1]), real(plan.half[0]).hypot(real(plan.half[1])) + 0.9, 0.0]);
             }
             let part = (s.health + s.melted) as f32 / s.most() as f32;
             let stage = if !s.ready() || part >= 0.75 { 0 } else if part >= 0.5 { 1 } else if part >= 0.25 { 2 } else { 3 };
             let half = plan.half.map(real);
-            let whole = if s.make != Make::Tower && s.level > 1 { ANNEX_TALL } else { high };
+            let whole = if s.make != Make::Tower && s.level > 1 { crown(s.make) } else { high };
             let broken = |cut: u32| if stage > 0 && cut == 0 { ((whole + 0.5) * 100.0) as u32 } else { cut };
             let (height, taller) = (broken(height), if s.level > 1 { broken(taller) } else { taller });
             let mark = if picked.contains(&(n as u16)) { 2 } else { 0 } | stage << 2 | if s.make == Make::Tower { 15 } else { (((half[0] + half[1]) * 0.5) as u32).min(14) } << 4;
@@ -329,7 +362,7 @@ impl Effects {
                 scale: 1.0,
                 rotation: Quat::axis_angle(Vec3::UP, s.spot as f32 * std::f32::consts::PI),
                 tint: battle.tints[s.army as usize],
-                kind: if s.make == Make::Tower { TOWERS[s.level as usize - 1] } else { BUILDING + make as u32 } | mark << 8 | height << 16,
+                kind: if s.make == Make::Tower { TOWERS[s.level as usize - 1] } else { house(s.make) } | mark << 8 | height << 16,
             });
             if s.make == Make::Depot && s.ready() {
                 let (army, clock) = (s.army as usize, self.stir);
@@ -365,9 +398,24 @@ impl Effects {
                     let rotation = Quat::axis_angle(Vec3::UP, now[0].atan2(now[1]));
                     self.fixtures.push(Instance { position: house.position + vec3(0.0, UP_THERE, 0.0) + rotation.rotate(vec3(0.0, 0.0, -0.09 * kick)), rotation, kind: MOUNT | (mark & 3) << 8, ..house });
                 }
-            } else if s.rising || s.level > 1 {
+            } else if matches!(s.make, Make::Quarters | Make::Barracks) && (s.rising || s.level > 1) {
                 let house = *self.fixtures.last().unwrap();
-                self.fixtures.push(Instance { kind: BUILDING + ANNEX | mark << 8 | taller << 16, ..house });
+                let full = broken(if s.melted > 0 { sunk(crown(s.make)) } else { 0 });
+                let tops: &[u32] = if s.make == Make::Barracks { &[BARRACKS_TOP] } else { &[BUILDING + ANNEX, ANNEX_TOP] };
+                for (n, kind) in tops.iter().enumerate().take(s.level as usize + s.rising as usize - 1) {
+                    let cut = if n + 1 < s.level as usize { full } else { taller };
+                    self.fixtures.push(Instance { kind: kind | mark << 8 | cut << 16, ..house });
+                }
+            } else if s.make == Make::Flak && s.ready() && s.melted == 0 {
+                let house = *self.fixtures.last().unwrap();
+                self.flak.resize(board.sites.len().max(self.flak.len()), [0.0, 0.0]);
+                let goal = s.aim.map(|v| v as f32 / ONE as f32);
+                let ease = 1.0 - (-dt * 10.0).exp();
+                let was = self.flak[n];
+                let look = [0, 1].map(|k| was[k] + (goal[k] - was[k]) * ease);
+                self.flak[n] = look;
+                let rotation = Quat::axis_angle(Vec3::UP, look[0].atan2(look[1])) * Quat::axis_angle(vec3(1.0, 0.0, 0.0), -0.6);
+                self.fixtures.push(Instance { position: house.position + FLAK_RING, rotation, kind: FLAK_GUN | (mark & 3) << 8, ..house });
             }
         }
         for s in board.sites.iter().filter(|s| s.alive() && s.melted > 0) {
@@ -387,7 +435,7 @@ impl Effects {
             self.bricks.draw(n, at, p.amount as f32 / p.full as f32, &mut self.fixtures);
         }
         let walkers = battle.units.iter().enumerate().filter(|(_, u)| u.figure != sim::FALLEN);
-        self.strays.update(&self.obstacles, walkers.map(|(i, u)| (battle.place(i), if matches!(u.figure & 15, 7 | 8) { 3.4 } else { 0.9 })));
+        self.strays.update(&self.obstacles, walkers.map(|(i, u)| (battle.place(i), if matches!(u.figure & 15, 7..=10) { 3.4 } else { 0.9 })));
         self.strays.draw(&mut self.fixtures);
         self.point(battle);
         for (_, trail) in self.trails.iter().filter(|t| picked.contains(&t.0)) {
@@ -414,7 +462,7 @@ impl Effects {
                 scale: 1.0,
                 rotation: Quat::axis_angle(Vec3::UP, battle.board.spot[battle.side as usize] as f32 * std::f32::consts::PI),
                 tint: if good { vec3(0.12, 0.7, 0.1) } else { vec3(0.9, 0.06, 0.03) },
-                kind: BUILDING + make as u32 | 3 << 8,
+                kind: house(make) | 3 << 8,
             });
         }
         self.puddles(battle, dt);
@@ -436,13 +484,96 @@ impl Effects {
             let hull = Quat::axis_angle(Vec3::UP, hull[0].atan2(hull[1]));
             let turn = Quat::axis_angle(Vec3::UP, gun[0].atan2(gun[1]));
             let mark = if battle.chosen(g.unit) { 2 } else { 0 };
+            let rattle = if u.lift[0] & MOUNTED != 0 {
+                let beat = (self.whirl * 15.0).floor();
+                let part = |k: f32| ((beat * k).sin() * 43758.55).rem_euclid(1.0) - 0.5;
+                vec3(part(12.9), part(78.2).abs(), part(37.7)) * (0.1 * (1.0 - (self.whirl * 15.0).fract()))
+            } else {
+                Vec3::ZERO
+            };
+            let (ring, shape) = if u.figure & 15 == CAR { (CAR_RING, CAR_GUN) } else { (RING, (FIRST_PART + TURRET) as u32) };
             self.fixtures.push(Instance {
-                position: vec3(x, 0.0, z) + hull.rotate(RING) + turn.rotate(vec3(0.0, 0.0, -0.55 * kick * kick)),
+                position: vec3(x, 0.0, z) + rattle + hull.rotate(ring) + turn.rotate(vec3(0.0, 0.0, -0.55 * kick * kick)),
                 scale: 1.0,
                 rotation: turn,
                 tint: battle.tints[(u.army & 127) as usize],
-                kind: (FIRST_PART + TURRET) as u32 | mark << 8,
+                kind: shape | mark << 8,
             });
+        }
+    }
+
+    fn gear(&mut self, battle: &Battle, dt: f32) {
+        self.whirl = (self.whirl + dt) % 1000.0;
+        let (t, whirl) = (battle.blend(), self.whirl);
+        for (i, u) in battle.units.iter().enumerate().filter(|(_, u)| u.figure != sim::FALLEN) {
+            let figure = u.figure & 15;
+            let high = battle.lift(i);
+            if !matches!(figure, COPTER | WINDUP) && (high <= 0.0 || battle.posted(i)) {
+                continue;
+            }
+            let [x, z] = battle.place(i);
+            let look = [0, 1].map(|k| u.facing_from[k] as f32 + (u.facing_to[k] - u.facing_from[k]) as f32 * t);
+            let turn = Quat::axis_angle(Vec3::UP, look[0].atan2(look[1]));
+            let mark = if battle.chosen(i as u16) { 2 } else { 0 };
+            let tint = battle.tints[(u.army & 127) as usize];
+            let base = vec3(x, high, z);
+            let mut add = |at: Vec3, spin: Quat, kind: u32| self.fixtures.push(Instance { position: base + turn.rotate(at), scale: 1.0, rotation: turn * spin, tint, kind: kind | mark << 8 });
+            match figure {
+                COPTER => {
+                    add(HUB, Quat::axis_angle(Vec3::UP, whirl * 23.0 + i as f32), ROTOR);
+                    add(TAIL, Quat::axis_angle(vec3(1.0, 0.0, 0.0), whirl * 31.0), TAIL_ROTOR);
+                }
+                WINDUP => {
+                    let pace = (u.to[0] - u.from[0]).hypot(u.to[1] - u.from[1]);
+                    let step = if pace > 0.02 { (whirl * 14.0 + i as f32).sin() } else { 0.0 };
+                    for side in [-1.0, 1.0] {
+                        add(vec3(ANKLE.x * side, ANKLE.y, 0.0), Quat::axis_angle(vec3(1.0, 0.0, 0.0), step * side * 0.6), FOOT);
+                    }
+                    add(KEYHOLE, Quat::axis_angle(vec3(0.0, 0.0, 1.0), whirl * 3.0), KEY);
+                }
+                _ => add(Vec3::ZERO, Quat::axis_angle(vec3(0.0, 0.0, 1.0), (whirl * 2.0 + i as f32).sin() * 0.08), CHUTE),
+            }
+        }
+        for p in &battle.board.planes {
+            let [x, z] = p.at.map(|v| v as f32 / ONE as f32);
+            let x = x - p.way as f32 * sim::GLIDE as f32 / ONE as f32 * (1.0 - t);
+            let rotation = Quat::axis_angle(Vec3::UP, p.way as f32 * std::f32::consts::FRAC_PI_2);
+            let plane = Instance { position: vec3(x, CRUISE as f32 / ONE as f32, z), scale: 1.0, rotation, tint: battle.tints[p.army as usize], kind: PLANE };
+            self.fixtures.push(plane);
+            for side in [-1.0, 1.0] {
+                let position = plane.position + rotation.rotate(vec3(ENGINE.x * side, ENGINE.y, ENGINE.z));
+                self.fixtures.push(Instance { position, rotation: rotation * Quat::axis_angle(vec3(0.0, 0.0, 1.0), whirl * 37.0), kind: PROP, ..plane });
+            }
+        }
+        for f in battle.board.fixers.iter().filter(|f| f.busy) {
+            let (Some(patient), Some(u)) = (f.patient, battle.units.get(f.unit as usize)) else { continue };
+            if u.figure == sim::FALLEN || battle.units.get(patient as usize).is_none_or(|p| p.figure == sim::FALLEN) || self.chance() > dt * 60.0 - 1.0 {
+                continue;
+            }
+            if u.figure & 15 == MEDIC {
+                let [x, z] = battle.place(patient as usize);
+                let at = vec3(x, 1.0 + self.chance() * 2.5, z) + self.scatter(1.0);
+                if self.puffs.len() < MAX_PUFFS && self.chance() < 0.35 {
+                    self.puffs.push(Puff { at, speed: vec3(0.0, 3.5, 0.0), size: 0.22, age: 0.0, life: 0.8, heat: 0.0, weight: 0.0, tint: vec3(1.0, 0.45, 0.5) });
+                }
+                continue;
+            }
+        }
+        self.crane.draw(battle, dt, &mut self.fixtures, &mut self.sparks, &mut self.noises);
+        let fresh: Vec<(u8, u16, [i32; 2])> = battle.board.planes.iter().map(|p| (p.army, p.by, p.goal)).collect();
+        for p in fresh.iter().filter(|p| !self.called.contains(p)) {
+            self.noises.push((Noise::Plane, vec3(p.2[0] as f32 / ONE as f32, 0.0, p.2[1] as f32 / ONE as f32), 1.0));
+            if battle.units.get(p.1 as usize).is_some_and(|u| u.figure != sim::FALLEN) {
+                let [x, z] = battle.place(p.1 as usize);
+                self.noises.push((Noise::Radio, vec3(x, 3.0, z), 1.0));
+            }
+        }
+        self.called = fresh;
+        self.healing -= dt;
+        if self.healing <= 0.0 {
+            self.healing = 1.7;
+            let medics = battle.board.fixers.iter().filter(|f| f.busy && battle.units.get(f.unit as usize).is_some_and(|u| u.figure & 15 == MEDIC));
+            self.noises.extend(medics.map(|f| battle.place(f.unit as usize)).map(|[x, z]| (Noise::Heal, vec3(x, 2.0, z), 0.8)));
         }
     }
 
@@ -524,7 +655,7 @@ impl Effects {
         });
         for (slot, position, place, size) in loose {
             self.pieces[slot].position = position;
-            let shape = self.pieces[slot].kind as usize - FIRST_PART;
+            let shape = crate::scene::shape(self.pieces[slot].kind);
             self.bodies.push(Body { speed: Vec3::ZERO, spin: Vec3::ZERO, place, slot, shape, still: 0.0, age: 0.0, size });
         }
         for k in 0..self.bodies.len() {
@@ -602,7 +733,7 @@ impl Effects {
             p.mix[army] += worth;
             return;
         }
-        let new = Pile { at, amount: worth, full: worth, scrap: true, mix, ripe: 0 };
+        let new = Pile { at, amount: worth, full: worth, scrap: true, mix, ripe: 0, known: 0 };
         if let Some(p) = self.spills.iter_mut().find(|p| p.amount == 0) {
             *p = new;
         } else if self.spills.len() < SPILLS {
@@ -649,6 +780,58 @@ impl Effects {
         vec3(self.chance(), self.chance(), self.chance()) * size
     }
 
+    fn scopes(&mut self, battle: &Battle, picked: &[u16], ghost: Option<(sim::Make, [f32; 2], bool)>) {
+        let real = |v: i32| v as f32 / ONE as f32;
+        let mut ring = |at: [f32; 2], reach: i32, sort: f32| {
+            if reach > 0 {
+                self.chosen.push([at[0], at[1], real(reach), sort + 0.8]);
+            }
+        };
+        if let Some((make, at, _)) = ghost {
+            let [range, sight] = make.promise();
+            ring(at, range, 1.0);
+            ring(at, sight, 2.0);
+        }
+        for s in picked.iter().filter_map(|&n| battle.board.sites.get(n as usize)).filter(|s| s.alive() && s.army == battle.side) {
+            let guard = s.guard.and_then(|g| battle.units.get(g as usize)).and_then(|u| Kind::of(u.figure));
+            let [range, sight] = s.scope(guard);
+            let at = s.at.map(real);
+            ring(at, range, 1.0);
+            ring(at, sight, 2.0);
+        }
+        let chosen = (0..battle.units.len()).filter(|&i| battle.chosen(i as u16) && battle.units[i].figure != sim::FALLEN);
+        let chosen: Vec<([f32; 2], [i32; 2], Kind)> = chosen.filter_map(|i| Kind::of(battle.units[i].figure).map(|k| (battle.place(i), k.scope(), k))).collect();
+        if chosen.len() > 3 {
+            for n in 0..2 {
+                if let Some(far) = chosen.iter().rev().max_by_key(|c| c.1[n]) {
+                    ring(far.0, far.1[n], n as f32 + 1.0);
+                }
+            }
+        } else {
+            for (at, [range, sight], kind) in &chosen {
+                ring(*at, *range, 1.0);
+                ring(*at, *sight, 2.0);
+                if *kind == Kind::Radio && battle.fogged() {
+                    ring(*at, sim::LISTEN, 4.0);
+                }
+            }
+        }
+        if !battle.fogged() {
+            return;
+        }
+        let part = ((battle.board.now.saturating_sub(battle.board.pinged)) as f32 + battle.blend()) / sim::PING as f32;
+        for r in &battle.board.radios {
+            let [x, z] = battle.place(r.unit as usize);
+            if part < 0.5 {
+                self.chosen.push([x, z, real(sim::LISTEN) * part * 2.0, 4.0 + 0.5 * (1.0 - part * 2.0)]);
+            }
+        }
+        for b in &battle.board.blips {
+            let [x, z] = b.at.map(real);
+            self.chosen.push([x, z, 1.8 + part, 3.0 + (0.9 - 0.55 * part).clamp(0.0, 0.9)]);
+        }
+    }
+
     pub fn take(&mut self, event: Event, battle: &Battle) {
         self.tints = battle.tints;
         let spot = |u: u16| {
@@ -669,12 +852,20 @@ impl Effects {
         };
         match event {
             Event::Shot { from, to, hit } => {
-                let (at, sin, cos) = spot(from);
+                let (at, mut sin, mut cos) = spot(from);
+                if let Some(g) = battle.board.guns.iter().find(|g| g.unit == from) {
+                    let l = (g.to[0] as f32).hypot(g.to[1] as f32).max(1.0);
+                    (sin, cos) = (g.to[0] as f32 / l, g.to[1] as f32 / l);
+                }
                 let aim = spot(to).0;
                 let unit = &battle.units[from as usize];
                 let (muzzle, noise, loud, bright) = match unit.figure & 15 {
                     _ if unit.lift[1] & MOUNTED != 0 => (MOUNTED_GUN, Noise::Shot, 0.6, 1.7),
                     4 => (MUZZLES[2], Noise::Shot, 0.42, 1.25),
+                    CAR => (CAR_RING + CAR_MUZZLE, Noise::CarGun, 0.5, 1.25),
+                    COPTER => (NOSE_GUN, Noise::CarGun, 0.5, 1.25),
+                    13 => (PISTOL, Noise::Shot, 0.5, 0.9),
+                    15 => (SLIT, Noise::Shot, 0.6, 1.1),
                     5 => (MUZZLES[3], Noise::Crack, 1.0, 1.5),
                     n => (MUZZLES[(n == 1) as usize], Noise::Shot, 0.7, 1.0),
                 };
@@ -698,7 +889,7 @@ impl Effects {
                 self.shots.push(Shot { army, from, to, age: 0.0, hit });
                 self.flashes.push(Flash { at: from, way, size: bright, age: 0.0 });
             }
-            Event::Lob { from, to, ticks, kind } => {
+            Event::Lob { from, to, ticks, kind, high } => {
                 let (at, mut sin, mut cos) = spot(from);
                 if let Some(g) = battle.board.guns.iter().find(|g| g.unit == from) {
                     let l = (g.to[0] as f32).hypot(g.to[1] as f32).max(1.0);
@@ -712,7 +903,7 @@ impl Effects {
                     _ => (HAND, Noise::Throw),
                 };
                 let start = at + vec3(hand.x * cos + hand.z * sin, hand.y, hand.z * cos - hand.x * sin);
-                let to = vec3(to[0] as f32 / ONE as f32, 0.4 + raised(to), to[1] as f32 / ONE as f32);
+                let to = vec3(to[0] as f32 / ONE as f32, if high { HIGH as f32 / ONE as f32 + 2.0 } else { 0.4 + raised(to) }, to[1] as f32 / ONE as f32);
                 let far = (to - start).length();
                 let army = (battle.units[from as usize].army & 127) as usize;
                 let rise = match kind {
@@ -744,20 +935,55 @@ impl Effects {
                     }
                 }
             }
-            Event::Blast { at, army, kind } => {
-                let at = vec3(at[0] as f32 / ONE as f32, 0.3 + raised(at), at[1] as f32 / ONE as f32);
+            Event::Blast { at, army, kind, high } => {
+                let at = vec3(at[0] as f32 / ONE as f32, if high { HIGH as f32 / ONE as f32 + 2.0 } else { 0.3 + raised(at) }, at[1] as f32 / ONE as f32);
                 self.blast(at, army as usize, kind != Kind::Grenadier, match kind {
                     Kind::Bazooka => 0.85,
                     Kind::Tank => 0.75,
                     Kind::Mortar => 1.2,
+                    Kind::Windup => 2.4,
                     _ => 1.0,
                 });
                 self.noises.push((Noise::Boom, at, 1.0));
             }
+            Event::Drop { at, army, ticks } => {
+                let to = vec3(at[0] as f32 / ONE as f32, 0.3 + raised(at), at[1] as f32 / ONE as f32);
+                let way = battle.board.planes.iter().find(|p| p.army == army).map_or(1.0, |p| p.way as f32);
+                let from = vec3(to.x - way * 14.0, CRUISE as f32 / ONE as f32 - 2.0, to.z);
+                self.fliers.push(Flier { from, to, rise: 3.0, life: ticks as f32 / sim::TICKS_PER_SECOND as f32, age: 0.0, kind: Kind::Mortar, army: army as usize, smoke: 0.0 });
+            }
+            Event::Flak { site, at, plane } => {
+                let s = &battle.board.sites[site as usize];
+                let turn = Quat::axis_angle(Vec3::UP, (s.aim[0] as f32).atan2(s.aim[1] as f32)) * Quat::axis_angle(vec3(1.0, 0.0, 0.0), -0.6);
+                let base = vec3(s.at[0] as f32 / ONE as f32, 0.0, s.at[1] as f32 / ONE as f32) + FLAK_RING;
+                let to = vec3(at[0] as f32 / ONE as f32, if plane { CRUISE } else { HIGH } as f32 / ONE as f32 + 2.0, at[1] as f32 / ONE as f32);
+                for side in [-1.0, 1.0] {
+                    let from = base + turn.rotate(vec3(FLAK_MUZZLE.x * side, FLAK_MUZZLE.y, FLAK_MUZZLE.z));
+                    let to = to + self.scatter(2.0);
+                    self.shots.push(Shot { army: s.army as usize, from, to, age: 0.0, hit: false });
+                    self.flashes.push(Flash { at: from, way: (to - from).normalize(), size: 1.5, age: 0.0 });
+                    let drift = self.scatter(3.0);
+                    self.puff(to, drift, 1.1, 0.9, 0.5, vec3(0.1, 0.1, 0.1));
+                }
+                self.noises.push((Noise::Flak, base, 1.0));
+            }
+            Event::Down { at, army } => {
+                let at = vec3(at[0] as f32 / ONE as f32, CRUISE as f32 / ONE as f32, at[1] as f32 / ONE as f32);
+                self.blast(at, army as usize, true, 2.2);
+                self.noises.push((Noise::Boom, at, 1.0));
+                for _ in 0..34 {
+                    let (way, spin, from) = (self.scatter(50.0), self.scatter(16.0), at + self.scatter(5.0));
+                    self.throw(from, Quat::axis_angle(Vec3::UP, 0.0), way, spin, PIECES, 1.0, army as usize);
+                }
+                self.version += 1;
+            }
             Event::Fall { unit, by, kind, blast } => {
                 let burst = blast.map(|b| vec3(b[0] as f32 / ONE as f32, 0.0, b[1] as f32 / ONE as f32));
                 self.noises.push((Noise::Break, spot(unit).0, 1.0));
-                if matches!(kind, Kind::Truck | Kind::Tank) {
+                if kind == Kind::Windup {
+                    return;
+                }
+                if kind.class() != sim::Class::Soldier {
                     let tank = kind == Kind::Tank;
                     let (at, sin, cos) = spot(unit);
                     let army = (battle.units[unit as usize].army & 127) as usize;
@@ -786,7 +1012,11 @@ impl Effects {
                 let away = at - burst.unwrap_or_else(|| spot(by).0);
                 let push = away.normalize();
                 let army = (battle.units[unit as usize].army & 127) as usize;
-                let first = kind.figure(unit as usize) as usize * PARTS;
+                let first = match kind {
+                    Kind::Radio => PIECES + 1,
+                    Kind::Medic => PIECES + 1 + PARTS,
+                    _ => kind.figure(unit as usize) as usize * PARTS,
+                };
                 let (hard, high) = if burst.is_some() { (1.9 - (away.length() * 0.12).min(0.8), 2.1) } else { (1.0, 1.0) };
                 let turn = Quat::axis_angle(Vec3::UP, sin.atan2(cos));
                 for part in 0..PARTS {
@@ -856,9 +1086,9 @@ impl Effects {
     }
 
     fn throw(&mut self, at: Vec3, turn: Quat, speed: Vec3, spin: Vec3, shape: usize, size: f32, army: usize) {
-        let figure = FIRST_PART + shape;
+        let figure = part(shape);
         let place = at + turn.rotate(self.shapes[shape].center * size);
-        let piece = Instance { position: at, scale: size, rotation: turn, tint: self.tints[army], kind: figure as u32 };
+        let piece = Instance { position: at, scale: size, rotation: turn, tint: self.tints[army], kind: figure };
         let slot = self.next % MAX_PIECES;
         self.next += 1;
         if slot < self.pieces.len() {

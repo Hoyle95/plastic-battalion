@@ -102,6 +102,66 @@ impl World {
         self.rested(army) || !self.spent(army)
     }
 
+    pub fn workshop(&mut self) {
+        self.gift(5000);
+        self.step(&[]);
+        let home = self.base.board.sites[0].at;
+        let side = ways(self.base.board.spot[0])[0];
+        let at = |x: i32, z: i32| [home[0] + side * x * ONE, home[1] + z * ONE];
+        for (kind, x, z, part) in [(Kind::Tank, 46, 8, 5), (Kind::Fixer, 20, -2, 1), (Kind::Soldier, 40, 18, 5), (Kind::Medic, 32, 20, 1)] {
+            if let Some(u) = self.spawn(0, kind, at(x, z)) {
+                self.front[u] = [side * ONE, 0];
+                self.health[u] /= part;
+            }
+        }
+    }
+
+    pub fn scuffle(&mut self) {
+        self.gift(5000);
+        self.step(&[]);
+        let home = self.base.board.sites[0].at;
+        let side = ways(self.base.board.spot[0])[0];
+        let foe = (1..ARMIES as u8).find(|&a| self.foes(0, a)).unwrap_or(1);
+        for (army, kind, x, z) in [(0, Kind::Fixer, 40, 4), (foe, Kind::Soldier, 54, 8), (foe, Kind::Soldier, 55, 0)] {
+            if let Some(u) = self.spawn(army, kind, [home[0] + side * x * ONE, home[1] + z * ONE]) {
+                self.front[u] = [side * ONE, 0];
+            }
+        }
+    }
+
+    pub fn parade(&mut self) {
+        self.gift(90000);
+        self.step(&[]);
+        let home = self.base.board.sites[0].at;
+        let side = ways(self.base.board.spot[0])[0];
+        let at = |x: i32, z: i32| [home[0] + side * x * ONE, home[1] + z * ONE];
+        for (make, x, z) in [(Make::Barracks, 0, -18), (Make::Bunker, 22, -14), (Make::Flak, 22, -28), (Make::Garage, 0, 22)] {
+            let [x, z] = at(x, z);
+            let units = self.base.trucks.iter().map(|t| t.unit).filter(|&u| self.army_of[u as usize] == 0).collect();
+            self.step(&[Order { army: 0, units, act: Act::Build { make: make as u8, x, z } }]);
+            for _ in 0..3000 {
+                if self.base.board.sites.iter().all(|s| s.army != 0 || s.ready()) {
+                    break;
+                }
+                self.step(&[]);
+            }
+        }
+        for s in self.base.board.sites.iter_mut().filter(|s| s.army == 0 && s.make == Make::Barracks) {
+            s.level = 2;
+        }
+        let kinds = [Kind::Car, Kind::Fixer, Kind::Tank, Kind::Copter, Kind::Windup, Kind::Radio, Kind::Medic, Kind::Truck];
+        self.base.board.radios.clear();
+        for (n, kind) in kinds.into_iter().enumerate() {
+            let spot = at(18 + n as i32 * 8 % 32, 2 + n as i32 / 4 * 12);
+            if let Some(u) = self.spawn(0, kind, spot) {
+                self.front[u] = [side * ONE, 0];
+            }
+        }
+        for _ in 0..80 {
+            self.step(&[]);
+        }
+    }
+
     pub fn ration(&mut self, share: usize) {
         self.share = share.min(SHARE);
     }
@@ -122,8 +182,13 @@ impl World {
             None => self.enlist(army, kind, at, facing),
         };
         let unit = i as u16;
-        if kind == Kind::Tank {
+        if kind.turret() {
             self.base.board.guns.push(Gun { unit, from: facing, to: facing });
+        }
+        match kind {
+            Kind::Fixer | Kind::Medic => self.base.board.fixers.push(Fixer::new(unit)),
+            Kind::Radio => self.base.board.radios.push(Radio { unit, wait: COOL / 3 }),
+            _ => {}
         }
         self.base.board.count[army as usize] += self.based as usize;
         if kind == Kind::Truck {
@@ -139,7 +204,7 @@ impl World {
         self.users[0] += 1;
         (self.alive[i], self.health[i], self.kind[i]) = (true, kind.health(), kind);
         (self.target[i], self.prey[i], self.post[i]) = (ALONE, ALONE, ALONE);
-        (self.kick[i], self.wary[i], self.since[i]) = (0, 0, 255);
+        (self.kick[i], self.wary[i], self.since[i], self.shown[i]) = (0, 0, 255, (0, 0));
         (self.ready[i], self.act[i], self.lift[i], self.gait[i]) = ([0; 2], [0; 2], [0; 2], [0; 2]);
     }
 }

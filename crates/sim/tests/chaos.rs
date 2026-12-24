@@ -40,12 +40,12 @@ impl Dice {
         let near = if homes.is_empty() { [0; 2] } else { homes[self.roll(homes.len())] };
         let (x, z) = (self.place(HALF_X, near[0]), self.place(HALF_Z, near[1]));
         let site = self.number(world.board().sites.len());
-        let act = match self.roll(18) {
+        let act = match self.roll(19) {
             0 => Act::Halt,
             1 => Act::March { x, z },
             2 => Act::Hunt { x, z },
-            3..=5 => Act::Build { make: self.roll(7) as u8, x, z },
-            6..=8 => Act::Train { site, pick: self.roll(8) as u8 },
+            3..=5 => Act::Build { make: self.roll(9) as u8, x, z },
+            6..=8 => Act::Train { site, pick: self.roll(9) as u8 },
             9 => Act::Cancel { site },
             10 => Act::Rally { site, x, z },
             11 => Act::Gather { pile: self.number(12) },
@@ -54,6 +54,7 @@ impl Dice {
             14 => Act::Duty { what: self.roll(3) as u8 },
             15 => Act::Burn { target: self.target(world) },
             16 => [Act::Enter { site }, Act::Out { site }][self.roll(2)],
+            17 => Act::Call { what: self.roll(3) as u8, x, z },
             _ => Act::Strike { target: self.target(world) },
         };
         let act = if self.roll(4000) == 0 { Act::Leave } else { act };
@@ -73,6 +74,7 @@ fn begin(dice: &mut Dice, seed: u64) -> World {
         most: [10, 500, 1000][dice.roll(3)],
         trucks: dice.roll(4),
         soldiers: dice.roll(30),
+        fog: dice.roll(2) == 0,
     };
     let mut world = World::with_bases(&[book(-40, -20), book(40, 20)], &piles, [-118 * ONE, 34 * ONE], seed, start);
     if dice.roll(2) == 0 {
@@ -119,7 +121,7 @@ fn riots(seeds: std::ops::Range<u64>, ticks: usize) {
 
 #[test]
 fn an_army_never_runs_out_of_soldiers_to_make() {
-    let start = Start { ai: [Skill::Person; ARMIES], team: [0, 1, 2, 3], spot: [0, 1, 2, 3], plastic: 0, most: 500, trucks: 1, soldiers: 24 };
+    let start = Start { ai: [Skill::Person; ARMIES], team: [0, 1, 2, 3], spot: [0, 1, 2, 3], plastic: 0, most: 500, trucks: 1, soldiers: 24, fog: false };
     let mut world = World::with_bases(&[], &[[-126 * ONE, -6 * ONE]], [-118 * ONE, 34 * ONE], 5, start);
     world.gift(1_000_000);
     world.ration(26);

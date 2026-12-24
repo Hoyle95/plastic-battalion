@@ -30,6 +30,7 @@ pub enum Deed {
     Out,
     Melt,
     Duty(usize),
+    Call(usize),
     Again,
     Chat,
     Pause,
@@ -55,7 +56,7 @@ const fn entry(deed: Deed, name: &'static str, label: &'static str, tab: usize, 
     Entry { deed, name, label, tab, usual }
 }
 
-pub const COUNT: usize = 52;
+pub const COUNT: usize = 58;
 pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Up, "camera:up", "Move up", 0, "W, Up"),
     entry(Deed::Down, "camera:down", "Move down", 0, "S, Down"),
@@ -83,17 +84,23 @@ pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Build(2), "build:tower", "Build a tower", 2, "C"),
     entry(Deed::Build(3), "build:headquarters", "Build a headquarters", 2, "V"),
     entry(Deed::Build(4), "build:garage", "Build a garage", 2, "B"),
-    entry(Deed::Upgrade, "upgrade", "Upgrade the headquarters or a tower", 2, "J"),
-    entry(Deed::Out, "tower:leave", "Soldier leaves the tower", 2, "Space"),
+    entry(Deed::Build(5), "build:bunker", "Build a bunker", 2, "Comma"),
+    entry(Deed::Build(6), "build:flak", "Build an anti-air gun", 2, "."),
+    entry(Deed::Upgrade, "upgrade", "Upgrade a building", 2, "J"),
+    entry(Deed::Out, "tower:leave", "Soldiers leave the tower or bunker", 2, "Space"),
     entry(Deed::Melt, "melt", "Melt a building down", 2, "Delete"),
     entry(Deed::Duty(0), "truck:collect", "Trucks collect", 2, "N"),
     entry(Deed::Duty(1), "truck:build", "Trucks build", 2, "L"),
-    entry(Deed::Train(0), "train", "Make a soldier, truck or tank", 2, "T"),
-    entry(Deed::Train(1), "train:grenadier", "Make a grenadier", 2, "Y"),
-    entry(Deed::Train(2), "train:bazooka", "Make a bazooka", 2, "U"),
-    entry(Deed::Train(3), "train:gunner", "Make a machine gunner", 2, "I"),
-    entry(Deed::Train(4), "train:sniper", "Make a sniper", 2, "O"),
+    entry(Deed::Train(0), "train", "Make a rifleman, truck or tank", 2, "T"),
+    entry(Deed::Train(1), "train:grenadier", "Make a grenadier or armoured car", 2, "Y"),
+    entry(Deed::Train(2), "train:bazooka", "Make a bazooka or repair truck", 2, "U"),
+    entry(Deed::Train(3), "train:gunner", "Make a machine gunner or helicopter", 2, "I"),
+    entry(Deed::Train(4), "train:sniper", "Make a sniper or wind-up bomb", 2, "O"),
     entry(Deed::Train(5), "train:mortar", "Make a mortar", 2, "P"),
+    entry(Deed::Train(6), "train:radio", "Make a radio man", 2, "["),
+    entry(Deed::Train(7), "train:medic", "Make a medic", 2, "]"),
+    entry(Deed::Call(0), "radio:paratroops", "Radio man calls paratroops", 2, ";"),
+    entry(Deed::Call(1), "radio:bombs", "Radio man calls a bombing run", 2, "'"),
     entry(Deed::Undo, "cancel", "Cancel one", 2, "G"),
     entry(Deed::Again, "battle:new", "Play again, once it is over", 3, "F5"),
     entry(Deed::Chat, "battle:chat", "Chat", 3, "Return, Keypad Enter"),
@@ -466,7 +473,7 @@ mod tests {
         assert!(keys.clash(train, 0) && keys.clash(stop, 0) && keys.troubled(1) && keys.troubled(2) && !keys.troubled(0));
         assert!(keys.warning.starts_with("H is used twice, and only \"Stop\""), "{}", keys.warning);
         keys.set(train, 0, Some(bind("Ctrl+1")));
-        assert_eq!(keys.warning, "Ctrl+1 is used by \"Make a soldier, truck or tank\", so \"Group 1\" can't be saved with it");
+        assert_eq!(keys.warning, "Ctrl+1 is used by \"Make a rifleman, truck or tank\", so \"Group 1\" can't be saved with it");
         keys.reset();
         assert_eq!(keys.warning, "");
         keys.set(train, 1, Some(bind("T")));

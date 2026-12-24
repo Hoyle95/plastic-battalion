@@ -16,7 +16,7 @@ fn seats(ai: [Skill; 2]) -> [Skill; ARMIES] {
 }
 
 fn computers(ai: [bool; 2]) -> Start {
-    Start { ai: seats(ai.map(|a| if a { Skill::Normal } else { Skill::Person })), trucks: 3, soldiers: 12, ..Default::default() }
+    Start { ai: seats(ai.map(|a| if a { Skill::Normal } else { Skill::Person })), trucks: 3, soldiers: 12, fog: false, ..Default::default() }
 }
 
 fn begin(ai: [bool; 2]) -> World {
@@ -314,7 +314,7 @@ fn same_match_every_time() {
     let (a, b) = (play(6000), play(6000));
     println!("match {:#x}, {:?}", a.checksum(), a.board().count);
     assert_eq!(a.checksum(), b.checksum());
-    assert_eq!(a.checksum(), 0x7548951436935cd0);
+    assert_eq!(a.checksum(), 0x6c8e7e2eb1dd6c44);
 }
 
 #[test]
@@ -502,6 +502,8 @@ fn the_second_tier_brings_tanks() {
         assert!(steps < 6000);
     }
     println!("upgraded in {steps} steps");
+    world.step(&[give(Act::Train { site: 2, pick: 2 })]);
+    assert_eq!(world.board().sites[2].queue, 0, "a bazooka needs a better barracks, not a better headquarters");
     assert!(world.board().sites[0].health > whole);
     while world.board().plastic[0] < Make::Garage.plan().cost {
         world.step(&[]);
@@ -607,7 +609,7 @@ fn the_start_can_be_chosen() {
 #[test]
 fn computers_get_nothing_for_free() {
     for skill in [Skill::Easy, Skill::Normal, Skill::Hard] {
-        let mut world = World::with_bases(&scenery(), &[], HOME, 9, Start { ai: seats([Skill::Person, skill]), trucks: 3, soldiers: 12, ..Default::default() });
+        let mut world = World::with_bases(&scenery(), &[], HOME, 9, Start { ai: seats([Skill::Person, skill]), trucks: 3, soldiers: 12, fog: false, ..Default::default() });
         let worth = |w: &World| {
             let board = w.board();
             let units: i32 = (0..w.len()).filter(|&i| i >= 30).map(|i| w.kind(i).cost()).sum();

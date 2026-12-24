@@ -1,3 +1,4 @@
+use crate::sight::{self, SIGHT_X, SIGHT_Z};
 use crate::{EDGE, HALF_X, HALF_Z, ONE, Obstacle, unit};
 
 const CELL: i32 = 2 * ONE;
@@ -10,6 +11,7 @@ const AROUND: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 
 
 pub struct Ground {
     state: Vec<u8>,
+    pub walls: Vec<bool>,
 }
 
 pub struct Field {
@@ -49,7 +51,17 @@ impl Ground {
                 }
             }
         }
-        Ground { state }
+        let mut walls = vec![false; SIGHT_X * SIGHT_Z];
+        for o in obstacles {
+            let [low, high] = o.bounds(0).map(sight::cell);
+            for z in low / SIGHT_X..=high / SIGHT_X {
+                for x in low % SIGHT_X..=high % SIGHT_X {
+                    let p = sight::middle(x, z);
+                    walls[x + z * SIGHT_X] |= o.covers(p[0], p[1], ONE / 2);
+                }
+            }
+        }
+        Ground { state, walls }
     }
 
     pub fn open(&self, p: [i32; 2]) -> bool {

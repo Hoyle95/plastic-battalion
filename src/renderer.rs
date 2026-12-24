@@ -9,7 +9,7 @@ use ui::Quad;
 use ash::vk::{self, Format, ImageLayout as Layout, ImageUsageFlags as Usage};
 use kit::math::{Mat4, Vec3, vec3};
 
-const RINGS: usize = 16;
+const RINGS: usize = 64;
 const FRAMES: usize = 2;
 const MAX_UNITS: usize = sim::MAX_UNITS;
 const MAX_PROPS: usize = 64;
@@ -49,6 +49,8 @@ const BONES: usize = 10;
 struct Globals {
     bones: u64,
     poses: u64,
+    haze: u64,
+    haze_size: [u32; 2],
     view_projection: Mat4,
     sun_projection: Mat4,
     eye: Vec3,
@@ -78,7 +80,7 @@ struct Globals {
     marker_kind: f32,
     quality: u32,
     shadow_part: f32,
-    chosen: [[f32; 3]; RINGS],
+    chosen: [[f32; 4]; RINGS],
 }
 
 #[repr(C)]
@@ -115,6 +117,7 @@ struct Frame {
     queries: vk::QueryPool,
     timed: bool,
     globals: Buffer,
+    haze: Buffer,
     units: Buffer,
     counts: Buffer,
     version: u64,
@@ -306,9 +309,9 @@ fn families(gpu: &Gpu, layout: vk::PipelineLayout, name: &str, r: &Raster) -> Re
 
 fn family(figure: usize) -> usize {
     let figure = figure as u32;
-    if figure < 7 {
+    if figure < 7 || matches!(figure, 68 | 92) {
         3
-    } else if (BUILDING..FLAG).contains(&figure) || figure == HOSE || figure >= 60 {
+    } else if (BUILDING..FLAG).contains(&figure) || figure == HOSE || (60..64).contains(&figure) || matches!(figure, 73 | 74 | 89 | 90) {
         0
     } else {
         4
@@ -492,6 +495,7 @@ impl Renderer {
                     queries: gpu.device.create_query_pool(&queries, None).map_err(vk_error)?,
                     timed: false,
                     globals: gpu.buffer(&mut fixed, size_of::<Globals>() as u64, storage, true)?,
+                    haze: gpu.buffer(&mut fixed, (sim::SIGHT_X * sim::SIGHT_Z * 4) as u64, storage, true)?,
                     units: gpu.buffer(&mut fixed, (MAX_UNITS * size_of::<sim::UnitView>()) as u64, storage, true)?,
                     counts: gpu.buffer(&mut fixed, (BUCKETS * 20) as u64, vk::BufferUsageFlags::TRANSFER_DST, true)?,
                     version: u64::MAX,
@@ -715,6 +719,7 @@ impl Renderer {
             let modes = gpu.surfaces.get_physical_device_surface_present_modes(gpu.physical, gpu.surface).map_err(vk_error)?;
             let fast = [vk::PresentModeKHR::IMMEDIATE, vk::PresentModeKHR::MAILBOX].into_iter().find(|m| modes.contains(m));
             let mode = if self.vsync { vk::PresentModeKHR::FIFO } else { fast.unwrap_or(vk::PresentModeKHR::FIFO) };
+            log::note(&format!("Showing pictures in way {}, choices {:?}", mode.as_raw(), modes.iter().map(|m| m.as_raw()).collect::<Vec<_>>()));
             let extent = if caps.current_extent.width != u32::MAX { caps.current_extent } else {
                 vk::Extent2D {
                     width: width.clamp(caps.min_image_extent.width, caps.max_image_extent.width),
@@ -880,6 +885,8 @@ impl Renderer {
             let globals = Globals {
                 bones: self.bones.address,
                 poses: self.poses,
+                haze: frame.haze.address,
+                haze_size: if battle.based { [sim::SIGHT_X as u32, sim::SIGHT_Z as u32] } else { [0; 2] },
                 view_projection: Mat4::perspective(FOV, aspect, NEAR) * Mat4::view(eye, forward, Vec3::UP),
                 sun_projection: Mat4::ortho(reach, range) * Mat4::view(center + sun * (range * 0.5), -sun, Vec3::UP),
                 eye,
@@ -912,6 +919,7 @@ impl Renderer {
                 chosen: std::array::from_fn(|n| effects.chosen.get(n).copied().unwrap_or_default()),
             };
             (frame.globals.mapped as *mut Globals).write(globals);
+            std::ptr::copy_nonoverlapping(battle.haze.as_ptr(), frame.haze.mapped as *mut f32, battle.haze.len().min(sim::SIGHT_X * sim::SIGHT_Z));
             if frame.version != battle.version {
                 std::ptr::copy_nonoverlapping(battle.units.as_ptr(), frame.units.mapped as *mut sim::UnitView, battle.units.len().min(MAX_UNITS));
                 frame.version = battle.version;

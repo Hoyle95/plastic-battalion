@@ -28,12 +28,12 @@ You need a graphics card with Vulkan 1.3 and an up to date driver.
 
 All feedback is welcome: ideas, frustrations, bugs, or what you enjoyed. **[Open an issue](https://github.com/Hoyle95/plastic-battalion/issues)** or **[join our Discord](https://discord.gg/MxaGPbFKxK)** and tell us.
 
-**Something went wrong?** Tell us what happened, and upload these from the game's folder:
+**Something went wrong?** Tell us what happened, and send us these from the game's folder:
 
-- `plastic-battalion-log.txt`. If you have started the game again since, send `plastic-battalion-log-before.txt` instead
-- a screenshot, if something looks wrong. Press **F2** in the game, then look in `screenshots`
+- **The log**, from the `logs` folder. There is one for each time you start the game, named with the date and time. Send the one from when it went wrong
+- **A screenshot**, if something looks wrong. Press **F2** in the game, then look in `screenshots`
 
-**Running slowly?** Choose **Benchmark** in the menu, then **Run it** (about 25 seconds), and send `plastic-battalion-benchmark.txt` from the same folder.
+**Please add your computer's specs:** the processor, graphics card, memory, and your version of Windows or Linux. Say if it's a laptop.
 
 **Where is the game's folder?** In the game, choose **Settings**, then **Open game folder**. If the game won't start: on Windows, paste `%LOCALAPPDATA%\Programs\Plastic Battalion` into File Explorer's address bar and press Enter. On Linux, it's the folder you unpacked.
 

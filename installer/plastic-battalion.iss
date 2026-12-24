@@ -53,5 +53,7 @@ Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Program}"; IconFilename: "{app
 Filename: "{app}\{#Program}"; Description: "Play {#Name}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
+Type: files; Name: "{app}\logs\plastic-battalion-log *.txt"
+Type: dirifempty; Name: "{app}\logs"
 Type: files; Name: "{app}\plastic-battalion-log.txt"
 Type: files; Name: "{app}\plastic-battalion-log-before.txt"

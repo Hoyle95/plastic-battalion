@@ -277,6 +277,141 @@ fn bugle(notes: &[(f32, f32, f32)], seconds: f32) -> Vec<f32> {
     s.finish(0.6, 1.2)
 }
 
+fn copter() -> Vec<f32> {
+    let beat = |t: f32| (t * 11.0).fract() / 11.0;
+    let mut air = Take::new(2.25, 161);
+    air.hiss(0.0, 0, 0.7, move |t| 260.0 + 1500.0 * fall(beat(t), 0.018), move |t| 0.25 + 1.5 * fall(beat(t), 0.03));
+    air.hiss(0.0, 1, 0.5, |_| 2300.0, move |t| 0.1 + 0.3 * fall(beat(t), 0.02));
+    let mut s = Take::new(2.0, 162);
+    s.data = air.turn(1.0);
+    s.tone(0.0, move |t| 55.0 + 66.0 * fall(beat(t), 0.012), move |t| 0.65 * (beat(t) * 500.0).min(1.0) * fall(beat(t), 0.028) * (1.0 - beat(t) * 11.0));
+    for (pitch, loud) in [(184.0, 0.1), (368.0, 0.06), (737.0, 0.035), (1105.0, 0.02)] {
+        s.tone(0.0, move |_| pitch, move |t| loud * (0.8 + 0.2 * (t * 11.0 * TAU).cos()));
+    }
+    let most = s.data.iter().fold(1e-6f32, |m, x| m.max(x.abs()));
+    s.data.iter().map(|x| (x / most * 1.3).tanh() / 1.3f32.tanh() * 0.7).collect()
+}
+
+fn car_gun() -> Vec<f32> {
+    let mut s = Take::new(0.42, 171);
+    s.tone(0.0, |t| 62.0 + 270.0 * fall(t, 0.022), |t| 1.3 * fall(t, 0.075));
+    s.hiss(0.0, 1, 0.7, |t| 420.0 + 2200.0 * fall(t, 0.035), |t| 1.5 * fall(t, 0.06));
+    s.hiss(0.0, 2, 1.1, |_| 1700.0, |t| fall(t, 0.006));
+    s.knock(0.085, 980.0, 0.16);
+    s.knock(0.14, 1320.0, 0.1);
+    s.finish(0.85, 2.0)
+}
+
+fn flak() -> Vec<f32> {
+    let mut s = Take::new(0.75, 181);
+    for (at, k, loud) in [(0.0, 1.0, 1.0), (0.1, 1.09, 0.85)] {
+        s.tone(at, move |t| k * (68.0 + 240.0 * fall(t, 0.028)), move |t| loud * 1.4 * fall(t, 0.085));
+        s.hiss(at, 1, 0.6, move |t| k * (340.0 + 2100.0 * fall(t, 0.04)), move |t| loud * 1.4 * fall(t, 0.065));
+        s.hiss(at, 2, 1.1, |_| 1900.0, move |t| loud * 0.9 * fall(t, 0.006));
+        s.ring(at, 410.0 * k, 0.07, 0.22 * loud);
+    }
+    s.knock(0.24, 760.0, 0.14);
+    s.knock(0.31, 1040.0, 0.1);
+    s.finish(0.9, 2.0)
+}
+
+fn windup() -> Vec<f32> {
+    let mut s = Take::new(2.0, 191);
+    for i in 0..16 {
+        let at = 0.012 + i as f32 * 0.125;
+        let (pitch, loud) = if i % 2 == 0 { (2050.0, 1.0) } else { (1560.0, 0.8) };
+        s.knock(at, pitch, loud);
+        s.ring(at, pitch * 2.37, 0.014, 0.22 * loud);
+        s.knock(at + 0.031, pitch * 1.32, 0.22 * loud);
+    }
+    for i in 0..64 {
+        let loud = s.between(0.03, 0.08);
+        s.knock(0.006 + i as f32 / 32.0, 3300.0, loud);
+    }
+    s.finish(0.5, 1.0)
+}
+
+fn radio() -> Vec<f32> {
+    let mut s = Take::new(1.05, 201);
+    for at in [0.0, 0.93] {
+        s.knock(at, 1900.0, 0.8);
+        s.ring(at, 240.0, 0.02, 0.5);
+    }
+    let open = |t: f32| (t * 90.0).min(1.0) * ((0.84 - t) * 70.0).clamp(0.0, 1.0);
+    s.hiss(0.05, 1, 0.5, |t| 1500.0 + 350.0 * (t * 9.0).sin(), move |t| open(t) * (0.38 + 0.22 * (t * 23.0 * TAU).sin() * (t * 5.0 * TAU).sin()));
+    for _ in 0..34 {
+        let (at, pitch, loud) = (s.between(0.07, 0.85), s.between(1100.0, 2600.0), s.between(0.15, 0.6));
+        s.hiss(at, 1, 0.4, move |_| pitch, move |t| loud * 2.0 * fall(t, 0.005));
+    }
+    s.tone(0.06, |t| 1180.0 + 130.0 * (t * 6.0).sin(), move |t| 0.05 * open(t));
+    s.finish(0.55, 1.4)
+}
+
+fn weld(n: u32) -> Vec<f32> {
+    let long = [0.42, 0.58, 0.34][n as usize];
+    let k = [1.0, 0.92, 1.1][n as usize];
+    let mut s = Take::new(long, 231 + n);
+    let on = move |t: f32| (t * 120.0).min(1.0) * ((long - 0.04 - t) * 22.0).clamp(0.0, 1.0);
+    let buzz = move |t: f32| (0.5 + 0.5 * (t * 100.0 * k * TAU).sin()).powi(3);
+    s.hiss(0.0, 1, 0.7, move |_| 1150.0 * k, move |t| 0.9 * on(t) * buzz(t));
+    s.hiss(0.0, 0, 0.8, move |_| 520.0 * k, move |t| 0.8 * on(t) * (0.3 + 0.7 * buzz(t)));
+    for (part, loud) in [(1.0, 0.12), (2.0, 0.17), (3.0, 0.14), (5.0, 0.08)] {
+        s.tone(0.0, move |_| 100.0 * k * part, move |t| loud * on(t));
+    }
+    for _ in 0..(long * 60.0) as u32 {
+        let (at, pitch, loud) = (s.between(0.0, long - 0.07), s.between(900.0, 2300.0), s.between(0.3, 1.1));
+        s.hiss(at, 1, 0.6, move |_| pitch, move |t| loud * fall(t, 0.004));
+    }
+    s.finish(0.42, 1.2)
+}
+
+fn clank(n: u32) -> Vec<f32> {
+    let mut s = Take::new(0.26, 241 + n);
+    let k = [1.0, 1.28][n as usize];
+    for (ratio, time, loud) in [(1.0, 0.05, 0.6), (2.76, 0.035, 0.4), (5.4, 0.018, 0.2)] {
+        s.ring(0.0, 640.0 * k * ratio, time, loud);
+    }
+    s.knock(0.0, 1050.0 * k, 0.7);
+    s.knock([0.07, 0.055][n as usize], 1240.0 * k, 0.25);
+    s.finish(0.6, 1.1)
+}
+
+fn servo() -> Vec<f32> {
+    let mut s = Take::new(0.8, 251);
+    let speed = |t: f32| (t * 9.0).min(1.0) * ((0.8 - t) * 6.0).clamp(0.0, 1.0);
+    for (part, loud) in [(1.0, 0.5), (2.0, 0.42), (3.0, 0.2), (4.0, 0.12), (6.0, 0.05)] {
+        s.tone(0.0, move |t| part * (170.0 + 190.0 * speed(t)) * (1.0 + 0.008 * (t * 27.0 * TAU).sin()), move |t| loud * speed(t) * (0.85 + 0.15 * (t * 54.0 * TAU).sin()));
+    }
+    s.hiss(0.0, 1, 0.6, move |t| 700.0 + 700.0 * speed(t), move |t| 0.16 * speed(t));
+    s.finish(0.28, 1.0)
+}
+
+fn heal() -> Vec<f32> {
+    let mut s = Take::new(0.85, 221);
+    let brush = |t: f32, at: f32, wide: f32| (-((t - at) / wide).powi(2)).exp();
+    s.hiss(0.0, 1, 0.8, move |t| 1300.0 + 900.0 * brush(t, 0.13, 0.07) + 500.0 * brush(t, 0.42, 0.09), move |t| (0.9 * brush(t, 0.13, 0.06) + 0.7 * brush(t, 0.42, 0.08)) * (0.75 + 0.25 * (t * 47.0 * TAU).sin()));
+    s.hiss(0.0, 0, 0.8, |_| 420.0, move |t| 0.5 * brush(t, 0.14, 0.05) + 0.35 * brush(t, 0.43, 0.07));
+    for (at, pitch, loud) in [(0.25, 1700.0, 0.32), (0.287, 2150.0, 0.24), (0.32, 1850.0, 0.18), (0.55, 1600.0, 0.22), (0.59, 2020.0, 0.15)] {
+        s.knock(at, pitch, loud);
+    }
+    s.finish(0.45, 1.0)
+}
+
+fn plane() -> Vec<f32> {
+    let mut s = Take::new(6.0, 211);
+    let way = |t: f32| (t - 2.9) / (0.55 + (t - 2.9) * (t - 2.9)).sqrt();
+    let near = |t: f32| (t * 1.2).min(1.0) * ((6.0 - t) * 0.8).clamp(0.0, 1.0) * (0.12 + 0.88 / (1.0 + ((t - 2.9) / 0.85).powi(2)));
+    for (base, seed) in [(62.0, 0.0), (64.3, 1.7)] {
+        for h in 1..12 {
+            let n = h as f32;
+            s.tone(0.0, move |t| base * n * (1.0 - 0.1 * way(t)), move |t| near(t).powf(1.0 + n * 0.06) / n.powf(0.75) * (0.85 + 0.15 * (t * 7.3 + seed + n).sin()) * 0.5);
+        }
+    }
+    s.hiss(0.0, 0, 0.8, move |t| 260.0 + 1500.0 * near(t), move |t| 1.1 * near(t));
+    s.hiss(0.0, 1, 0.6, move |t| 1500.0 - 600.0 * way(t), move |t| 0.35 * near(t) * near(t));
+    s.finish(0.8, 1.3)
+}
+
 fn wave(data: &[f32]) -> Vec<u8> {
     let size = data.len() as u32 * 2;
     let mut out = Vec::with_capacity(44 + size as usize);
@@ -306,6 +441,8 @@ pub fn bake() -> Vec<(String, Vec<u8>)> {
     let (c, e, g) = (523.25, 659.26, 783.99);
     let single = [
         ("throw", throw()), ("rocket", rocket()), ("crash", crash()), ("crack", crack()), ("cannon", cannon()), ("thump", thump()), ("suck", suck()), ("squirt", squirt()), ("burn", burn()), ("click", click()),
+        ("copter", copter()), ("car_gun", car_gun()), ("flak", flak()), ("windup", windup()), ("radio", radio()), ("plane", plane()), ("heal", heal()),
+        ("weld_a", weld(0)), ("weld_b", weld(1)), ("weld_c", weld(2)), ("clank_a", clank(0)), ("clank_b", clank(1)), ("servo", servo()),
         ("done", bars(&[(0.0, c), (0.1, e), (0.2, g), (0.32, c * 2.0)], 1.0, 0.55)), ("ready", bars(&[(0.0, g), (0.075, c * 2.0)], 0.5, 0.45)),
         ("won", bugle(&[(0.0, 0.13, g / 2.0), (0.17, 0.13, c), (0.34, 0.13, e), (0.51, 0.3, g), (0.87, 0.13, e), (1.04, 0.75, g)], 2.1)),
         ("lost", bugle(&[(0.0, 0.32, g), (0.4, 0.32, e), (0.8, 0.32, c), (1.2, 1.0, g / 2.0)], 2.6)),

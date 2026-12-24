@@ -41,6 +41,7 @@ pub struct Input {
     pub out: bool,
     pub melt: bool,
     pub duty: Option<usize>,
+    pub call: Option<usize>,
     pub cancel: bool,
     pub typed: String,
     pub erase: usize,
@@ -72,6 +73,7 @@ impl Input {
             Deed::Out => self.out = true,
             Deed::Melt => self.melt = true,
             Deed::Duty(n) => self.duty = Some(n),
+            Deed::Call(n) => self.call = Some(n),
             Deed::Again => self.again = true,
             Deed::Chat => self.chat = true,
             Deed::Pause => self.pause = true,
@@ -116,6 +118,7 @@ impl Window {
             if !SDL_Init(SDL_INIT_VIDEO) {
                 return Err(error());
             }
+            crate::log::note(&screens());
             let mut flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
             if hidden {
                 flags |= SDL_WINDOW_HIDDEN;
@@ -160,6 +163,7 @@ impl Window {
 
     pub fn toggle_fullscreen(&mut self) {
         self.full = !self.full;
+        crate::log::note(if self.full { "Full screen" } else { "In a window" });
         unsafe { SDL_SetWindowFullscreen(self.raw, self.full) };
     }
 
@@ -373,16 +377,53 @@ impl Drop for Window {
     }
 }
 
-pub fn picture() -> Result<std::path::PathBuf, String> {
-    let folder = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("screenshots");
-    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+pub fn date() -> (String, String) {
     let mut now = SDL_DateTime::default();
     unsafe {
         let mut ticks = 0;
         SDL_GetCurrentTime(&mut ticks);
         SDL_TimeToDateTime(ticks, &mut now, true);
     }
-    let name = format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", now.year, now.month, now.day, now.hour, now.minute, now.second);
+    let away = now.utc_offset.abs() / 60;
+    let zone = format!("UTC{}{}:{:02}", if now.utc_offset < 0 { '-' } else { '+' }, away / 60, away % 60);
+    (format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", now.year, now.month, now.day, now.hour, now.minute, now.second), zone)
+}
+
+pub fn machine() -> String {
+    let (memory, mut percent) = (unsafe { SDL_GetSystemRAM() }, 0);
+    let power = match unsafe { SDL_GetPowerInfo(std::ptr::null_mut(), &mut percent) } {
+        SDL_POWERSTATE_ON_BATTERY => format!("on battery, {percent}%"),
+        SDL_POWERSTATE_NO_BATTERY => "no battery".into(),
+        SDL_POWERSTATE_CHARGING | SDL_POWERSTATE_CHARGED => "plugged in".into(),
+        _ => "power unknown".into(),
+    };
+    format!("{memory} MB memory, {power}")
+}
+
+fn screens() -> String {
+    let mut text = String::new();
+    unsafe {
+        let driver = SDL_GetCurrentVideoDriver();
+        if !driver.is_null() {
+            text += &format!("Screens through {}", CStr::from_ptr(driver).to_string_lossy());
+        }
+        let mut count = 0;
+        let screens = SDL_GetDisplays(&mut count);
+        for n in 0..if screens.is_null() { 0 } else { count } {
+            let id = *screens.add(n as usize);
+            if let Some(mode) = SDL_GetCurrentDisplayMode(id).as_ref() {
+                text += &format!(", {}x{} at {:.0} Hz scaled {:.0}%", mode.w, mode.h, mode.refresh_rate, SDL_GetDisplayContentScale(id) * 100.0);
+            }
+        }
+        SDL_free(screens.cast());
+    }
+    text
+}
+
+pub fn picture() -> Result<std::path::PathBuf, String> {
+    let folder = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("screenshots");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let name = date().0;
     let paths = (1..100).map(|n| folder.join(if n == 1 { format!("{name}.png") } else { format!("{name} {n}.png") }));
     paths.into_iter().find(|p| !p.exists()).ok_or_else(|| "too many at once".into())
 }

@@ -11,6 +11,7 @@ RingVarying vertex_main(uint id : SV_VulkanVertexID, uint index : SV_VulkanInsta
     float radius = 0.0;
     RingVarying o;
     o.shape = float2(0.14, 0.95);
+    o.sort = 0.0;
     if (index == g.unit_count)
     {
         if (g.marker_age < 1.0)
@@ -19,10 +20,13 @@ RingVarying vertex_main(uint id : SV_VulkanVertexID, uint index : SV_VulkanInsta
     }
     else if (index > g.unit_count)
     {
-        uint n = (index - g.unit_count - 1) * 3;
+        uint n = (index - g.unit_count - 1) * 4;
         centre = float2(g.chosen[n], g.chosen[n + 1]);
         radius = g.chosen[n + 2];
-        o.shape.x = 0.3 / max(radius, 1.0);
+        o.sort = floor(g.chosen[n + 3]);
+        o.shape.x = (o.sort > 0.0 ? 0.35 : 0.3) / max(radius, 1.0);
+        if (o.sort > 0.0)
+            o.shape.y = frac(g.chosen[n + 3]);
     }
     else
     {
@@ -31,6 +35,7 @@ RingVarying vertex_main(uint id : SV_VulkanVertexID, uint index : SV_VulkanInsta
         radius = (i.kind & 3) == 2 ? ((i.kind & 4) != 0 ? 3.6 : 1.75) : 0.0;
     }
     o.at = at * 1.15;
+    o.world = centre + o.at * radius;
     o.clip = mul(g.view_projection, float4(centre.x + o.at.x * radius, 0.05, centre.y + o.at.y * radius, 1.0));
     return o;
 }

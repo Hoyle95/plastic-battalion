@@ -1,4 +1,5 @@
 mod base;
+mod battle;
 mod brick;
 mod font;
 mod mesher;
@@ -60,9 +61,9 @@ fn save(path: &str, data: &[u8]) {
     write(&Path::new("assets").join(path), data);
 }
 
-const ARMY: [&str; 7] = ["rifleman", "charger", "grenadier", "bazooka", "gunner", "sniper", "mortar"];
+const ARMY: [&str; 9] = ["rifleman", "charger", "grenadier", "bazooka", "gunner", "sniper", "mortar", "radio", "medic"];
 
-const POSTS: [(&str, f32, [usize; 3]); 22] = [
+const POSTS: [(&str, f32, [usize; 3]); 49] = [
     ("tower", 0.036, [16000, 6000, 2000]),
     ("tower_roof", 0.036, [26000, 9000, 3000]),
     ("tower_gun", 0.036, [30000, 10000, 3200]),
@@ -80,19 +81,47 @@ const POSTS: [(&str, f32, [usize; 3]); 22] = [
     ("depot", 0.036, [40000, 12000, 3200]),
     ("garage", 0.045, [44000, 13000, 3600]),
     ("annex", 0.036, [26000, 8000, 2400]),
+    ("barracks_top", 0.032, [22000, 6500, 2000]),
+    ("annex_top", 0.032, [20000, 6000, 1900]),
     ("flag", 0.03, [5000, 1600, 500]),
     ("shard", 0.022, [1600, 600, 200]),
     ("bomb", 0.018, [2400, 800, 240]),
     ("grenade", 0.016, [2400, 800, 240]),
     ("rocket", 0.018, [2400, 800, 240]),
+    ("car", 0.022, [30000, 8000, 2400]),
+    ("car_gun", 0.016, [12000, 3600, 1100]),
+    ("fixer", 0.022, [36000, 9500, 2700]),
+    ("fixer_arm", 0.02, [9000, 2800, 900]),
+    ("fixer_reach", 0.018, [4000, 1300, 420]),
+    ("fixer_tool", 0.014, [9000, 2800, 900]),
+    ("bunker", 0.04, [36000, 11000, 3000]),
+    ("copter", 0.022, [34000, 9000, 2600]),
+    ("rotor", 0.02, [5000, 1600, 500]),
+    ("tail_rotor", 0.012, [2400, 800, 260]),
+    ("windup", 0.026, [22000, 6500, 2000]),
+    ("windup_foot", 0.02, [5000, 1600, 500]),
+    ("windup_key", 0.02, [5000, 1600, 500]),
+    ("flak", 0.034, [40000, 12000, 3200]),
+    ("flak_gun", 0.022, [18000, 5200, 1600]),
+    ("plane", 0.064, [30000, 9000, 2600]),
+    ("prop", 0.024, [3000, 1000, 320]),
+    ("chute", 0.036, [24000, 8000, 2600]),
+    ("cap", 0.011, [5600, 1500, 320]),
+    ("peg", 0.014, [4400, 1300, 320]),
+    ("button", 0.0095, [4400, 1200, 240]),
+    ("die", 0.011, [4400, 1200, 260]),
+    ("straw", 0.01, [3600, 1000, 200]),
+    ("dino", 0.075, [24000, 7000, 2200]),
+    ("bucket", 0.07, [28000, 8500, 2600]),
 ];
 
-const FLAT: [&str; 4] = ["quarters", "barracks", "depot", "garage"];
+const FLAT: [&str; 7] = ["quarters", "annex_top", "barracks_top", "barracks", "depot", "garage", "bunker"];
 
 fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
     let start = Instant::now();
     let model = solid::Figure::load(&format!("{folder}/{name}.obj")).solid(None, None);
     let raw = mesher::surface_nets(&model, cell);
+    let mut open = vec![mesher::loose(&raw)];
     let mut lods: Vec<_> = mesher::simplify(&model, &raw, &targets[..2]).iter().map(|l| mesher::finish(&model, l, cell * 0.35, 0.9)).collect();
     let mut rough = vec![(targets[2], 2.4), (targets[2] / 3, 4.2)];
     if lods[1].1.len() / 3 > targets[1] * 11 / 10 {
@@ -102,6 +131,7 @@ fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
     for (target, coarse) in rough {
         let bold = mesher::Bold { model: &model, grow: cell * coarse * 0.45 };
         let raw = mesher::surface_nets(&bold, cell * coarse);
+        open.push(mesher::loose(&raw));
         lods.push(mesher::finish(&bold, &mesher::simplify(&bold, &raw, &[target])[0], cell * coarse, 0.9));
     }
     if FLAT.contains(&name) {
@@ -109,7 +139,10 @@ fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
     }
     let (center, extent) = mesher::frame_of(&model);
     save(&format!("meshes/{name}.mesh"), &order::write(center, extent, &lods));
-    println!("{name}: {:?} in {:.1?}", lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>(), start.elapsed());
+    if let Some(p) = open.iter().flatten().next() {
+        println!("{name} has an open edge at {:.2} {:.2} {:.2}", p.x, p.y, p.z);
+    }
+    println!("{name}: loose edges {:?}, {:?} in {:.1?}", open.iter().map(Vec::len).collect::<Vec<_>>(), lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>(), start.elapsed());
 }
 
 const SHARES: [(&str, f32, f32); 5] = [("body", 0.011, 0.52), ("head", 0.008, 0.2), ("right", 0.0075, 0.06), ("left", 0.0075, 0.06), ("weapon", 0.0085, 0.16)];
@@ -174,18 +207,35 @@ fn shatter(name: &str, folder: &str) {
     }
 }
 
+const TABLE: usize = 12;
+
+fn kept(name: &str) -> Vec<f32> {
+    let old: Vec<f32> = std::fs::read("assets/poses.bin").unwrap_or_default().as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let table = old.first().map_or(0, |v| *v as usize * 4);
+    let starts: Vec<usize> = old.iter().take(table).map(|v| *v as usize * 4).filter(|v| *v > 0).collect();
+    let which = ARMY.iter().position(|n| *n == name).unwrap();
+    if which >= starts.len() {
+        stop(&format!("no model or old poses for {name}"));
+    }
+    println!("{name}: poses kept");
+    old[starts[which]..starts.get(which + 1).copied().unwrap_or(old.len())].to_vec()
+}
+
 fn drill(folder: &str) {
     let rigs: Vec<Vec<f32>> = std::thread::scope(|s| {
-        let jobs: Vec<_> = ARMY.map(|name| s.spawn(move || rig::Rig::new(name, &solid::Figure::load(&format!("{folder}/{name}.obj"))).pack())).into_iter().collect();
+        let jobs: Vec<_> = ARMY.map(|name| s.spawn(move || {
+            let model = format!("{folder}/{name}.obj");
+            if Path::new(&model).is_file() { rig::Rig::new(name, &solid::Figure::load(&model)).pack() } else { kept(name) }
+        })).into_iter().collect();
         jobs.into_iter().map(|j| j.join().unwrap()).collect()
     });
     let mut out = Vec::new();
-    let mut at = 2;
+    let mut at = TABLE / 4;
     for r in &rigs {
         out.push(at as f32);
         at += r.len() / 4;
     }
-    out.push(0.0);
+    out.resize(TABLE, 0.0);
     out.extend(rigs.iter().flatten());
     save("poses.bin", &out.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
     println!("poses: {} KB", out.len() * 4 / 1024);
@@ -273,7 +323,7 @@ fn shaders() {
     println!("{} shaders", stages.len());
 }
 
-const JOBS: [&str; 10] = ["shaders", "font", "pixels", "sounds", "hose", "room", "soldier", "pieces", "base", "bricks"];
+const JOBS: [&str; 11] = ["shaders", "font", "pixels", "sounds", "battle", "hose", "room", "soldier", "pieces", "base", "bricks"];
 
 fn main() {
     let wanted: Vec<String> = std::env::args().skip(1).collect();
@@ -337,6 +387,13 @@ fn main() {
         }
         save("sounds/march.tape", &music::bake());
         println!("sounds");
+    }
+    if want("battle") {
+        save("sounds/battle.tape", &battle::bake());
+        for (name, make) in music::more() {
+            save(&format!("sounds/{name}.tape"), &make());
+        }
+        println!("battle");
     }
     if want("hose") {
         pipe();
