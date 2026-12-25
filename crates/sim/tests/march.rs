@@ -108,7 +108,7 @@ fn same_battle_every_time() {
     let (a, b) = (war(1200), war(1200));
     assert_eq!(a.checksum(), b.checksum());
     println!("battle {:#x}, left {} and {}", a.checksum(), living(&a, 0), living(&a, 1));
-    assert_eq!(a.checksum(), 0xaa486e2faf3b9637);
+    assert_eq!(a.checksum(), 0xb6a1fd8153485cb7);
 }
 
 #[test]

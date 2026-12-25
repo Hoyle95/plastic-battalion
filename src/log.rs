@@ -240,6 +240,9 @@ pub fn start(folder: Option<PathBuf>, spare: impl Fn() -> Option<PathBuf>, versi
     *LOG.lock().unwrap() = Some(Log { file, started: Instant::now(), size: 0, last: String::new(), private: private() });
     note(&format!("Plastic Battalion {version}, started {date}, clock {zone}"));
     note("This file has no names, folders, chat or network addresses in it");
+    if cfg!(feature = "official") {
+        note("Official build, one copy at a time");
+    }
     note(&system());
     note(&format!("Processor {}, {} threads, {}", processor(), std::thread::available_parallelism().map_or(0, |n| n.get()), crate::window::machine()));
     if broke.is_some() {

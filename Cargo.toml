@@ -8,6 +8,9 @@ edition = "2024"
 license = "GPL-3.0-only"
 publish = false
 
+[features]
+official = []
+
 [dependencies]
 ash = { version = "0.38.0", default-features = false, features = ["std"] }
 kit = { path = "crates/kit" }

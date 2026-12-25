@@ -150,6 +150,15 @@ impl Window {
         }
     }
 
+    pub fn show(&self) {
+        unsafe {
+            if (SDL_GetWindowFlags(self.raw) & SDL_WINDOW_MINIMIZED).0 != 0 {
+                SDL_RestoreWindow(self.raw);
+            }
+            SDL_RaiseWindow(self.raw);
+        }
+    }
+
     pub fn pixels(&self) -> (u32, u32) {
         let (mut w, mut h) = (0, 0);
         unsafe {
