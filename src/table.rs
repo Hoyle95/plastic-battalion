@@ -207,8 +207,7 @@ impl Table {
 
     pub fn join_team(&mut self, n: usize, team: u8) {
         if self.seats[n].team != team && (team as usize) < TEAMS.len() {
-            self.seats[n].team = team;
-            self.unready();
+            (self.seats[n].team, self.seats[n].ready) = (team, false);
         }
     }
 
@@ -224,6 +223,7 @@ impl Table {
             Ask::Name(name) => self.rename(place, &name),
             _ if place >= ARMIES => {}
             Ask::Watch => _ = self.watch(place),
+            Ask::Color(_) | Ask::Team(_) if self.seats[place].ready => {}
             Ask::Color(color) => self.paint(place, color),
             Ask::Team(team) => self.join_team(place, team),
             Ask::Ready(ready) => self.seats[place].ready = ready,
@@ -313,11 +313,12 @@ mod tests {
         table.sit(1, 1);
         assert!(table.opposed() && !table.agreed());
         table.ask(1, Ask::Ready(true));
-        table.ask(1, Ask::Color(0));
-        table.ask(1, Ask::Team(0));
-        assert!(table.agreed(), "nothing changed");
         table.ask(1, Ask::Color(7));
-        assert!(!table.agreed());
+        table.ask(1, Ask::Team(4));
+        assert!(table.agreed() && (table.seats[1].color, table.seats[1].team) == (1, 0), "ready means settled");
+        table.ask(1, Ask::Ready(false));
+        table.ask(1, Ask::Color(7));
+        assert_eq!(table.seats[1].color, 7);
         table.ask(1, Ask::Ready(true));
         table.paint(0, 5);
         assert!(table.agreed(), "someone else's colour");
@@ -325,6 +326,7 @@ mod tests {
         assert!(!table.agreed());
         table.ask(1, Ask::Ready(true));
         assert_eq!(table.start().team, [0, 1, 2, 3]);
+        table.ask(1, Ask::Ready(false));
         table.ask(1, Ask::Team(26));
         table.ask(1, Ask::Team(27));
         assert!(table.seats[1].team == 26 && table.opposed() && !table.agreed());
@@ -336,6 +338,32 @@ mod tests {
         table.seat(2, 3);
         assert!(!table.agreed() && table.opposed());
         assert_eq!(table.start().ai, [Skill::Person, Skill::Person, Skill::Hard, Skill::Empty]);
+    }
+
+    #[test]
+    fn a_new_colour_or_team_only_unreadies_its_player() {
+        let mut table = Table::new("");
+        for n in 1..=3 {
+            table.seat(n, FRIEND);
+            table.welcome(n as u8, "Sam");
+            table.sit(n as u8, n);
+        }
+        let ready = |t: &Table| [1, 2, 3].map(|n| t.seats[n].ready);
+        (1..=3).for_each(|n| table.ask(n, Ask::Ready(true)));
+        table.join_team(0, 5);
+        table.paint(0, 8);
+        table.join_team(1, 0);
+        assert_eq!(ready(&table), [true; 3]);
+        table.join_team(1, 5);
+        assert_eq!(ready(&table), [false, true, true]);
+        table.paint(3, 9);
+        assert_eq!(ready(&table), [false, true, false]);
+        table.ask(1, Ask::Team(6));
+        table.ask(2, Ask::Team(6));
+        assert_eq!((ready(&table), table.seats[1].team, table.seats[2].team), ([false, true, false], 6, 0));
+        (1..=3).for_each(|n| table.ask(n, Ask::Ready(true)));
+        table.limit(900, 200);
+        assert_eq!(ready(&table), [false; 3]);
     }
 
     #[test]

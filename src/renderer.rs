@@ -8,6 +8,8 @@ use crate::panel::{MAX_QUADS, Screen};
 use ui::Quad;
 use ash::vk::{self, Format, ImageLayout as Layout, ImageUsageFlags as Usage};
 use kit::math::{Mat4, Vec3, vec3};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const RINGS: usize = 64;
 const FRAMES: usize = 2;
@@ -18,6 +20,8 @@ const BUCKETS: usize = FIGURES * LEVELS * 2;
 const LISTS: u64 = 16384;
 const SHADOW_SIZE: u32 = 2048;
 const FAMILIES: usize = 5;
+const MAKERS: usize = 8;
+const STACK: usize = 8 << 20;
 const STEP: f32 = 1.2;
 const WOOD_SIZE: u32 = 2048;
 const WOOD_LEVELS: u32 = 12;
@@ -165,6 +169,69 @@ struct Swapchain {
     done: Vec<vk::Semaphore>,
 }
 
+struct Chain {
+    raw: vk::SwapchainKHR,
+    asked: (u32, u32),
+    extent: vk::Extent2D,
+}
+
+fn chain(gpu: &Gpu, vsync: bool, (width, height): (u32, u32), old: vk::SwapchainKHR) -> Result<Option<Chain>> {
+    log::note(&format!("Picture size {width}x{height}"));
+    unsafe {
+        let caps = gpu.surfaces.get_physical_device_surface_capabilities(gpu.physical, gpu.surface).map_err(vk_error)?;
+        let modes = gpu.surfaces.get_physical_device_surface_present_modes(gpu.physical, gpu.surface).map_err(vk_error)?;
+        let fast = [vk::PresentModeKHR::IMMEDIATE, vk::PresentModeKHR::MAILBOX].into_iter().find(|m| modes.contains(m));
+        let mode = if vsync { vk::PresentModeKHR::FIFO } else { fast.unwrap_or(vk::PresentModeKHR::FIFO) };
+        log::note(&format!("Showing pictures in way {}, choices {:?}", mode.as_raw(), modes.iter().map(|m| m.as_raw()).collect::<Vec<_>>()));
+        let extent = if caps.current_extent.width != u32::MAX { caps.current_extent } else {
+            vk::Extent2D {
+                width: width.clamp(caps.min_image_extent.width, caps.max_image_extent.width),
+                height: height.clamp(caps.min_image_extent.height, caps.max_image_extent.height),
+            }
+        };
+        if extent.width == 0 || extent.height == 0 {
+            return Ok(None);
+        }
+        let most = if caps.max_image_count == 0 { u32::MAX } else { caps.max_image_count };
+        let format = screen_format(gpu)?;
+        let info = vk::SwapchainCreateInfoKHR::default()
+            .surface(gpu.surface)
+            .min_image_count((caps.min_image_count + 1).max(3).min(most))
+            .image_format(format.format)
+            .image_color_space(format.color_space)
+            .image_extent(extent)
+            .image_array_layers(1)
+            .image_usage(Usage::COLOR_ATTACHMENT | (caps.supported_usage_flags & Usage::TRANSFER_SRC))
+            .pre_transform(caps.current_transform)
+            .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
+            .present_mode(mode)
+            .clipped(true)
+            .old_swapchain(old);
+        let raw = gpu.swapchains.create_swapchain(&info, None).map_err(vk_error)?;
+        Ok(Some(Chain { raw, asked: (width, height), extent }))
+    }
+}
+
+fn models() -> (Vec<u8>, Vec<Mesh>) {
+    let mut data: Vec<u8> = Vec::new();
+    let mut meshes = Vec::new();
+    for file in MESHES {
+        let mesh = kit::mesh::read(file);
+        let mut lods = Vec::new();
+        for lod in &mesh.lods {
+            let vertices = data.len() as u64;
+            data.extend(lod.vertices);
+            let index_offset = data.len() as u64;
+            data.extend(lod.indices);
+            data.resize(data.len().next_multiple_of(4), 0);
+            lods.push(Lod { vertices, index_offset, index_count: lod.index_count });
+        }
+        meshes.push(Mesh { center: mesh.center, extent: mesh.extent, lods });
+    }
+    data.resize(data.len().next_multiple_of(16), 0);
+    (data, meshes)
+}
+
 pub struct Stats {
     pub passes: [f32; 7],
     pub gpu: f32,
@@ -189,6 +256,7 @@ pub struct Renderer {
     pipelines: Pipelines,
     targets: Option<Targets>,
     swapchain: Option<Swapchain>,
+    early: Option<Chain>,
     vsync: bool,
     pub quality: u32,
     samples: vk::SampleCountFlags,
@@ -299,12 +367,39 @@ fn raster(gpu: &Gpu, layout: vk::PipelineLayout, name: &str, r: &Raster) -> Resu
     }
 }
 
-fn families(gpu: &Gpu, layout: vk::PipelineLayout, name: &str, r: &Raster) -> Result<[vk::Pipeline; FAMILIES]> {
-    let mut made = [vk::Pipeline::null(); FAMILIES];
-    for (family, slot) in made.iter_mut().enumerate() {
-        *slot = raster(gpu, layout, name, &Raster { family: family as u32, ..*r })?;
+enum Recipe<'a> {
+    Raster(Raster<'a>),
+    Compute(&'a [u8]),
+}
+
+fn families<'a>(name: &'a str, r: &Raster<'a>) -> [(&'a str, Recipe<'a>); FAMILIES] {
+    std::array::from_fn(|n| (name, Recipe::Raster(Raster { family: n as u32, ..*r })))
+}
+
+fn make(gpu: &Gpu, layout: vk::PipelineLayout, recipes: &[(&str, Recipe)]) -> Result<Vec<vk::Pipeline>> {
+    let made: Vec<OnceLock<Result<vk::Pipeline>>> = recipes.iter().map(|_| OnceLock::new()).collect();
+    let next = AtomicUsize::new(0);
+    let work = || {
+        while let Some((n, (name, recipe))) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|n| Some((n, recipes.get(n)?))) {
+            let _ = made[n].set(match recipe {
+                Recipe::Raster(r) => raster(gpu, layout, name, r),
+                Recipe::Compute(code) => compute(gpu, layout, name, code),
+            });
+        }
+    };
+    let makers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAKERS);
+    std::thread::scope(|s| {
+        for n in 1..makers {
+            let _ = std::thread::Builder::new().name(format!("shaders {n}")).stack_size(STACK).spawn_scoped(s, work);
+        }
+        work();
+    });
+    let made: Vec<_> = made.into_iter().map(|m| m.into_inner().unwrap_or(Err("A shader could not be made".into()))).collect();
+    if let Some(trouble) = made.iter().find_map(|m| m.as_ref().err().cloned()) {
+        made.into_iter().flatten().for_each(|p| unsafe { gpu.device.destroy_pipeline(p, None) });
+        return Err(trouble);
     }
-    Ok(made)
+    made.into_iter().collect()
 }
 
 fn family(figure: usize) -> usize {
@@ -378,23 +473,43 @@ impl Pipelines {
         let spark = Raster { vertex: spirv!("spark_vs"), fragment: Some(spirv!("spark_fs")), ..ring };
         let last = Raster { fragment: Some(spirv!("final_fs")), color: Some(screen), depth: None, samples: vk::SampleCountFlags::TYPE_1, ..sky };
         let ui = Raster { vertex: spirv!("ui_vs"), fragment: Some(spirv!("ui_fs")), blend: true, ..last };
+        let mut recipes = Vec::new();
+        recipes.extend(families("scene", &scene));
+        recipes.extend(families("shadow", &shadow));
+        recipes.extend(families("depth", &depth));
+        recipes.extend([("sky", sky), ("ring", ring), ("spark", spark), ("last", last), ("ui", ui)].map(|(name, r)| (name, Recipe::Raster(r))));
+        recipes.extend([
+            ("cull", spirv!("cull") as &[u8]),
+            ("wood", spirv!("wood")),
+            ("ao", spirv!("ao")),
+            ("ao_blur", spirv!("ao_blur")),
+            ("halve", spirv!("halve")),
+            ("bloom_down", spirv!("bloom_down")),
+            ("bloom_up", spirv!("bloom_up")),
+        ].map(|(name, code)| (name, Recipe::Compute(code))));
+        let made = make(gpu, layout, &recipes).inspect_err(|_| unsafe { gpu.device.destroy_pipeline_layout(layout, None) })?;
+        let one = |name: &str| made[recipes.iter().position(|r| r.0 == name).unwrap()];
+        let five = |name: &str| {
+            let first = recipes.iter().position(|r| r.0 == name).unwrap();
+            std::array::from_fn(|n| made[first + n])
+        };
         Ok(Pipelines {
             layout,
-            cull: compute(gpu, layout, "cull", spirv!("cull"))?,
-            shadow: families(gpu, layout, "shadow", &shadow)?,
-            depth: families(gpu, layout, "depth", &depth)?,
-            scene: families(gpu, layout, "scene", &scene)?,
-            sky: raster(gpu, layout, "sky", &sky)?,
-            ring: raster(gpu, layout, "ring", &ring)?,
-            spark: raster(gpu, layout, "spark", &spark)?,
-            last: raster(gpu, layout, "last", &last)?,
-            ui: raster(gpu, layout, "ui", &ui)?,
-            wood: compute(gpu, layout, "wood", spirv!("wood"))?,
-            ao: compute(gpu, layout, "ao", spirv!("ao"))?,
-            ao_blur: compute(gpu, layout, "ao_blur", spirv!("ao_blur"))?,
-            halve: compute(gpu, layout, "halve", spirv!("halve"))?,
-            bloom_down: compute(gpu, layout, "bloom_down", spirv!("bloom_down"))?,
-            bloom_up: compute(gpu, layout, "bloom_up", spirv!("bloom_up"))?,
+            cull: one("cull"),
+            shadow: five("shadow"),
+            depth: five("depth"),
+            scene: five("scene"),
+            sky: one("sky"),
+            ring: one("ring"),
+            spark: one("spark"),
+            last: one("last"),
+            ui: one("ui"),
+            wood: one("wood"),
+            ao: one("ao"),
+            ao_blur: one("ao_blur"),
+            halve: one("halve"),
+            bloom_down: one("bloom_down"),
+            bloom_up: one("bloom_up"),
         })
     }
 
@@ -416,7 +531,7 @@ fn target(width: u32, height: u32, format: Format, usage: Usage, samples: vk::Sa
 }
 
 impl Renderer {
-    pub fn new(gpu: Gpu, font: &ui::font::Font, vsync: bool, quality: u32) -> Result<Renderer> {
+    pub fn new(gpu: Gpu, font: &ui::font::Font, vsync: bool, quality: u32, size: Option<(u32, u32)>) -> Result<Renderer> {
         unsafe {
             let mut fixed = Arena::default();
             let one = vk::SampleCountFlags::TYPE_1;
@@ -518,7 +633,16 @@ impl Renderer {
             let letters = gpu.image(&mut fixed, &target(font.size[0], font.size[1], Format::R8_UNORM, sampled, one))?;
 
             let samples = fineness(&gpu, quality);
-            let pipelines = Pipelines::new(&gpu, set_layout, screen_format(&gpu)?.format, samples)?;
+            let format = screen_format(&gpu)?.format;
+            let (pipelines, read, early) = std::thread::scope(|s| {
+                let pipelines = s.spawn(|| Pipelines::new(&gpu, set_layout, format, samples));
+                let read = s.spawn(models);
+                let early = size.map_or(Ok(None), |size| chain(&gpu, vsync, size, vk::SwapchainKHR::null()));
+                (pipelines.join(), read.join(), early)
+            });
+            let pipelines = pipelines.unwrap_or(Err("The shaders could not be made".into()))?;
+            let (mut data, mut meshes) = read.map_err(|_| "The models could not be read")?;
+            let early = early?;
             let ready = Layout::SHADER_READ_ONLY_OPTIMAL;
             write_slot(&gpu, set, 0, slot::SHADOW, shadow.view, ready);
             write_slot(&gpu, set, 0, slot::FONT, letters.view, ready);
@@ -530,22 +654,6 @@ impl Renderer {
                 write_slot(&gpu, set, 2, slot::WOOD_COLOR + i as u32, level, Layout::GENERAL);
             }
 
-            let mut data: Vec<u8> = Vec::new();
-            let mut meshes = Vec::new();
-            for file in MESHES {
-                let mesh = kit::mesh::read(file);
-                let mut lods = Vec::new();
-                for lod in &mesh.lods {
-                    let vertices = data.len() as u64;
-                    data.extend(lod.vertices);
-                    let index_offset = data.len() as u64;
-                    data.extend(lod.indices);
-                    data.resize(data.len().next_multiple_of(4), 0);
-                    lods.push(Lod { vertices, index_offset, index_count: lod.index_count });
-                }
-                meshes.push(Mesh { center: mesh.center, extent: mesh.extent, lods });
-            }
-            data.resize(data.len().next_multiple_of(16), 0);
             let poses_at = data.len() as u64;
             data.extend(include_bytes!("../assets/poses.bin"));
             let geometry_size = data.len() as u64;
@@ -632,6 +740,7 @@ impl Renderer {
                 pipelines,
                 targets: None,
                 swapchain: None,
+                early,
                 vsync,
                 quality,
                 samples,
@@ -708,50 +817,38 @@ impl Renderer {
     pub fn set_vsync(&mut self, on: bool) {
         self.vsync = on;
         self.stale = true;
+        if let Some(chain) = self.early.take() {
+            unsafe { self.gpu.swapchains.destroy_swapchain(chain.raw, None) };
+        }
     }
 
     fn resize(&mut self, width: u32, height: u32) -> Result<bool> {
-        log::note(&format!("Picture size {width}x{height}"));
         unsafe {
             let gpu = &self.gpu;
             gpu.device.device_wait_idle().map_err(vk_error)?;
-            let caps = gpu.surfaces.get_physical_device_surface_capabilities(gpu.physical, gpu.surface).map_err(vk_error)?;
-            let modes = gpu.surfaces.get_physical_device_surface_present_modes(gpu.physical, gpu.surface).map_err(vk_error)?;
-            let fast = [vk::PresentModeKHR::IMMEDIATE, vk::PresentModeKHR::MAILBOX].into_iter().find(|m| modes.contains(m));
-            let mode = if self.vsync { vk::PresentModeKHR::FIFO } else { fast.unwrap_or(vk::PresentModeKHR::FIFO) };
-            log::note(&format!("Showing pictures in way {}, choices {:?}", mode.as_raw(), modes.iter().map(|m| m.as_raw()).collect::<Vec<_>>()));
-            let extent = if caps.current_extent.width != u32::MAX { caps.current_extent } else {
-                vk::Extent2D {
-                    width: width.clamp(caps.min_image_extent.width, caps.max_image_extent.width),
-                    height: height.clamp(caps.min_image_extent.height, caps.max_image_extent.height),
+            let format = screen_format(gpu)?;
+            let mut early = self.early.take();
+            if let Some(c) = early.take_if(|c| c.asked != (width, height)) {
+                gpu.swapchains.destroy_swapchain(c.raw, None);
+            }
+            let made = match early {
+                Some(chain) => chain,
+                None => {
+                    let old = self.swapchain.as_ref().map_or(vk::SwapchainKHR::null(), |s| s.raw);
+                    let made = chain(gpu, self.vsync, (width, height), old);
+                    if let Ok(None) = made {
+                        return Ok(false);
+                    }
+                    if let Some(old) = self.swapchain.take() {
+                        drop_swapchain(gpu, &old);
+                    }
+                    self.targets = None;
+                    self.sized.free(gpu);
+                    let Some(made) = made? else { return Ok(false) };
+                    made
                 }
             };
-            if extent.width == 0 || extent.height == 0 {
-                return Ok(false);
-            }
-            let most = if caps.max_image_count == 0 { u32::MAX } else { caps.max_image_count };
-            let format = screen_format(gpu)?;
-            let old = self.swapchain.take();
-            let info = vk::SwapchainCreateInfoKHR::default()
-                .surface(gpu.surface)
-                .min_image_count((caps.min_image_count + 1).max(3).min(most))
-                .image_format(format.format)
-                .image_color_space(format.color_space)
-                .image_extent(extent)
-                .image_array_layers(1)
-                .image_usage(Usage::COLOR_ATTACHMENT | (caps.supported_usage_flags & Usage::TRANSFER_SRC))
-                .pre_transform(caps.current_transform)
-                .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
-                .present_mode(mode)
-                .clipped(true)
-                .old_swapchain(old.as_ref().map_or(vk::SwapchainKHR::null(), |s| s.raw));
-            let made = gpu.swapchains.create_swapchain(&info, None);
-            if let Some(old) = old {
-                drop_swapchain(gpu, &old);
-            }
-            self.targets = None;
-            self.sized.free(gpu);
-            let raw = made.map_err(vk_error)?;
+            let (raw, extent) = (made.raw, made.extent);
             let chain = self.swapchain.insert(Swapchain { raw, images: Vec::new(), done: Vec::new() });
             for image in gpu.swapchains.get_swapchain_images(raw).map_err(vk_error)? {
                 let mut image = Image { raw: image, view: vk::ImageView::null(), aspect: vk::ImageAspectFlags::COLOR };
@@ -1249,6 +1346,9 @@ impl Drop for Renderer {
             self.sized.free(&self.gpu);
             if let Some(chain) = self.swapchain.take() {
                 drop_swapchain(&self.gpu, &chain);
+            }
+            if let Some(chain) = self.early.take() {
+                self.gpu.swapchains.destroy_swapchain(chain.raw, None);
             }
             for f in &self.frames {
                 d.destroy_command_pool(f.pool, None);

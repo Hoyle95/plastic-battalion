@@ -17,6 +17,7 @@ mod log;
 mod menu;
 mod mods;
 mod net;
+mod only;
 mod pace;
 mod panel;
 mod png;
@@ -215,7 +216,7 @@ fn drift(seconds: f32) -> Pose {
 fn rescue(window: &window::Window, font: &ui::font::Font, vsync: bool, quality: u32) -> Result<renderer::Renderer, String> {
     let mut trouble = String::new();
     for _ in 0..10 {
-        match gpu::Gpu::new(window, false).and_then(|gpu| renderer::Renderer::new(gpu, font, vsync, quality)) {
+        match gpu::Gpu::new(window, false).and_then(|gpu| renderer::Renderer::new(gpu, font, vsync, quality, None)) {
             Ok(renderer) => return Ok(renderer),
             Err(e) => trouble = e,
         }
@@ -271,7 +272,7 @@ impl Watch {
     }
 }
 
-fn run() -> Result<(), String> {
+fn run(only: only::Only) -> Result<(), String> {
     let o = options();
     let started = Instant::now();
     let folder = o.folder.as_ref().map(std::path::PathBuf::from);
@@ -279,16 +280,6 @@ fn run() -> Result<(), String> {
     log::hush(hushed);
     let broke = if !hushed || folder.is_some() { log::start(folder, keys::place, BUILD) } else { None };
     let mut window = window::Window::new(o.size.0, o.size.1, o.capture.is_some())?;
-    let gpu = gpu::Gpu::new(&window, o.validate)?;
-    let mut screen = panel::Screen::new()?;
-    let place = o.folder.as_ref().map(std::path::PathBuf::from).or_else(keys::place);
-    let kept = place.clone().filter(|_| o.capture.is_none() || o.folder.is_some());
-    let known = kept.as_ref().and_then(|p| mods::small(&p.join("settings.txt")).ok().flatten()).unwrap_or_default();
-    let wanted = o.graphics.as_deref().or_else(|| mods::setting(&known, "graphics"));
-    let quality = wanted.and_then(|w| LOOKS.iter().position(|l| l.eq_ignore_ascii_case(w))).map_or(if gpu.weak { 1 } else { 2 }, |n| n as u32);
-    let mut renderer = renderer::Renderer::new(gpu, screen.ui.font(), o.vsync, quality)?;
-    let loaded = started.elapsed().as_secs_f32() * 1000.0;
-    log::note("Graphics ready");
     let scenes = [scene::Scene::tabletop(), scene::Scene::corners()];
     let direct = o.crowd > 0 || o.skip > 0 || o.benchmark || o.bench.is_some() || o.capture.is_some() || o.pose.is_some() || !o.play.is_empty();
     let mut menu = Menu::new(o.menu.unwrap_or(!direct || o.host.is_some() || o.join.is_some()));
@@ -300,7 +291,22 @@ fn run() -> Result<(), String> {
     game.start.ai[0] = if o.both { Skill::Normal } else { Skill::Person };
     let first = if menu.open() { Setup::backdrop(battle::SEED) } else { game };
     let mut scene = first.stage(&scenes);
-    let mut battle = Battle::new(first, scene, 0, None);
+    let (gpu, screen, battle) = std::thread::scope(|s| {
+        let screen = s.spawn(panel::Screen::new);
+        let battle = s.spawn(|| Battle::new(first, scene, 0, None));
+        (gpu::Gpu::new(&window, o.validate), screen.join(), battle.join())
+    });
+    let gpu = gpu?;
+    let mut screen = screen.unwrap_or(Err("The menus could not be made".into()))?;
+    let mut battle = battle.map_err(|_| "The battle could not be made")?;
+    let place = o.folder.as_ref().map(std::path::PathBuf::from).or_else(keys::place);
+    let kept = place.clone().filter(|_| o.capture.is_none() || o.folder.is_some());
+    let known = kept.as_ref().and_then(|p| mods::small(&p.join("settings.txt")).ok().flatten()).unwrap_or_default();
+    let wanted = o.graphics.as_deref().or_else(|| mods::setting(&known, "graphics"));
+    let quality = wanted.and_then(|w| LOOKS.iter().position(|l| l.eq_ignore_ascii_case(w))).map_or(if gpu.weak { 1 } else { 2 }, |n| n as u32);
+    let mut renderer = renderer::Renderer::new(gpu, screen.ui.font(), o.vsync, quality, Some(window.pixels()))?;
+    let loaded = started.elapsed().as_secs_f32() * 1000.0;
+    log::note("Graphics ready");
     battle.skip(o.skip);
     let mut benchmark: Option<(Benchmark, bool)> = None;
     let (mut keys, mut problems) = Keys::load(o.keys.as_ref().map(std::path::PathBuf::from).or_else(|| place.as_ref().map(|p| p.join("keys.txt"))));
@@ -408,6 +414,10 @@ fn run() -> Result<(), String> {
                 let _ = renderer.draw(size, scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), None);
             }
         });
+        if only.called() {
+            log::note("Opened again: brought to the front");
+            window.show();
+        }
         if let Some(at) = input.press.map(|p| p.0).or(input.release).or(input.mouse) {
             pointer = Some(at);
         }
@@ -1132,7 +1142,12 @@ fn run() -> Result<(), String> {
 }
 
 fn main() {
-    if let Err(message) = run() {
+    let only = match only::claim() {
+        only::Claim::Mine(only) => only,
+        only::Claim::Shown => return,
+        only::Claim::Stuck => return window::alert("Plastic Battalion is already open, but it isn't answering.\n\nClose it first, then open it again."),
+    };
+    if let Err(message) = run(only) {
         eprintln!("{message}");
         log::note(&format!("STOPPED: {message}"));
         log::alert(&message);

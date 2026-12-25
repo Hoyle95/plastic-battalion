@@ -393,9 +393,10 @@ impl Menu {
             return teaming.map(|_| Choice::Ask(Ask::Team(pick(TEAMS.len()) as u8)));
         }
         let own = !self.watching() && pick(ARMIES) == self.side;
+        let ready = own && self.table.seats[self.side].ready;
         match name {
-            "lobby:color" if own => self.picking = Some(self.side),
-            "lobby:teams" if own => self.teaming = Some(self.side).filter(|_| teaming.is_none()),
+            "lobby:color" if own && !ready => self.picking = Some(self.side),
+            "lobby:teams" if own && !ready => self.teaming = Some(self.side).filter(|_| teaming.is_none()),
             "lobby:move" if own => self.moving = self.table.id(self.side).filter(|_| moving.is_none()),
             _ => {}
         }
@@ -631,7 +632,7 @@ impl Menu {
                 _ => "Not ready",
             }));
             put("set", format_args!("{}", yes(person && !boss && seat.ready)));
-            put("used", format_args!("{}", yes(host || you)));
+            put("used", format_args!("{}", yes(host || you && !seat.ready)));
             put("team", format_args!("{}", TEAMS[seat.team as usize]));
             put("team.state", format_args!("{}", if self.teaming == Some(n) { "on" } else { "" }));
         }
@@ -791,13 +792,13 @@ impl Menu {
         let open = table.seats.iter().any(|s| s.who == FRIEND && !s.joined);
         values.set("seats.say", format_args!("{}", match (host, table.opposed()) {
             (false, _) if self.watching() => "You are watching. The host can put you in a player's place",
-            (false, _) if own => "You are ready. The host starts the battle when everyone is",
+            (false, _) if own => "You are ready. To change your colour or team, press Ready again first",
             (false, _) => "Choose your colour and team, then press Ready",
             _ if moving.is_some() => "Now choose where to move them",
             _ if self.shared && waiting > 0 && open => "Press the arrows beside someone who is watching, then choose their place",
             _ if self.shared && table.people() == 1 => "People who join start by watching, and you move them to an open place",
             (_, true) if self.watching() => if self.shared { "You are watching this battle. Press the arrows beside your name to take a place" } else { "You are watching this battle. Press Move here to take an open place" },
-            (_, true) if self.shared => "Open places can stay empty. A change to the battle means everyone has to be ready again",
+            (_, true) if self.shared => "Open places can stay empty. If you change someone's colour or team, they have to press Ready again",
             (_, true) => "Click a colour to change it. Open places stay empty. AI plays by the same rules as you",
             _ if (0..ARMIES).filter(|n| table.plays(*n)).count() < 2 => "A battle needs two armies. Set an open place to AI, or move someone into it",
             _ => "Everyone is on one team. Change someone's team to start",
@@ -1056,6 +1057,20 @@ mod tests {
             }
             assert_eq!(click(&mut menu, &mut screen, action), Some(Choice::Ask(ask)));
         }
+        menu.table.seats[2].ready = true;
+        show(&menu, &mut screen);
+        for y in (0..900).step_by(6) {
+            for x in (0..1600).step_by(8) {
+                if let Hit::Action(name) = screen.ui.hit([x as f32, y as f32]) {
+                    assert!(!name.starts_with("lobby:color") && !name.starts_with("lobby:team"), "{name}");
+                }
+            }
+        }
+        for action in ["lobby:color", "lobby:teams"] {
+            assert_eq!(menu.guest_pick(action, |_| 2), None);
+            assert!(menu.picking.is_none() && menu.teaming.is_none(), "{action}");
+        }
+        menu.table.seats[2].ready = false;
         assert_eq!(click(&mut menu, &mut screen, "lobby:color 2"), None);
         assert_eq!(click(&mut menu, &mut screen, "lobby:paint 5"), Some(Choice::Ask(Ask::Color(5))));
         click(&mut menu, &mut screen, "lobby:move 2");

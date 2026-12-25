@@ -213,7 +213,7 @@ impl Kind {
             Kind::Sniper => 60,
             Kind::Mortar => 90,
             Kind::Tank => 220,
-            Kind::Car => 130,
+            Kind::Car => 160,
             Kind::Fixer => 110,
             Kind::Copter => 300,
             Kind::Windup => 120,
@@ -1620,7 +1620,8 @@ impl World {
             self.command(&Order { army, units, act: Act::Duty { what: 1 } });
         }
         self.covet(army, &others);
-        let fleet = (level.trucks.0 + (self.tick as usize / 1200 / level.trucks.1).min(level.trucks.2)).min(self.base.board.most / 3);
+        let late = (self.tick as usize / 1200).saturating_sub(12) / 3;
+        let fleet = (level.trucks.0 + (self.tick as usize / 1200 / level.trucks.1).min(level.trucks.2) + late.min(level.trucks.2)).min(self.base.board.most / 3);
         let barracks = mine(Make::Barracks);
         let mut saving = 0;
         for (n, _) in sites.iter().enumerate().filter(|(_, s)| s.army == army && s.needy()) {

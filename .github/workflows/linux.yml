@@ -48,7 +48,7 @@ jobs:
       - name: Test
         run: cargo test --release --workspace --no-fail-fast
       - name: Build
-        run: cargo build --release
+        run: cargo build --release --features official
       - name: Pack
         run: |
           mkdir plastic-battalion

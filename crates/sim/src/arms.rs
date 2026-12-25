@@ -55,7 +55,7 @@ impl Kind {
 
     pub(crate) fn arms(self) -> Arms {
         let blast = |reach: i64, edge, wreck, flight, stray| Some(Blast { reach: reach * CM / 2, edge, wreck, flight, stray });
-        let rifle = Arms { range: 32 * CM, least: 0, reload: [26, 18], harm: [25, 26], odds: 72, good: [100, 40, 100, 30], blast: None };
+        let rifle = Arms { range: 32 * CM, least: 0, reload: [26, 18], harm: [25, 26], odds: 72, good: [100, 40, 100, 18], blast: None };
         match self {
             Kind::Soldier | Kind::Truck | Kind::Fixer | Kind::Medic => rifle,
             Kind::Radio => Arms { reload: [30, 20], ..rifle },
@@ -63,7 +63,7 @@ impl Kind {
             Kind::Sniper => Arms { range: 58 * CM, reload: [74, 16], harm: [160, 40], odds: 130, good: [100, 0, 0, 0], ..rifle },
             Kind::Car => Arms { range: 34 * CM, reload: [5, 2], harm: [24, 14], odds: 76, good: [100, 40, 35, 60], ..rifle },
             Kind::Copter => Arms { range: 36 * CM, reload: [6, 3], harm: [26, 14], odds: 82, good: [100, 90, 60, 60], ..rifle },
-            Kind::Grenadier => Arms { range: 24 * CM, reload: [74, 24], harm: [115, 0], good: [100, 45, 100, 0], blast: blast(12, 25, 140, [9, 3000], 9), ..rifle },
+            Kind::Grenadier => Arms { range: 26 * CM, reload: [60, 24], harm: [115, 0], good: [100, 45, 100, 0], blast: blast(13, 25, 140, [9, 3000], 9), ..rifle },
             Kind::Bazooka => Arms { range: 38 * CM, reload: [100, 24], harm: [150, 0], good: [40, 230, 100, 130], blast: blast(8, 60, 420, [2, 4 * CM], 16), ..rifle },
             Kind::Mortar => Arms { range: 66 * CM, least: 14 * CM, reload: [120, 30], harm: [130, 0], good: [70, 50, 100, 0], blast: blast(14, 25, 520, [26, 3 * CM], 14), ..rifle },
             Kind::Tank => Arms { range: 42 * CM, reload: [64, 16], harm: [150, 0], good: [70, 100, 100, 0], blast: blast(6, 40, 460, [1, 7 * CM], 18), ..rifle },
