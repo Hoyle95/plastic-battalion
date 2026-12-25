@@ -87,7 +87,7 @@ fn real(p: [i32; 2]) -> Vec3 {
 }
 
 fn wall(site: &Site, from: Vec3, inward: f32) -> Vec3 {
-    let (at, half) = (real(site.at), real(site.make.plan().half));
+    let (at, half) = (real(site.at), real(site.half()));
     let reach = vec3((half.x - inward).max(0.0), 0.0, (half.z - inward).max(0.0));
     at + vec3((from.x - at.x).clamp(-reach.x, reach.x), 0.0, (from.z - at.z).clamp(-reach.z, reach.z))
 }

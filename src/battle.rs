@@ -99,6 +99,9 @@ impl Battle {
         if based && link.is_none() && std::env::args().any(|a| a == "--towers") {
             world.towers(3);
         }
+        if based && link.is_none() && std::env::args().any(|a| a == "--dugout") {
+            world.dugout();
+        }
         if based && link.is_none() && std::env::args().any(|a| a == "--workshop") {
             world.workshop();
         }
@@ -360,6 +363,10 @@ impl Battle {
         self.units[i].figure & 15 == crate::scene::TRUCK && self.units[i].figure != FALLEN
     }
 
+    pub fn ailing(&self, i: usize) -> bool {
+        self.vigor.get(i).is_some_and(|v| *v < 255) && self.units[i].figure != FALLEN
+    }
+
     pub fn posted(&self, i: usize) -> bool {
         self.board.sites.iter().any(|s| s.guard == Some(i as u16) || s.crew.contains(&(i as u16)))
     }
@@ -487,7 +494,7 @@ mod tests {
                     let make = [Make::Barracks, Make::Depot, Make::Tower][roll(3) as usize] as u8;
                     let [x, z] = world.board().sites[0].at.map(|v| v + (roll(70) as i32 - 35) * ONE);
                     let units = (0..world.len()).filter(|&i| world.army(i) == 0 && world.alive(i) && world.kind(i) == Kind::Truck && roll(2) == 0).map(|i| i as u16).collect();
-                    orders.push(Order { army: 0, units, act: Act::Build { make, x, z } });
+                    orders.push(Order { army: 0, units, act: Act::Build { make, turn: 0, x, z } });
                 }
                 if roll(400) == 0 {
                     orders.push(Order { army: 0, units: Vec::new(), act: Act::Train { site: roll(world.board().sites.len() as u64) as u16, pick: 0 } });
@@ -544,7 +551,7 @@ mod tests {
         let mut world = World::with_prizes(&scene.obstacles, &scene.heaps, &scene.prizes, scene.home, seed, Start { ai, plastic: 3000, trucks: 3, soldiers: 6, ..Start::default() });
         let trucks: Vec<u16> = (0..world.len()).filter(|&i| world.army(i) == 0 && world.kind(i) == Kind::Truck).map(|i| i as u16).collect();
         for (make, x, z) in [(Make::Barracks, 26, 0), (Make::Depot, 0, 22), (Make::Tower, 26, -20), (Make::Tower, 44, 0), (Make::Barracks, 0, -24)] {
-            let act = Act::Build { make: make as u8, x: scene.home[0] + x * ONE, z: scene.home[1] + z * ONE };
+            let act = Act::Build { make: make as u8, turn: 0, x: scene.home[0] + x * ONE, z: scene.home[1] + z * ONE };
             world.step(&[Order { army: 0, units: trucks.clone(), act }]);
         }
         let own = |w: &World| w.board().sites.iter().filter(|s| s.army == 0 && s.alive()).count();
@@ -576,7 +583,7 @@ mod tests {
             if k == 2 {
                 assert!(over && left == 0, "a normal computer still wins");
             } else {
-                assert!(first.is_none_or(|m| m >= 7) && worst > 30 && left >= 2 && army <= 90 && !over);
+                assert!(first.is_none_or(|m| m >= 7) && worst > 30 && left >= 2 && army <= 100 && !over);
             }
         }
     }

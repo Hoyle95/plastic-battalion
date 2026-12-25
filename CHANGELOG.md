@@ -10,7 +10,11 @@ What changed in each version of Plastic Battalion, newest first.
 - **Armoured car:** fast, fires on the move, and good against soldiers and helicopters.
 - **Repair truck:** welds your team's vehicles with its long arm, for a little plastic. It runs from enemies, but uses the arm on a soldier who comes too close, or on whatever you tell it to attack.
 - **Medic:** heals hurt soldiers nearby, for free, but has no weapon.
-- **Bunker:** put up to four soldiers inside to fire from cover.
+- **Bunker:** put up to six riflemen inside to fire from cover. A sign above it shows how many are in, such as 2/6, and their rifles stick out when they shoot.
+- **Turn a building before you place it** with R.
+- **Aim a tower or bunker:** click it, then right click an enemy. The soldiers inside turn and shoot at that one while it is in range.
+- **Send a medic or repair truck to one unit:** choose them, then right click whoever is hurt.
+- **What you right click flashes** when your units are going to enter it, build it, repair it or heal it.
 - **Helicopter:** flies over everything and hunts tanks. Bazookas, machine gunners, armoured cars and anti-air guns bring it down.
 - **Wind-up bomb:** walks up to a building and goes off.
 - **Radio man:** calls paratroops or a bombing run, and listens for enemies hidden in the fog.
@@ -31,6 +35,8 @@ What changed in each version of Plastic Battalion, newest first.
 - **Buildings can stand side by side,** as long as they don't touch each other or anything on the table. A unit that gets shut in squeezes out.
 - **Clearer strengths and weaknesses.** Snipers fire less often, machine gunners are easier to break, armoured cars do less to helicopters, bazookas are better against vehicles and worse against soldiers, and mortars and tanks do more to buildings.
 - **Soldiers look after themselves better.** If someone out of reach shoots them, idle soldiers go after them, then come back. Mortars, snipers, medics and radio men step back from enemies who get too close. Units finish off weak enemies first, and snipers pick the most valuable soldier.
+- Trucks stand closer to what they build or repair.
+- Towers and bunkers no longer have a gathering flag, as they don't make anything.
 - The hard computer trains what beats the units it has seen.
 - **Battles take much less of the processor.** Working out routes and sight takes less than half the time.
 - **The barracks can be upgraded.** A new one makes riflemen and grenadiers. Upgrade it for the rest.
@@ -51,6 +57,9 @@ What changed in each version of Plastic Battalion, newest first.
 
 - A full truck could stop just short of the headquarters or a depot and wait there.
 - Choosing Quit when a battle was over left you with no menu.
+- A truck could push against a building next to the depot for ever. It now goes round to a side it can reach.
+- Soldiers sent into a tower or bunker from behind could stop at its back wall. They now walk round to the ladder or door, and squeeze past parked trucks.
+- Sandbags on towers and bunkers no longer float, boxes no longer stick out of the sandbags at the upgraded barracks, and round bricks have lost their dark streaks.
 
 ## 0.9.0-pre-alpha (2026-12-24)
 

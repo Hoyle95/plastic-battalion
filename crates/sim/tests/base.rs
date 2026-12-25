@@ -30,7 +30,7 @@ fn crew(units: &[u16], act: Act) -> Order {
 }
 
 fn barracks() -> Act {
-    Act::Build { make: Make::Barracks as u8, x: -96 * ONE, z: 34 * ONE }
+    Act::Build { make: Make::Barracks as u8, turn: 0, x: -96 * ONE, z: 34 * ONE }
 }
 
 fn until_ready(world: &mut World, site: usize) -> u32 {
@@ -146,7 +146,7 @@ fn a_half_built_site_can_be_melted() {
 #[test]
 fn one_crew_builds_several_things() {
     let mut world = begin([false; 2]);
-    let tower = |z: i32| crew(&TRUCKS, Act::Build { make: Make::Tower as u8, x: -96 * ONE, z: z * ONE });
+    let tower = |z: i32| crew(&TRUCKS, Act::Build { make: Make::Tower as u8, turn: 0, x: -96 * ONE, z: z * ONE });
     world.step(&[tower(20), tower(34), tower(48)]);
     assert_eq!(world.board().sites.len(), 5);
     for n in 2..5 {
@@ -157,7 +157,7 @@ fn one_crew_builds_several_things() {
 #[test]
 fn placed_buildings_are_built_in_turn_by_themselves() {
     let mut world = begin([false; 2]);
-    let tower = |z: i32| give(Act::Build { make: Make::Tower as u8, x: -96 * ONE, z: z * ONE });
+    let tower = |z: i32| give(Act::Build { make: Make::Tower as u8, turn: 0, x: -96 * ONE, z: z * ONE });
     world.step(&[tower(20), tower(34), tower(48)]);
     assert_eq!(world.board().sites.len(), 5);
     let mut done = Vec::new();
@@ -229,7 +229,7 @@ fn trucks_keep_to_their_job() {
 #[test]
 fn builders_without_plastic_fetch_their_own() {
     let mut world = World::with_bases(&scenery(), &piles(), HOME, 5, Start { plastic: 240, ..computers([false; 2]) });
-    let tower = |x: i32, z: i32| crew(&TRUCKS, Act::Build { make: Make::Tower as u8, x: x * ONE, z: z * ONE });
+    let tower = |x: i32, z: i32| crew(&TRUCKS, Act::Build { make: Make::Tower as u8, turn: 0, x: x * ONE, z: z * ONE });
     world.step(&[tower(-96, 20), tower(-96, 34), tower(-96, 48), tower(-84, 34)]);
     assert_eq!(world.board().sites.len(), 6);
     let mut straight = false;
@@ -251,7 +251,7 @@ fn builders_without_plastic_fetch_their_own() {
 #[test]
 fn bad_orders_do_nothing() {
     let mut world = begin([false; 2]);
-    let build = |make, x, z| crew(&TRUCKS, Act::Build { make, x, z });
+    let build = |make, x, z| crew(&TRUCKS, Act::Build { make, turn: 0, x, z });
     world.step(&[
         build(1, 100 * ONE, 0),
         build(1, HOME[0], HOME[1]),
@@ -262,7 +262,7 @@ fn bad_orders_do_nothing() {
         crew(&TRUCKS, Act::Duty { what: 200 }),
         give(Act::Upgrade { site: 0 }),
         give(Act::Upgrade { site: 1 }),
-        give(Act::Build { make: Make::Garage as u8, x: -96 * ONE, z: 34 * ONE }),
+        give(Act::Build { make: Make::Garage as u8, turn: 0, x: -96 * ONE, z: 34 * ONE }),
         crew(&TRUCKS, Act::Work { site: 0 }),
         crew(&TRUCKS, Act::Work { site: 1 }),
         crew(&TRUCKS, Act::Work { site: 99 }),
@@ -273,7 +273,7 @@ fn bad_orders_do_nothing() {
         give(Act::Rally { site: 0, x: i32::MIN, z: i32::MAX }),
         give(Act::Rally { site: 1, x: 0, z: 0 }),
         Order { army: 0, units: vec![0, 12, 13, 60000], act: Act::Gather { pile: 999 } },
-        Order { army: 7, units: vec![1], act: Act::Build { make: 1, x: 0, z: 0 } },
+        Order { army: 7, units: vec![1], act: Act::Build { make: 1, turn: 0, x: 0, z: 0 } },
         Order { army: 0, units: vec![1, 2], act: Act::March { x: i32::MIN, z: i32::MAX } },
     ]);
     assert_eq!(world.board().sites.len(), 2);
@@ -314,13 +314,13 @@ fn same_match_every_time() {
     let (a, b) = (play(6000), play(6000));
     println!("match {:#x}, {:?}", a.checksum(), a.board().count);
     assert_eq!(a.checksum(), b.checksum());
-    assert_eq!(a.checksum(), 0x120305d933aeb0b2);
+    assert_eq!(a.checksum(), 0x05bd83bb5426f22c);
 }
 
 #[test]
 fn soldiers_step_out_of_a_new_building() {
     let mut world = begin([false; 2]);
-    world.step(&[crew(&TRUCKS, Act::Build { make: Make::Barracks as u8, x: -98 * ONE, z: 34 * ONE })]);
+    world.step(&[crew(&TRUCKS, Act::Build { make: Make::Barracks as u8, turn: 0, x: -98 * ONE, z: 34 * ONE })]);
     assert_eq!(world.board().sites.len(), 3);
     for _ in 0..200 {
         world.step(&[]);
@@ -486,7 +486,7 @@ fn worth(kinds: [Kind; 2]) {
 #[test]
 fn the_second_tier_brings_tanks() {
     let mut world = begin([false; 2]);
-    let garage = Act::Build { make: Make::Garage as u8, x: HOME[0] + 22 * ONE, z: HOME[1] + 22 * ONE };
+    let garage = Act::Build { make: Make::Garage as u8, turn: 0, x: HOME[0] + 22 * ONE, z: HOME[1] + 22 * ONE };
     world.step(&[give(Act::Upgrade { site: 0 }), crew(&TRUCKS, garage)]);
     assert!(!world.board().sites[0].rising && world.board().sites.len() == 2);
     world.step(&[crew(&TRUCKS, barracks())]);
@@ -510,7 +510,7 @@ fn the_second_tier_brings_tanks() {
     }
     for (x, z) in [(22, 22), (-22, 0), (0, 24), (0, -24), (22, -22), (44, 0), (-22, 24)] {
         if world.board().sites.len() < 4 {
-            world.step(&[crew(&TRUCKS, Act::Build { make: Make::Garage as u8, x: HOME[0] + x * ONE, z: HOME[1] + z * ONE })]);
+            world.step(&[crew(&TRUCKS, Act::Build { make: Make::Garage as u8, turn: 0, x: HOME[0] + x * ONE, z: HOME[1] + z * ONE })]);
         }
     }
     assert_eq!(world.board().sites.len(), 4);
@@ -725,7 +725,7 @@ fn builders_repair_before_they_build() {
     }
     let site = world.board().sites[2];
     assert!(site.health <= health && site.queue == queue + 1 && world.board().count[0] <= count, "nobody was told to repair it");
-    world.step(&[crew(&TRUCKS[1..], Act::Halt), crew(&TRUCKS[..1], Act::Duty { what: 1 }), give(Act::Build { make: Make::Tower as u8, x: -130 * ONE, z: 60 * ONE })]);
+    world.step(&[crew(&TRUCKS[1..], Act::Halt), crew(&TRUCKS[..1], Act::Duty { what: 1 }), give(Act::Build { make: Make::Tower as u8, turn: 0, x: -130 * ONE, z: 60 * ONE })]);
     let worth = |w: &World| w.board().plastic[0] + w.board().hoses.iter().filter(|h| TRUCKS.contains(&h.unit)).map(|h| h.load).sum::<i32>();
     let (full, mut spent) = (worth(&world), 0);
     while world.board().sites[2].hurt() {
@@ -815,7 +815,7 @@ fn meet(foes: usize, kind: Kind) -> (World, usize) {
     world.gift(5000);
     world.step(&[]);
     if kind == Kind::Tank {
-        world.step(&[Order { army: 1, units: Vec::new(), act: Act::Build { make: Make::Garage as u8, x: 96 * ONE, z: -34 * ONE } }]);
+        world.step(&[Order { army: 1, units: Vec::new(), act: Act::Build { make: Make::Garage as u8, turn: 0, x: 96 * ONE, z: -34 * ONE } }]);
         until_ready(&mut world, 2);
         world.step(&[Order { army: 1, units: Vec::new(), act: Act::Train { site: 2, pick: 0 } }]);
         for _ in 0..Kind::Tank.ticks() + 40 {
@@ -1015,7 +1015,7 @@ fn pair() -> World {
     }
     let spot = (-140..0).step_by(4).flat_map(|x| (-80..80).step_by(4).map(move |z| (x, z)));
     for (x, z) in spot {
-        world.step(&[crew(&TRUCKS, Act::Build { make: Make::Barracks as u8, x: x * ONE, z: z * ONE })]);
+        world.step(&[crew(&TRUCKS, Act::Build { make: Make::Barracks as u8, turn: 0, x: x * ONE, z: z * ONE })]);
         if world.board().sites.len() > 3 {
             break;
         }
@@ -1059,7 +1059,7 @@ fn a_marked_barracks_hands_its_queue_over() {
 fn a_truck_sent_to_a_building_goes_back_to_its_job() {
     let mut world = begin([false; 2]);
     let duty = |w: &World| w.board().hoses.iter().find(|h| h.unit == TRUCKS[0]).unwrap().duty as u8;
-    world.step(&[give(Act::Build { make: Make::Barracks as u8, x: -96 * ONE, z: 34 * ONE }), crew(&TRUCKS, Act::Duty { what: 0 })]);
+    world.step(&[give(Act::Build { make: Make::Barracks as u8, turn: 0, x: -96 * ONE, z: 34 * ONE }), crew(&TRUCKS, Act::Duty { what: 0 })]);
     world.step(&[crew(&TRUCKS[..1], Act::Work { site: 2 })]);
     until_ready(&mut world, 2);
     assert_eq!(duty(&world), sim::Duty::Collect as u8);
@@ -1129,7 +1129,7 @@ fn a_truck_keeps_burning_a_building_or_a_hidden_soldier() {
     let theirs: Vec<u16> = (0..world.len()).filter(|&i| world.army(i) == 1).map(|i| i as u16).collect();
     let (men, trucks): (Vec<u16>, Vec<u16>) = theirs.into_iter().partition(|&u| world.kind(u as usize) == Kind::Soldier);
     let order = |units: &[u16], act: Act| Order { army: 1, units: units.to_vec(), act };
-    world.step(&[order(&trucks, Act::Build { make: Make::Tower as u8, x: 96 * ONE, z: -34 * ONE })]);
+    world.step(&[order(&trucks, Act::Build { make: Make::Tower as u8, turn: 0, x: 96 * ONE, z: -34 * ONE })]);
     until_ready(&mut world, 2);
     world.step(&[order(&trucks, Act::Upgrade { site: 2 })]);
     for _ in 0..4000 {
@@ -1175,6 +1175,42 @@ fn computers_go_for_the_prizes() {
 }
 
 #[test]
+fn a_building_can_face_four_ways() {
+    let mut doors = Vec::new();
+    for turn in 0..4u8 {
+        let mut world = begin([false; 2]);
+        world.gift(90000);
+        world.step(&[]);
+        let home = world.board().sites[0].at;
+        let at = [home[0] + 32 * ONE, home[1] - 4 * ONE];
+        world.step(&[crew(&TRUCKS, Act::Build { make: Make::Barracks as u8, turn, x: at[0], z: at[1] })]);
+        let n = world.board().sites.iter().position(|s| s.make == Make::Barracks).expect("nothing was placed");
+        until_ready(&mut world, n);
+        let site = world.board().sites[n];
+        let plan = site.make.plan().half;
+        assert_eq!(site.half(), if turn % 2 == 0 { plan } else { [plan[1], plan[0]] });
+        let door = site.door();
+        doors.push([(door[0] - at[0]).signum(), (door[1] - at[1]).signum()]);
+        assert_eq!((door[0] - at[0]).abs() + (door[1] - at[1]).abs(), plan[0] + 3 * ONE);
+        let had = world.len();
+        world.step(&[crew(&[], Act::Train { site: n as u16, pick: 0 })]);
+        for _ in 0..400 {
+            world.step(&[]);
+        }
+        let made = world.len() - 1;
+        assert!(made >= had, "nobody was made");
+        let p = world.positions()[made];
+        let ahead = (p[0] - at[0]) * doors[turn as usize][0] + (p[1] - at[1]) * doors[turn as usize][1];
+        assert!(ahead > plan[0], "they came out of the wrong side");
+    }
+    assert_eq!(doors, [[1, 0], [0, -1], [-1, 0], [0, 1]]);
+    let mut world = begin([false; 2]);
+    let home = world.board().sites[0].at;
+    world.step(&[crew(&TRUCKS, Act::Build { make: Make::Barracks as u8, turn: 4, x: home[0] + 32 * ONE, z: home[1] })]);
+    assert!(world.board().sites.iter().all(|s| s.make != Make::Barracks));
+}
+
+#[test]
 fn buildings_stand_side_by_side_and_nobody_is_shut_in() {
     let mut world = begin([false; 2]);
     world.gift(90000);
@@ -1183,7 +1219,7 @@ fn buildings_stand_side_by_side_and_nobody_is_shut_in() {
     let half = |m: Make| m.plan().half;
     let place = |world: &mut World, make: Make, x: i32, z: i32| {
         let had = world.board().sites.len();
-        world.step(&[crew(&TRUCKS, Act::Build { make: make as u8, x, z })]);
+        world.step(&[crew(&TRUCKS, Act::Build { make: make as u8, turn: 0, x, z })]);
         world.board().sites.len() > had
     };
     let x = home[0] + half(Make::Quarters)[0] + half(Make::Depot)[0];

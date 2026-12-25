@@ -16,6 +16,7 @@ const TRAIN: [&str; 8] = ["train", "train:grenadier", "train:bazooka", "train:gu
 const CALLS: [&str; 2] = ["radio:paratroops", "radio:bombs"];
 pub const MAX_QUADS: usize = 8192;
 const MOST_BARS: usize = 2500;
+const DIGITS: [u16; 11] = [0b111_101_101_101_111, 0b010_110_010_010_111, 0b111_001_111_100_111, 0b111_001_111_001_111, 0b101_101_111_001_001, 0b111_100_111_001_111, 0b111_100_111_101_111, 0b111_001_001_010_010, 0b111_101_111_101_111, 0b111_101_111_001_111, 0b001_001_010_100_100];
 pub const LAYOUT: &str = include_str!("../assets/ui/screen.html");
 pub const STYLE: &str = include_str!("../assets/ui/screen.css");
 const PICTURES: [(&str, &[u8]); 4] = [("icons.png", ICONS), ("actions.png", ACTIONS), ("pixel.png", LETTERS), ("corners.png", CORNERS)];
@@ -129,7 +130,8 @@ impl Screen {
             let plan = site.make.plan();
             let picked = command.picked_sites().contains(&(n as u16));
             let building = site.built < plan.ticks;
-            if !picked && !building && site.health >= site.most() && site.queue == 0 && !site.rising {
+            let seats = site.make == Make::Bunker && site.ready() && (battle.watching || site.army == battle.side);
+            if !picked && !building && !seats && site.health >= site.most() && site.queue == 0 && !site.rising {
                 continue;
             }
             let at = site.at.map(|v| v as f32 / ONE as f32);
@@ -152,10 +154,24 @@ impl Screen {
             } else if site.queue > 0 && (battle.watching || site.army == battle.side) {
                 bar(1.0, site.progress as f32 / site.line[0].ticks() as f32, plastic);
             }
+            if seats {
+                let dot = (3.0 * s).round().max(1.0);
+                let rows = if site.rising || site.queue > 0 { 2.0 } else { 1.0 };
+                let signs = [site.crewed().min(9), 10, sim::CREW];
+                let (across, down) = (dot * 11.0, dot * 5.0);
+                let corner = [(p[0] * size.0 as f32 - across * 0.5).round(), low[1] - rows * (tall + rim * 2.0) - down + tall - dot];
+                self.under.push(Quad::fill([corner[0] - dot * 2.0, corner[1] - dot], [across + dot * 4.0, down + dot * 2.0], 0.0, dark));
+                for (n, sign) in signs.into_iter().enumerate() {
+                    for k in (0..15).filter(|k| DIGITS[sign] >> (14 - k) & 1 == 1) {
+                        let at = [corner[0] + (n * 4 + k % 3) as f32 * dot, corner[1] + (k / 3) as f32 * dot];
+                        self.under.push(Quad::fill(at, [dot; 2], 0.0, if site.crewed() == 0 { plastic } else { white }));
+                    }
+                }
+            }
             if site.hurt() && !site.doomed && (battle.watching || site.army == battle.side) {
                 let dot = (3.0 * s).round().max(1.0);
                 let rows = if site.rising || site.queue > 0 { 2.0 } else { 1.0 };
-                let corner = [(p[0] * size.0 as f32 - dot * 6.0).round(), low[1] - rows * (tall + rim * 2.0) - dot * 12.0];
+                let corner = [(p[0] * size.0 as f32 - dot * 6.0).round(), low[1] - rows * (tall + rim * 2.0) - dot * if seats { 19.0 } else { 12.0 }];
                 for (y, line) in WRENCH.iter().enumerate() {
                     let mut from = 0;
                     for run in line.as_bytes().chunk_by(|a, b| a == b) {
@@ -231,7 +247,7 @@ impl Screen {
             dot(p.at.map(|v| v as f32 / ONE as f32), [if p.scrap { 1.4 } else { 4.0 }; 2], [r, g, b, if p.scrap { a * 0.5 } else { a }]);
         }
         for site in battle.board.sites.iter().filter(|s| s.alive()) {
-            dot(site.at.map(|v| v as f32 / ONE as f32), site.make.plan().half.map(|v| v as f32 / ONE as f32), colors[site.army as usize]);
+            dot(site.at.map(|v| v as f32 / ONE as f32), site.half().map(|v| v as f32 / ONE as f32), colors[site.army as usize]);
         }
         for u in battle.units.iter().filter(|u| u.figure != FALLEN) {
             dot(u.to, [1.4; 2], colors[(u.army & 127) as usize]);
@@ -321,6 +337,7 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     let many = picked.len();
     match site.filter(|s| s.make.top() > 1 && s.ready()) {
         _ if many > 1 => values.set("site.name", format_args!("{many} x {name}")),
+        None if site.is_some_and(|s| s.make == Make::Bunker && s.ready()) => values.set("site.name", format_args!("{name} {} / {}", site.map_or(0, |s| s.crewed()), sim::CREW)),
         Some(s) => values.set("site.name", format_args!("{name} {}", s.level)),
         None => values.set("site.name", format_args!("{name}")),
     }
@@ -328,7 +345,7 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     values.set("site.most", format_args!("{most}"));
     values.set("site.part", format_args!("{}", health as i64 * 100 / most.max(1) as i64));
     values.set("site.state", format_args!("{}", if (health as i64) * 100 > most as i64 * 35 { "" } else { "low" }));
-    say(values, battle, command);
+    say(values, battle, command, keys);
 
     let trucks = battle.picked().iter().filter(|&&u| battle.truck(u as usize)).count();
     let fighters = Command::fighters(battle);
@@ -403,7 +420,7 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
                 put(CALLS[n], keys.first(Deed::Call(n)), name, [name; 2], format_args!("{detail}"), able, on);
             }
             if site.crewed() > 0 {
-                put("tower:leave", keys.first(Deed::Out), "Everyone out", ["rifleman", "leave"], format_args!("{} inside", site.crewed()), true, false);
+                put("tower:leave", keys.first(Deed::Out), "Everyone out", ["rifleman", "leave"], format_args!("{} / {} riflemen", site.crewed(), sim::CREW), true, false);
             } else if guard.is_some() {
                 let kind = site.who;
                 let sure = command.sure(battle);
@@ -470,7 +487,7 @@ fn stopped(site: &Site, trucks: usize, battle: &Battle, crew: usize) -> String {
     format!("{stop}. {}", if battle.besieged(site) { "Enemies are too close to repair it".to_string() } else { work("repairing") })
 }
 
-fn say(values: &mut Values, battle: &Battle, command: &Command) {
+fn say(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys) {
     if battle.watching {
         values.set("message.state", format_args!(""));
         return values.set("message", format_args!("Move the camera to look around, or click the map"));
@@ -498,7 +515,11 @@ fn say(values: &mut Values, battle: &Battle, command: &Command) {
         };
     }
     if let Some(make) = command.placing() {
-        return values.set("message", format_args!("Click near your base to place the {}. Esc to stop", make.plan().name));
+        let name = make.plan().name;
+        return match keys.first(Deed::Rotate) {
+            "" => values.set("message", format_args!("Click near your base to place the {name}. Esc to stop")),
+            key => values.set("message", format_args!("Click near your base to place the {name}. {key} to rotate, Esc to stop")),
+        };
     }
     if let Some(site) = command.site(battle).filter(|_| command.sure(battle)) {
         values.set("message.state", format_args!("warn"));
@@ -529,8 +550,9 @@ fn say(values: &mut Values, battle: &Battle, command: &Command) {
             Make::Barracks => "Right click the table to choose where soldiers gather",
             Make::Depot => "Trucks bring plastic here",
             Make::Garage => "Right click the table to choose where vehicles gather",
-            Make::Bunker if site.crewed() == 0 => "Empty. Choose up to four soldiers, then right click it",
-            Make::Bunker => "Safe inside until the bunker falls",
+            Make::Bunker if site.crewed() == 0 => "Empty, room for 6. Choose riflemen, then right click it",
+            Make::Bunker if site.room() == 0 => "Full: 6 of 6 riflemen inside. Right click an enemy to aim at it",
+            Make::Bunker => return values.set("message", format_args!("{} of {} riflemen inside, room for {} more. Right click an enemy to aim at it", site.crewed(), sim::CREW, site.room())),
             Make::Flak => "Shoots at helicopters and planes by itself",
             Make::Tower if site.guard.is_none() => "Empty. Choose a soldier, then right click it",
             Make::Tower if site.leaving => "The soldier is climbing down",

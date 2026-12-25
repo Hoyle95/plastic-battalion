@@ -45,6 +45,16 @@ impl World {
         }
     }
 
+    pub(crate) fn focus(&mut self, army: u8, n: usize, target: u16) {
+        let Some(target) = self.mark(army, target) else { return };
+        let site = &self.base.board.sites[n];
+        for u in site.guard.into_iter().chain(site.crew).filter(|u| *u != ALONE) {
+            if self.harms(u as usize, target) {
+                self.prey[u as usize] = target;
+            }
+        }
+    }
+
     pub(crate) fn reaches(&self, i: usize, target: u16) -> bool {
         let here = self.position[i];
         let Some(p) = self.aimed(&self.position, here, target) else { return false };
@@ -64,6 +74,11 @@ impl World {
         }
         for i in 0..self.prey.len() {
             if self.prey[i] == ALONE || !self.alive[i] {
+                continue;
+            }
+            if self.inside(i).is_some() {
+                let kept = self.mark(self.army_of[i], self.prey[i]);
+                self.prey[i] = kept.unwrap_or(ALONE);
                 continue;
             }
             let lost = self.prey[i];

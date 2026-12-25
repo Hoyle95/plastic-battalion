@@ -35,7 +35,7 @@ fn turn_out(out: &mut Vec<u8>, turn: &Turn) {
             Act::Halt => (0, 0, 0, 0),
             Act::March { x, z } => (1, x, z, 0),
             Act::Hunt { x, z } => (2, x, z, 0),
-            Act::Build { make, x, z } => (3, x, z, make as u16),
+            Act::Build { make, turn, x, z } => (3, x, z, make as u16 | (turn as u16) << 8),
             Act::Train { site, pick } => (4, pick as i32, 0, site),
             Act::Cancel { site } => (5, 0, 0, site),
             Act::Rally { site, x, z } => (6, x, z, site),
@@ -47,6 +47,8 @@ fn turn_out(out: &mut Vec<u8>, turn: &Turn) {
             Act::Burn { target } => (12, 0, 0, target),
             Act::Enter { site } => (13, 0, 0, site),
             Act::Out { site } => (14, 0, 0, site),
+            Act::Aid { unit } => (17, 0, 0, unit),
+            Act::Aim { site, target } => (18, target as i32, 0, site),
             Act::Strike { target } => (15, 0, 0, target),
             Act::Call { what, x, z } => (16, x, z, what as u16),
         };
@@ -109,7 +111,7 @@ fn turn_in(r: &mut Reader, army: u8) -> Option<Turn> {
             0 => Act::Halt,
             1 => Act::March { x, z },
             2 => Act::Hunt { x, z },
-            3 => Act::Build { make: u8::try_from(what).ok()?, x, z },
+            3 => Act::Build { make: what as u8, turn: (what >> 8) as u8, x, z },
             4 => Act::Train { site: what, pick: u8::try_from(x).ok()? },
             5 => Act::Cancel { site: what },
             6 => Act::Rally { site: what, x, z },
@@ -120,6 +122,8 @@ fn turn_in(r: &mut Reader, army: u8) -> Option<Turn> {
             12 => Act::Burn { target: what },
             13 => Act::Enter { site: what },
             14 => Act::Out { site: what },
+            17 => Act::Aid { unit: what },
+            18 => Act::Aim { site: what, target: u16::try_from(x).ok()? },
             15 => Act::Strike { target: what },
             16 => Act::Call { what: u8::try_from(what).ok()?, x, z },
             _ => return None,
@@ -387,7 +391,7 @@ pub mod tests {
         let orders = vec![
             Order { army: 1, units: vec![1, 2, 700], act: Act::March { x: -5000, z: 77 } },
             Order { army: 1, units: vec![], act: Act::Halt },
-            Order { army: 1, units: vec![], act: Act::Build { make: 2, x: -9, z: 8 } },
+            Order { army: 1, units: vec![], act: Act::Build { make: 2, turn: 3, x: -9, z: 8 } },
             Order { army: 1, units: vec![], act: Act::Train { site: 4, pick: 2 } },
             Order { army: 1, units: vec![], act: Act::Upgrade { site: 3 } },
             Order { army: 1, units: vec![5], act: Act::Duty { what: 2 } },
@@ -398,6 +402,8 @@ pub mod tests {
             Order { army: 1, units: vec![4], act: Act::Burn { target: 9 | sim::SITE } },
             Order { army: 1, units: vec![2, 6], act: Act::Enter { site: 7 } },
             Order { army: 1, units: vec![], act: Act::Out { site: 7 } },
+            Order { army: 1, units: vec![3], act: Act::Aid { unit: 900 } },
+            Order { army: 1, units: vec![], act: Act::Aim { site: 7, target: sim::SITE | 3 } },
             Order { army: 1, units: vec![2, 6], act: Act::Strike { target: 3 | sim::SITE } },
         ];
         Turn { tick: 9, check: Some((6, 0xDEAD_BEEF_0123)), orders }
@@ -418,7 +424,7 @@ pub mod tests {
     fn turns_survive_the_trip() {
         let data = body(&sample());
         let turn = turn(&data).unwrap();
-        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 14));
+        assert_eq!((turn.tick, turn.check, turn.orders.len()), (9, Some((6, 0xDEAD_BEEF_0123)), 16));
         assert!(turn.orders.iter().all(|o| o.army == 1));
         assert_eq!(body(&turn), data);
     }

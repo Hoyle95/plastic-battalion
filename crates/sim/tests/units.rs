@@ -21,7 +21,7 @@ fn until(world: &mut World, what: &str, done: impl Fn(&World) -> bool) -> Vec<Ev
 
 fn build(world: &mut World, make: Make, x: i32, z: i32) -> u16 {
     let site = world.board().sites.len();
-    world.step(&[give(0, &TRUCKS, Act::Build { make: make as u8, x: x * ONE, z: z * ONE })]);
+    world.step(&[give(0, &TRUCKS, Act::Build { make: make as u8, turn: 0, x: x * ONE, z: z * ONE })]);
     assert_eq!(world.board().sites.len(), site + 1, "{make:?} was not allowed");
     until(world, "it is built", |w| w.board().sites[site].ready());
     site as u16
@@ -128,11 +128,12 @@ fn a_medic_heals_soldiers_and_nothing_else() {
 }
 
 #[test]
-fn a_bunker_holds_four_and_lets_them_out() {
-    let (mut world, _, _) = advanced();
+fn a_bunker_holds_six_riflemen_and_lets_them_out() {
+    let (mut world, barracks, _) = advanced();
     let bunker = build(&mut world, Make::Bunker, -70, 0);
-    world.step(&[give(0, &[0, 1, 2, 3, 4, 5], Act::Enter { site: bunker })]);
-    until(&mut world, "four are inside", |w| w.board().sites[bunker as usize].crewed() == CREW);
+    let other = make(&mut world, barracks, 1, Kind::Grenadier);
+    world.step(&[give(0, &[0, 1, 2, 3, 4, 5, 6, 7, other], Act::Enter { site: bunker })]);
+    until(&mut world, "six are inside", |w| w.board().sites[bunker as usize].crewed() == CREW);
     for _ in 0..200 {
         world.step(&[]);
     }
@@ -140,7 +141,8 @@ fn a_bunker_holds_four_and_lets_them_out() {
     let mut units = Vec::new();
     world.view(&mut units);
     assert!(inside.iter().all(|&u| world.inside(u as usize) == Some(bunker as usize) && units[u as usize].figure == FALLEN));
-    assert_eq!((0..6).filter(|&i| world.inside(i).is_none()).count(), 2);
+    assert!(world.inside(other as usize).is_none());
+    assert_eq!((0..8).filter(|&i| world.inside(i).is_none()).count(), 2);
     let raid: Vec<u16> = (0..world.len()).filter(|&i| world.army(i) == 1 && world.alive(i) && world.kind(i) == Kind::Soldier).map(|i| i as u16).collect();
     world.step(&[give(1, &raid, Act::Hunt { x: -70 * ONE, z: 0 })]);
     let seen = until(&mut world, "the raid is beaten", |w| raid.iter().all(|&u| !w.alive(u as usize)));

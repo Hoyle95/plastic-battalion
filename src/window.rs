@@ -38,6 +38,7 @@ pub struct Input {
     pub volume: i32,
     pub undo: bool,
     pub upgrade: bool,
+    pub rotate: bool,
     pub out: bool,
     pub melt: bool,
     pub duty: Option<usize>,
@@ -70,6 +71,7 @@ impl Input {
             Deed::Quieter => self.volume -= 1,
             Deed::Undo => self.undo = true,
             Deed::Upgrade => self.upgrade = true,
+            Deed::Rotate => self.rotate = true,
             Deed::Out => self.out = true,
             Deed::Melt => self.melt = true,
             Deed::Duty(n) => self.duty = Some(n),
@@ -352,6 +354,7 @@ impl Window {
                             if Bind::usable(code) {
                                 input.key = Some(Bind { code, ctrl, alt });
                             }
+                            input.rotate |= keys.rotates(code, ctrl, alt);
                             if let Some(deed) = keys.find(code, ctrl, alt) {
                                 input.perform(deed, ctrl);
                             }

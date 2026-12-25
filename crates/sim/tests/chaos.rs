@@ -44,7 +44,7 @@ impl Dice {
             0 => Act::Halt,
             1 => Act::March { x, z },
             2 => Act::Hunt { x, z },
-            3..=5 => Act::Build { make: self.roll(9) as u8, x, z },
+            3..=5 => Act::Build { make: self.roll(9) as u8, turn: 0, x, z },
             6..=8 => Act::Train { site, pick: self.roll(9) as u8 },
             9 => Act::Cancel { site },
             10 => Act::Rally { site, x, z },

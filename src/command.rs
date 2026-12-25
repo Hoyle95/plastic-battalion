@@ -1,7 +1,7 @@
 use crate::battle::Battle;
 use crate::camera::Camera;
 use crate::panel::{MENU, Press, Screen};
-use crate::scene::{RADIO, TRUCK};
+use crate::scene::{FIXER, MEDIC, RADIO, TRUCK, WINDUP};
 use crate::window::Input;
 use kit::math::vec3;
 use sim::{Act, FALLEN, Make, ONE, Obstacle, Order, Pile, SITE, Site};
@@ -9,6 +9,7 @@ use sim::{Act, FALLEN, Make, ONE, Obstacle, Order, Pile, SITE, Site};
 const DRAG: f32 = 0.008;
 const REACH: f32 = 2.6;
 const MARKER: f32 = 0.7;
+const FLASHES: f32 = 1.05;
 
 #[derive(Default)]
 pub struct Command {
@@ -18,10 +19,12 @@ pub struct Command {
     marker: Option<([f32; 2], f32, bool)>,
     sites: Vec<u16>,
     placing: Option<Make>,
+    turn: u8,
     calling: Option<usize>,
     mapping: bool,
     assault: bool,
     sure: Option<(u16, u64)>,
+    flash: Option<(u16, bool, f32)>,
 }
 
 const PATIENCE: u64 = 160;
@@ -43,6 +46,10 @@ impl Command {
 
     pub fn marker(&self) -> ([f32; 2], f32, bool) {
         self.marker.map_or(([0.0; 2], 1.0, false), |(at, age, hunt)| (at, age / MARKER, hunt))
+    }
+
+    pub fn flash(&self) -> Option<(u16, bool, f32)> {
+        self.flash.map(|(target, hostile, age)| (target, hostile, (age / FLASHES * 3.0).fract()))
     }
 
     pub fn picked_site(&self) -> Option<u16> {
@@ -100,19 +107,19 @@ impl Command {
         std::mem::take(&mut self.assault) || self.calling.take().is_some() || self.placing.take().is_some() || !std::mem::take(&mut self.sites).is_empty()
     }
 
-    pub fn ghost(&self, camera: &Camera, aspect: f32, battle: &Battle, scenery: &[Obstacle]) -> Option<(Make, [f32; 2], bool)> {
+    pub fn ghost(&self, camera: &Camera, aspect: f32, battle: &Battle, scenery: &[Obstacle]) -> Option<(Make, u8, [f32; 2], bool)> {
         let make = self.placing?;
         let at = camera.ground(self.mouse, aspect)?.map(f32::round);
         let foes = battle.units.iter().filter(|u| u.figure != FALLEN && battle.foe(u.army)).map(|u| u.to.map(fixed));
-        let good = battle.board.sites.iter().filter(|s| s.army == battle.side && s.unfinished()).count() < sim::OPEN && sim::fits(scenery, &battle.board, foes, battle.side, make, at.map(fixed));
-        Some((make, at, good))
+        let good = battle.board.sites.iter().filter(|s| s.army == battle.side && s.unfinished()).count() < sim::OPEN && sim::fits(scenery, &battle.board, foes, battle.side, make, self.turn, at.map(fixed));
+        Some((make, self.turn, at, good))
     }
 
     fn building(&self, at: [f32; 2], camera: &Camera, aspect: f32, battle: &Battle) -> Option<u16> {
         [12.0, 10.0, 8.0, 6.0, 4.0, 2.0, 0.0].into_iter().find_map(|height| {
             let p = camera.level(at, aspect, height)?.map(fixed);
             let over = |s: &Site| {
-                let half = s.make.plan().half;
+                let half = s.half();
                 s.alive() && crate::scene::tall(s.make, s.level) > height && (p[0] - s.at[0]).abs() < half[0] && (p[1] - s.at[1]).abs() < half[1]
             };
             battle.board.sites.iter().position(over).map(|n| n as u16)
@@ -132,6 +139,9 @@ impl Command {
                 return;
             }
             self.placing = if self.placing == Some(make) { None } else { Some(make) };
+        }
+        if input.rotate && self.placing.is_some() {
+            self.turn = (self.turn + 1) % 4;
         }
         let radios: Vec<u16> = self.radios(battle).into_iter().filter(|r| r.1 == 0).map(|r| r.0).collect();
         if let Some(n) = input.call {
@@ -195,8 +205,8 @@ impl Command {
                         input.press = None;
                     }
                     if let Some(make) = self.placing {
-                        if let Some((_, [x, z], true)) = self.ghost(camera, aspect, battle, scenery) {
-                            battle.order(Order { army: battle.side, units: Self::trucks(battle), act: Act::Build { make: make as u8, x: fixed(x), z: fixed(z) } });
+                        if let Some((_, turn, [x, z], true)) = self.ghost(camera, aspect, battle, scenery) {
+                            battle.order(Order { army: battle.side, units: Self::trucks(battle), act: Act::Build { make: make as u8, turn, x: fixed(x), z: fixed(z) } });
                             if !input.shift {
                                 self.placing = None;
                             }
@@ -236,9 +246,19 @@ impl Command {
                 return;
             };
             if battle.count() == 0 {
+                let table = matches!(screen.press(at, size), Press::Table);
+                let foe = self.under(|a| battle.foe(a), at, camera, aspect, battle).filter(|_| table);
+                let fort = self.building(at, camera, aspect, battle).filter(|&n| table && battle.foe(battle.board.sites[n as usize].army));
+                let target = foe.or(fort.map(|n| n | SITE));
                 for &site in &self.sites {
-                    battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Rally { site, x: fixed(x), z: fixed(z) } });
-                    self.marker = Some(([x, z], 0.0, false));
+                    let s = &battle.board.sites[site as usize];
+                    if !s.make.trains().is_empty() {
+                        battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Rally { site, x: fixed(x), z: fixed(z) } });
+                        self.marker = Some(([x, z], 0.0, false));
+                    } else if let Some(target) = target.filter(|_| s.manned()) {
+                        battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Aim { site, target } });
+                        self.flash = Some((target, true, 0.0));
+                    }
                 }
                 input.send = None;
             }
@@ -276,6 +296,12 @@ impl Command {
             *age += dt;
             if *age >= MARKER {
                 self.marker = None;
+            }
+        }
+        if let Some((_, _, age)) = &mut self.flash {
+            *age += dt;
+            if *age >= FLASHES {
+                self.flash = None;
             }
         }
         if let Some(at) = input.mouse {
@@ -369,14 +395,31 @@ impl Command {
             });
             if let Some(site) = half.filter(|_| !trucks.is_empty()) {
                 battle.order(Order { army, units: std::mem::take(&mut trucks), act: Act::Work { site } });
+                self.flash = Some((site | SITE, false, 0.0));
             }
             if let Some(pile) = self.haul(at, camera, aspect, battle).filter(|_| table && !trucks.is_empty()) {
                 battle.order(Order { army, units: std::mem::take(&mut trucks), act: Act::Gather { pile } });
             }
             let post = self.building(at, camera, aspect, battle).filter(|&n| table && battle.board.sites[n as usize].army == army && battle.board.sites[n as usize].welcomes());
+            let patient = self.under(|a| !battle.foe(a), at, camera, aspect, battle).filter(|&u| table && mark.is_none() && battle.ailing(u as usize));
+            if let Some(unit) = patient {
+                let wheels = matches!(battle.units[unit as usize].figure & 15, TRUCK..=WINDUP);
+                let cures = |u: &u16| *u != unit && battle.units[*u as usize].figure & 15 == if wheels { FIXER } else { MEDIC };
+                let (healers, rest): (Vec<u16>, Vec<u16>) = soldiers.into_iter().partition(cures);
+                soldiers = rest;
+                if !healers.is_empty() {
+                    battle.order(Order { army, units: healers, act: Act::Aid { unit } });
+                    self.flash = Some((unit, false, 0.0));
+                }
+            }
             soldiers.append(&mut trucks);
-            if let Some(site) = post.filter(|_| soldiers.iter().any(|&u| matches!(battle.units[u as usize].figure & 15, 0..TRUCK | RADIO))) {
+            let enters = |site: u16, u: u16| match battle.board.sites[site as usize].make {
+                Make::Bunker => matches!(battle.units[u as usize].figure & 15, 0 | 1),
+                _ => matches!(battle.units[u as usize].figure & 15, 0..TRUCK | RADIO | MEDIC),
+            };
+            if let Some(site) = post.filter(|&site| soldiers.iter().any(|&u| enters(site, u))) {
                 battle.order(Order { army, units: soldiers, act: Act::Enter { site } });
+                self.flash = Some((site | SITE, false, 0.0));
             } else if !soldiers.is_empty() {
                 let (x, z) = (fixed(x), fixed(z));
                 let act = match mark {
@@ -473,7 +516,7 @@ mod tests {
         let home = battle.board.sites[0].at;
         let trucks: Vec<u16> = (0..battle.units.len()).filter(|&i| battle.units[i].army & 127 == battle.side).map(|i| i as u16).collect();
         for (x, z) in [(24, 0), (0, 24), (24, 24), (-24, 0), (0, -24), (24, -24)] {
-            battle.order(Order { army: 0, units: trucks.clone(), act: Act::Build { make: Make::Barracks as u8, x: home[0] + x * ONE, z: home[1] + z * ONE } });
+            battle.order(Order { army: 0, units: trucks.clone(), act: Act::Build { make: Make::Barracks as u8, turn: 0, x: home[0] + x * ONE, z: home[1] + z * ONE } });
         }
         battle.skip(3);
         let own: Vec<u16> = (0..battle.board.sites.len()).filter(|&n| battle.board.sites[n].army == 0 && battle.board.sites[n].make == Make::Barracks).map(|n| n as u16).collect();

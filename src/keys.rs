@@ -26,6 +26,7 @@ pub enum Deed {
     Louder,
     Quieter,
     Undo,
+    Rotate,
     Upgrade,
     Out,
     Melt,
@@ -56,7 +57,7 @@ const fn entry(deed: Deed, name: &'static str, label: &'static str, tab: usize, 
     Entry { deed, name, label, tab, usual }
 }
 
-pub const COUNT: usize = 58;
+pub const COUNT: usize = 59;
 pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Up, "camera:up", "Move up", 0, "W, Up"),
     entry(Deed::Down, "camera:down", "Move down", 0, "S, Down"),
@@ -86,6 +87,7 @@ pub const ENTRIES: [Entry; COUNT] = [
     entry(Deed::Build(4), "build:garage", "Build a garage", 2, "B"),
     entry(Deed::Build(5), "build:bunker", "Build a bunker", 2, "Comma"),
     entry(Deed::Build(6), "build:flak", "Build an anti-air gun", 2, "."),
+    entry(Deed::Rotate, "build:rotate", "Rotate a building before you place it", 2, "R"),
     entry(Deed::Upgrade, "upgrade", "Upgrade a building", 2, "J"),
     entry(Deed::Out, "tower:leave", "Soldiers leave the tower or bunker", 2, "Space"),
     entry(Deed::Melt, "melt", "Melt a building down", 2, "Delete"),
@@ -296,6 +298,9 @@ impl Keys {
         }
         for a in 0..COUNT {
             for b in a + 1..COUNT {
+                if (ENTRIES[a].deed, ENTRIES[b].deed) == (Deed::TiltUp, Deed::Rotate) {
+                    continue;
+                }
                 for (s, t) in (0..SLOTS * SLOTS).map(|n| (n / SLOTS, n % SLOTS)) {
                     let (Some(p), Some(q)) = (self.binds[a][s], self.binds[b][t]) else { continue };
                     let saves = |deed: Deed, own: Bind, other: Bind| matches!(deed, Deed::Group(_)) && own.code == other.code && other.ctrl;
@@ -321,6 +326,15 @@ impl Keys {
     pub fn find(&self, code: SDL_Scancode, ctrl: bool, alt: bool) -> Option<Deed> {
         let at = |ctrl| self.binds.iter().position(|b| b.contains(&Some(Bind { code, ctrl, alt })));
         at(ctrl).or_else(|| at(false)).map(|n| ENTRIES[n].deed)
+    }
+
+    pub fn rotates(&self, code: SDL_Scancode, ctrl: bool, alt: bool) -> bool {
+        self.binds[index(Deed::Rotate)].contains(&Some(Bind { code, ctrl, alt }))
+    }
+
+    pub fn tilts_and_rotates(&self) -> bool {
+        let turns = self.binds[index(Deed::Rotate)];
+        self.binds[index(Deed::TiltUp)].iter().any(|b| b.is_some() && turns.contains(b))
     }
 
     pub fn held(&self, deed: Deed, ctrl: bool, down: impl Fn(SDL_Scancode) -> bool) -> f32 {
@@ -398,6 +412,17 @@ mod tests {
         for (i, e) in ENTRIES.iter().enumerate() {
             assert!(ENTRIES[..i].iter().all(|o| o.name != e.name && o.deed != e.deed), "{}", e.name);
         }
+    }
+
+    #[test]
+    fn one_key_can_tilt_and_rotate() {
+        let mut keys = Keys::usual();
+        assert!(keys.tilts_and_rotates() && keys.rotates(SDL_SCANCODE_R, false, false));
+        assert_eq!(keys.find(SDL_SCANCODE_R, false, false), Some(Deed::TiltUp));
+        keys.set(index(Deed::Rotate), 0, Some(bind("PageUp")));
+        assert!(!keys.tilts_and_rotates() && keys.rotates(SDL_SCANCODE_PAGEUP, false, false) && !keys.rotates(SDL_SCANCODE_R, false, false));
+        keys.set(index(Deed::Halt), 0, Some(bind("PageUp")));
+        assert!(!keys.warning.is_empty());
     }
 
     #[test]

@@ -142,6 +142,11 @@ impl Make {
         }
     }
 
+    pub fn half(self, turn: u8) -> [i32; 2] {
+        let [x, z] = self.plan().half;
+        if turn % 2 == 0 { [x, z] } else { [z, x] }
+    }
+
     pub fn top(self) -> u8 {
         match self {
             Make::Quarters | Make::Tower => 3,
@@ -344,6 +349,7 @@ pub struct Site {
     pub make: Make,
     pub army: u8,
     pub spot: u8,
+    pub turn: u8,
     pub at: [i32; 2],
     pub health: i32,
     pub built: i32,
@@ -375,9 +381,26 @@ impl Site {
         self.health > 0
     }
 
-    pub fn door(&self) -> [i32; 2] {
+    pub fn half(&self) -> [i32; 2] {
+        self.make.half(self.turn)
+    }
+
+    pub fn way(&self) -> [i32; 2] {
         let side = ways(self.spot)[0];
-        [self.at[0] + side * (self.make.plan().half[0] + 3 * ONE), self.at[1]]
+        [[side, 0], [0, -side], [-side, 0], [0, side]][self.turn as usize % 4]
+    }
+
+    pub(crate) fn from(&self, at: [i32; 2], out: i32, along: i32) -> [i32; 2] {
+        let way = self.way();
+        [at[0] + way[0] * out + way[1].abs() * along, at[1] + way[1] * out + way[0].abs() * along]
+    }
+
+    pub(crate) fn front(&self) -> [i32; 2] {
+        self.way().map(|v| v * ONE)
+    }
+
+    pub fn door(&self) -> [i32; 2] {
+        self.from(self.at, self.half()[self.turn as usize % 2] + 3 * ONE, 0)
     }
 
     pub fn ready(&self) -> bool {
@@ -431,7 +454,7 @@ impl Site {
     }
 
     pub fn edge(&self, from: [i32; 2], out: i32) -> [i32; 2] {
-        let half = self.make.plan().half;
+        let half = self.half();
         let (dx, dz) = (from[0] - self.at[0], from[1] - self.at[1]);
         let (cx, cz) = (dx.clamp(-half[0], half[0]), dz.clamp(-half[1], half[1]));
         let away = unit((dx - cx) as i64, (dz - cz) as i64);
@@ -439,7 +462,7 @@ impl Site {
     }
 
     pub(crate) fn around(&self, from: [i32; 2], shift: i32) -> [i32; 2] {
-        let half = self.make.plan().half.map(|h| h + 4 * ONE);
+        let half = self.half().map(|h| h + 4 * ONE);
         let (dx, dz) = (from[0] - self.at[0], from[1] - self.at[1]);
         let (cx, cz) = (dx.clamp(-half[0], half[0]), dz.clamp(-half[1], half[1]));
         let (wide, deep) = (half[0] * 2, half[1] * 2);
@@ -464,7 +487,7 @@ impl Site {
     }
 
     fn obstacle(&self) -> Obstacle {
-        let half = self.make.plan().half;
+        let half = self.half();
         Obstacle::Rect { x: self.at[0], z: self.at[1], half_x: half[0], half_z: half[1], cos: ONE, sin: 0 }
     }
 }
@@ -656,13 +679,13 @@ pub fn walk(fixed: &[Obstacle], board: &Board, site: &Site) -> Vec<[i32; 2]> {
     trail
 }
 
-fn clears(fixed: &[Obstacle], board: &Board, make: Make, at: [i32; 2], room: i32) -> bool {
-    let half = make.plan().half;
+fn clears(fixed: &[Obstacle], board: &Board, make: Make, turn: u8, at: [i32; 2], room: i32) -> bool {
+    let half = make.half(turn);
     if at[0].abs() + half[0] + room > HALF_X * ONE || at[1].abs() + half[1] + room > HALF_Z * ONE {
         return false;
     }
     let apart = |s: &Site| {
-        let other = s.make.plan().half;
+        let other = s.half();
         (s.at[0] - at[0]).abs() > half[0] + other[0] + room || (s.at[1] - at[1]).abs() > half[1] + other[1] + room
     };
     if !board.sites.iter().filter(|s| s.alive()).all(apart) {
@@ -678,10 +701,10 @@ fn clears(fixed: &[Obstacle], board: &Board, make: Make, at: [i32; 2], room: i32
     })
 }
 
-pub fn fits(fixed: &[Obstacle], board: &Board, units: impl Iterator<Item = [i32; 2]>, army: u8, make: Make, at: [i32; 2]) -> bool {
-    let half = make.plan().half;
+pub fn fits(fixed: &[Obstacle], board: &Board, units: impl Iterator<Item = [i32; 2]>, army: u8, make: Make, turn: u8, at: [i32; 2]) -> bool {
+    let half = make.half(turn);
     let near = |s: &Site| s.army == army && s.ready() && (s.at[0] - at[0]).abs() < REACH && (s.at[1] - at[1]).abs() < REACH;
-    if !board.sites.iter().any(near) || !clears(fixed, board, make, at, SNUG) {
+    if !board.sites.iter().any(near) || !clears(fixed, board, make, turn, at, SNUG) {
         return false;
     }
     let inside = |p: [i32; 2]| (p[0] - at[0]).abs() < half[0] + ONE && (p[1] - at[1]).abs() < half[1] + ONE;
@@ -726,6 +749,7 @@ impl World {
                 make,
                 army,
                 spot: start.spot[army as usize],
+                turn: 0,
                 at,
                 health: make.plan().health,
                 built: make.plan().ticks,
@@ -846,15 +870,15 @@ impl World {
         }
         let purse = army as usize;
         match act {
-            Act::Build { make, x, z } => {
-                let Some(make) = Make::from(make) else { return };
+            Act::Build { make, turn, x, z } => {
+                let Some(make) = Make::from(make).filter(|_| turn < 4) else { return };
                 let living = (0..self.position.len()).filter(|&i| self.alive[i] && self.base.board.foes(self.army_of[i], army) && self.spotted(army, i)).map(|i| self.position[i]);
                 let room = x.unsigned_abs() < (HALF_X * ONE) as u32 && z.unsigned_abs() < (HALF_Z * ONE) as u32;
                 let open = self.base.board.sites.iter().filter(|s| s.army == army && s.unfinished()).count();
                 if !room || self.base.board.tier[purse] < make.tier() || open >= OPEN || self.base.board.sites.len() >= PLOTS || self.base.board.sites.iter().filter(|s| s.alive()).count() >= 200 {
                     return;
                 }
-                if !fits(&self.base.fixed, &self.base.board, living, army, make, [x, z]) {
+                if !fits(&self.base.fixed, &self.base.board, living, army, make, turn, [x, z]) {
                     return;
                 }
                 let health = make.plan().health / 10;
@@ -862,6 +886,7 @@ impl World {
                     make,
                     army,
                     spot: self.base.board.spot[army as usize],
+                    turn,
                     at: [x, z],
                     health,
                     built: 0,
@@ -889,7 +914,7 @@ impl World {
                 });
                 self.rebuild();
                 for i in 0..self.position.len() {
-                    let half = make.plan().half;
+                    let half = make.half(turn);
                     let near = |p: [i32; 2]| (p[0] - x).abs() < half[0] + 2 * ONE && (p[1] - z).abs() < half[1] + 2 * ONE;
                     if self.alive[i] && near(self.aim[i]) {
                         let from = if self.led(i) { self.aim[i] } else { self.position[i] };
@@ -913,6 +938,12 @@ impl World {
                     self.enter(army, n, units);
                 }
             }
+            Act::Aim { site, target } => {
+                if let Some(n) = self.site(site, army) {
+                    self.focus(army, n, target);
+                }
+            }
+            Act::Aid { unit } => self.aid(army, units, unit),
             Act::Out { site } => {
                 if let Some(n) = self.site(site, army) {
                     self.dismiss(n);
@@ -980,7 +1011,7 @@ impl World {
                 }
             }
             Act::Rally { site, x, z } => {
-                let Some(n) = self.site(site, army) else { return };
+                let Some(n) = self.site(site, army).filter(|&n| !self.base.board.sites[n].make.trains().is_empty()) else { return };
                 let x = x.clamp(-HALF_X * ONE, HALF_X * ONE);
                 let z = z.clamp(-HALF_Z * ONE, HALF_Z * ONE);
                 self.base.board.sites[n].rally = Some([x, z]);
@@ -1126,6 +1157,7 @@ impl World {
         let i = u as usize;
         let goal = self.open_spot(by, 0);
         let aim = self.open_spot(to, 0);
+        let goal = if self.ground.sees(goal, aim) { goal } else { self.open_spot(aim.map(|v| v.div_euclid(2 * ONE) * 2 * ONE + ONE), 0) };
         let known = (WAYPOINTS..self.fields.len()).find(|&f| self.users[f] > 0 && self.fields[f].goal == goal);
         let route = known.unwrap_or_else(|| self.chart(goal));
         self.release(i);
@@ -1269,7 +1301,7 @@ impl World {
                 Job::Returning => {
                     let Some(n) = self.home(here, army) else { continue };
                     let site = self.base.board.sites[n];
-                    let there = since > SETTLED && self.gap(i) < ONE as i64;
+                    let there = since > SETTLED && self.gap(i) < 3 * ONE as i64;
                     if close(site.edge(here, 0), if there { NEARLY } else { 6 * ONE }) {
                         self.base.trucks[k].job = Job::Unloading(UNLOADING);
                         self.base.trucks[k].store = Some(n);
@@ -1277,8 +1309,12 @@ impl World {
                         self.base.trucks[k].since = 0;
                         let slide = ((rank * 53 + if there { self.tick as i32 } else { 0 }) % 7 - 3) * ONE;
                         let edge = site.edge(here, 4 * ONE);
-                        let flat = (edge[0] - site.at[0]).abs() > site.make.plan().half[0];
-                        self.go(u, site.at, if flat { [edge[0], edge[1] + slide * up] } else { [edge[0] + slide * side, edge[1]] });
+                        let flat = (edge[0] - site.at[0]).abs() > site.half()[0];
+                        let spot = if flat { [edge[0], edge[1] + slide * up] } else { [edge[0] + slide * side, edge[1]] };
+                        match self.beside_site(&site, here, spot) {
+                            Some(clear) if clear != spot => self.go(u, clear, clear),
+                            _ => self.go(u, site.at, spot),
+                        }
                     }
                 }
                 Job::Unloading(0) => {
@@ -1388,7 +1424,10 @@ impl World {
         self.base.trucks[k].since = 0;
         let site = self.base.board.sites[n];
         let spot = site.around(here, (rank * 2 - count + 1) * BERTH * 3 / 4);
-        self.go(u, site.at, spot);
+        match self.beside_site(&site, here, spot) {
+            Some(clear) if clear != spot => self.go(u, clear, clear),
+            _ => self.go(u, site.at, spot),
+        }
     }
 
     fn build(&mut self, k: usize) {
@@ -1404,7 +1443,7 @@ impl World {
             let e = s.edge(here, 0);
             length((e[0] - here[0]) as i64, (e[1] - here[1]) as i64) < reach as i64
         };
-        let there = since > SETTLED && self.gap(i) < ONE as i64;
+        let there = since > SETTLED && self.gap(i) < 3 * ONE as i64;
         match job {
             Job::Fetching => {
                 if self.short(n) <= 0 {
@@ -1438,7 +1477,7 @@ impl World {
             Job::Carrying => {
                 if load == 0 {
                     self.base.trucks[k].job = Job::Fetching;
-                } else if beside(&self.base.board.sites[n], if there { NEARLY } else { 9 * ONE }) {
+                } else if beside(&self.base.board.sites[n], if there { NEARLY } else { 6 * ONE }) {
                     self.base.trucks[k].job = Job::Squirting;
                 } else if since > 300 {
                     self.drive(k, n);
@@ -1541,7 +1580,7 @@ impl World {
         let sites = &self.base.board.sites;
         (0..sites.len()).filter(|&n| takes(&sites[n])).min_by_key(|&n| {
             let e = sites[n].edge(from, 0);
-            (length((e[0] - from[0]) as i64, (e[1] - from[1]) as i64), n)
+            (self.beside_site(&sites[n], from, sites[n].edge(from, 4 * ONE)).is_none(), length((e[0] - from[0]) as i64, (e[1] - from[1]) as i64), n)
         })
     }
 
@@ -1602,20 +1641,19 @@ impl World {
                 Some(_) => self.base.board.sites.iter().filter(|s| s.army == site.army && s.make == site.make && s.rally == site.rally).map(|s| s.sent).sum(),
                 None => site.sent,
             };
-            let side = ways(site.spot)[0];
             let door = site.door();
             let Some(u) = self.spawn(site.army, kind, door) else { continue };
             if !matches!(kind, Kind::Truck) && kind.class() != Class::Soldier {
                 let place = (sent as i32 - 1) % 12;
-                let rally = site.rally.unwrap_or([door[0] + side * 9 * ONE, door[1]]);
-                self.go(u as u16, rally, [rally[0] - side * (place / 4) * WIDE, rally[1] + (place % 4 * 2 - 3) * WIDE / 2]);
-                self.front[u] = [side * ONE, 0];
+                let rally = site.rally.unwrap_or(site.from(door, 9 * ONE, 0));
+                self.go(u as u16, rally, site.from(rally, -(place / 4) * WIDE, (place % 4 * 2 - 3) * WIDE / 2));
+                self.front[u] = site.front();
             } else if kind != Kind::Truck {
                 let place = (sent as i32 - 1) % 48;
-                let rally = site.rally.unwrap_or([door[0] + side * 7 * ONE, door[1]]);
-                let spot = [rally[0] - side * (place / 8) * SLOT, rally[1] + (place % 8 * 2 - 7) * SLOT / 2];
+                let rally = site.rally.unwrap_or(site.from(door, 7 * ONE, 0));
+                let spot = site.from(rally, -(place / 8) * SLOT, (place % 8 * 2 - 7) * SLOT / 2);
                 self.go(u as u16, rally, spot);
-                self.front[u] = [side * ONE, 0];
+                self.front[u] = site.front();
             } else if let Some(rally) = site.rally {
                 let near = |p: &Pile| p.amount > 0 && length((p.at[0] - rally[0]) as i64, (p.at[1] - rally[1]) as i64) < 9 * ONE as i64;
                 let pile = self.base.board.piles.iter().position(near);
@@ -1734,10 +1772,10 @@ impl World {
                 let x = home.at[0] + (self.chance(81) as i32 - 40) * ONE;
                 let z = home.at[1] + (self.chance(81) as i32 - 40) * ONE;
                 let before = self.base.board.sites.len();
-                if !clears(&self.base.fixed, &self.base.board, make, [x, z], AIRY) {
+                if !clears(&self.base.fixed, &self.base.board, make, 0, [x, z], AIRY) {
                     continue;
                 }
-                self.command(&Order { army, units: Vec::new(), act: Act::Build { make: make as u8, x, z } });
+                self.command(&Order { army, units: Vec::new(), act: Act::Build { make: make as u8, turn: 0, x, z } });
                 if self.base.board.sites.len() > before {
                     break;
                 }
@@ -2011,7 +2049,7 @@ impl World {
             add(s.health);
             add(s.built);
             add(s.paid);
-            add(s.extra + s.level as i32 * 1000);
+            add(s.extra + s.level as i32 * 1000 + s.turn as i32 * 100_000);
             add(s.melted * 2 + s.doomed as i32);
             add(s.queue as i32 * 1000 + s.progress);
             add(s.known as i32 + s.reload as i32 * 256);
@@ -2034,5 +2072,146 @@ impl World {
             add(g.to[0]);
             add(g.to[1]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn begin() -> World {
+        let start = Start { ai: [Skill::Person, Skill::Person, Skill::Empty, Skill::Empty], trucks: 2, soldiers: 0, fog: false, ..Start::default() };
+        let mut world = World::with_bases(&[], &[], [-140 * ONE, 0], 3, start);
+        world.fight = false;
+        world.gift(90000);
+        world.step(&[]);
+        world
+    }
+
+    fn plot(world: &mut World, make: Make, turn: u8, at: [i32; 2]) -> usize {
+        let n = world.base.board.sites.len();
+        world.base.board.tier[0] = 3;
+        world.command(&Order { army: 0, units: vec![0, 1], act: Act::Build { make: make as u8, turn, x: at[0], z: at[1] } });
+        assert_eq!(world.base.board.sites.len(), n + 1);
+        let done = (0..4000).any(|_| {
+            world.step(&[]);
+            world.base.board.sites[n].ready()
+        });
+        assert!(done, "never finished");
+        n
+    }
+
+    fn walled(world: &mut World, at: [i32; 2], own: [i32; 2], first: usize) {
+        for (k, make) in [Make::Tower, Make::Barracks, Make::Tower].into_iter().enumerate() {
+            let way = [[1, 0], [0, 1], [-1, 0], [0, -1]][(first + k) % 4];
+            plot(world, make, 0, [0, 1].map(|j| at[j] + way[j] * (own[j] + make.half(0)[j] + ONE / 2)));
+        }
+    }
+
+    #[test]
+    fn trucks_go_round_what_is_built_beside_the_depot() {
+        for first in 0..4 {
+            let mut world = begin();
+            let at = [-96 * ONE, 0];
+            let depot = plot(&mut world, Make::Depot, 0, at);
+            walled(&mut world, at, Make::Depot.half(0), first);
+            for way in [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] {
+                let i = world.base.trucks[0].unit as usize;
+                let from = world.open_spot([0, 1].map(|j| at[j] + way[j] * if way[0] < 0 { 17 } else { 22 } * ONE), 0);
+                (world.position[i], world.previous[i]) = (from, from);
+                let t = &mut world.base.trucks[0];
+                (t.load, t.job, t.since, t.pile, t.work, t.chore, t.duty) = (LOAD, Job::Returning, 1000, None, None, None, Duty::Collect);
+                let done = (0..600).any(|_| {
+                    world.step(&[]);
+                    world.base.trucks[0].load == 0
+                });
+                let off = [0, 1].map(|j| (world.position[i][j] - at[j]) / ONE);
+                assert!(done, "walls from {first}, coming from {way:?}: stuck {off:?} cm from the depot");
+                assert!(way[0] < 0 || world.base.trucks[0].store == Some(depot));
+            }
+        }
+    }
+
+    #[test]
+    fn a_tower_and_a_bunker_shoot_at_what_they_are_told_to() {
+        for make in [Make::Tower, Make::Bunker] {
+            let mut world = begin();
+            let at = [-96 * ONE, 0];
+            let n = plot(&mut world, make, 0, at);
+            let u = world.spawn(0, Kind::Soldier, [at[0] + 9 * ONE, 0]).unwrap();
+            world.step(&[Order { army: 0, units: vec![u as u16], act: Act::Enter { site: n as u16 } }]);
+            for _ in 0..300 {
+                world.step(&[]);
+            }
+            assert!(world.base.board.sites[n].manned());
+            let near = world.spawn(1, Kind::Truck, [at[0] + 14 * ONE, 0]).unwrap();
+            let far = world.spawn(1, Kind::Truck, [at[0], 26 * ONE]).unwrap();
+            for v in [near, far] {
+                world.health[v] = 20000;
+            }
+            world.fight = true;
+            for target in [far, near, far] {
+                world.step(&[Order { army: 0, units: vec![], act: Act::Aim { site: n as u16, target: target as u16 } }]);
+                for v in [near, far] {
+                    world.position[v] = if v == near { [at[0] + 14 * ONE, 0] } else { [at[0], 26 * ONE] };
+                }
+                for _ in 0..20 {
+                    world.step(&[]);
+                }
+                assert_eq!(world.target[u], target as u16, "{make:?}");
+                let p = world.position[target];
+                let look = unit((p[0] - at[0]) as i64, (p[1] - at[1]) as i64);
+                assert!(look[0] * world.facing[u][0] + look[1] * world.facing[u][1] > ONE * ONE * 9 / 10, "{make:?} looks the wrong way");
+            }
+            world.step(&[Order { army: 0, units: vec![], act: Act::Rally { site: n as u16, x: 0, z: 0 } }]);
+            assert!(world.base.board.sites[n].rally.is_none());
+        }
+    }
+
+    #[test]
+    fn a_medic_goes_to_the_soldier_pointed_at() {
+        let mut world = begin();
+        let [medic, near, far, well] = [(Kind::Medic, -100), (Kind::Soldier, -96), (Kind::Soldier, -40), (Kind::Soldier, -110)].map(|(kind, x)| world.spawn(0, kind, [x * ONE, 20 * ONE]).unwrap());
+        world.health[near] = 40;
+        world.health[far] = 40;
+        world.step(&[Order { army: 0, units: vec![medic as u16], act: Act::Aid { unit: far as u16 } }]);
+        let cured = (0..1200).any(|_| {
+            world.step(&[]);
+            world.health[far] == world.kind[far].health()
+        });
+        assert!(cured && world.health[near] == 40 && world.health[well] == 100);
+    }
+
+    #[test]
+    fn soldiers_walk_round_to_the_ladder_or_the_door() {
+        let mut stuck = Vec::new();
+        for (make, turn, beside) in [Make::Tower, Make::Bunker].into_iter().flat_map(|m| (0..4).flat_map(move |t| [(m, t, false), (m, t, true)])) {
+            let mut world = begin();
+            let at = [-96 * ONE, 0];
+            let n = plot(&mut world, make, turn, at);
+            if beside {
+                walled(&mut world, at, make.half(turn), turn as usize);
+            }
+            for way in [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] {
+                for out in [7, 12, 24] {
+                    let from = world.open_spot([0, 1].map(|j| at[j] + way[j] * out * ONE), 0);
+                    let i = world.spawn(0, Kind::Soldier, from).unwrap();
+                    world.step(&[Order { army: 0, units: vec![i as u16], act: Act::Enter { site: n as u16 } }]);
+                    let done = (0..600).any(|_| {
+                        world.step(&[]);
+                        world.inside(i).is_some()
+                    });
+                    let off = [0, 1].map(|j| (world.position[i][j] - at[j]) / ONE);
+                    if !done {
+                        let trucks: Vec<_> = [0, 1].iter().map(|&t| [0, 1].map(|j| (world.position[world.base.trucks[t].unit as usize][j] - at[j]) / ONE)).collect();
+                        stuck.push(format!("{make:?}, turn {turn}, walls {beside}, {out} cm out {way:?}: stuck at {off:?}, trucks {trucks:?}, aim {:?}", [0, 1].map(|j| (world.aim[i][j] - at[j]) / ONE)));
+                    }
+                    world.lost(i);
+                    world.bury(i);
+                    world.alive[i] = false;
+                }
+            }
+        }
+        assert!(stuck.is_empty(), "{} stuck\n{}", stuck.len(), stuck.join("\n"));
     }
 }

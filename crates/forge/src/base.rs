@@ -670,8 +670,13 @@ impl Model for Brick {
             let edge = (n as f32 - 1.0) * 0.45;
             v - (((v + edge) / 0.9).round().clamp(0.0, n as f32 - 1.0) * 0.9 - edge)
         };
-        let across = if matches!(self.cut, Cut::Roof) { p.x + 0.45 } else { near(p.x, self.long) };
-        d = smin(d, cylinder_y(vec3(across, p.y - self.half - 0.04, near(p.z, self.wide)), 0.27, 0.16, 0.02), 0.005);
+        let round = |v: f32| v.abs() - crate::brick::TUCK;
+        let [across, along] = match self.cut {
+            Cut::Plain => [near(p.x, self.long), near(p.z, self.wide)],
+            Cut::Roof => [p.x + 0.45, near(p.z, self.wide)],
+            Cut::Round => [round(p.x), round(p.z)],
+        };
+        d = smin(d, cylinder_y(vec3(across, p.y - self.half - 0.04, along), 0.27, 0.16, 0.02), 0.005);
         let hollow = self.shell(p, 0.13).max(p.y - self.half + 0.16);
         let below = p + vec3(0.0, 0.13, 0.0);
         let hollow = if matches!(self.cut, Cut::Roof) { hollow } else { hollow.min(self.shell(below, 0.13)) };

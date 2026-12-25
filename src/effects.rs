@@ -128,6 +128,38 @@ struct Puff {
     tint: Vec3,
 }
 
+struct Barrel {
+    unit: u16,
+    army: usize,
+    at: Vec3,
+    way: Vec3,
+    age: f32,
+    out: f32,
+    kick: f32,
+}
+
+const LEVEL: f32 = 2.2;
+
+fn slit(site: &sim::Site, slot: usize, aim: Vec3) -> (Vec3, Vec3) {
+    let [x, z] = site.at.map(|v| v as f32 / ONE as f32);
+    let front = site.way().map(|v| v as f32);
+    let (ahead, across) = (vec3(front[0], 0.0, front[1]), vec3(-front[1], 0.0, front[0]));
+    let middle = vec3(x, 2.72, z);
+    let gap = aim - middle;
+    let (a, b) = (gap.dot(ahead), gap.dot(across));
+    let row = slot as f32 - 2.5;
+    let (face, hole) = if a.abs() / 4.25 > b.abs() / 3.75 {
+        let side = if a > 0.0 { (2.2 + ((slot / 2) as f32 - 1.0) * 0.42) * if slot % 2 == 0 { 1.0 } else { -1.0 } } else { row * 0.56 };
+        (ahead * a.signum(), middle + ahead * (4.25 * a.signum()) + across * side)
+    } else {
+        (across * b.signum(), middle + across * (3.75 * b.signum()) + ahead * (row * 0.62))
+    };
+    let flat = vec3(aim.x - hole.x, 0.0, aim.z - hole.z).normalize();
+    let along = flat - face * flat.dot(face);
+    let lean = along * (0.55 / along.length().max(0.55));
+    (hole, (face * flat.dot(face).max(0.6) + lean).normalize())
+}
+
 struct Flash {
     at: Vec3,
     way: Vec3,
@@ -140,6 +172,7 @@ pub struct Effects {
     bodies: Vec<Body>,
     shots: Vec<Shot>,
     flashes: Vec<Flash>,
+    barrels: Vec<Barrel>,
     fliers: Vec<Flier>,
     puffs: Vec<Puff>,
     pub noises: Vec<(Noise, Vec3, f32)>,
@@ -246,6 +279,7 @@ impl Effects {
             bodies: Vec::new(),
             shots: Vec::new(),
             flashes: Vec::new(),
+            barrels: Vec::new(),
             fliers: Vec::new(),
             puffs: Vec::new(),
             noises: Vec::new(),
@@ -304,6 +338,7 @@ impl Effects {
         self.bodies.clear();
         self.shots.clear();
         self.flashes.clear();
+        self.barrels.clear();
         self.fliers.clear();
         self.puffs.clear();
         self.noises.clear();
@@ -312,13 +347,16 @@ impl Effects {
         self.version += 1;
     }
 
-    pub fn stand(&mut self, battle: &Battle, picked: &[u16], ghost: Option<(sim::Make, [f32; 2], bool)>) {
+    pub fn stand(&mut self, battle: &Battle, picked: &[u16], ghost: Option<(sim::Make, u8, [f32; 2], bool)>, flash: Option<(u16, bool, f32)>) {
         self.fixtures.clear();
         self.chosen.clear();
         self.scopes(battle, picked, ghost);
+        self.signal(battle, flash);
+        let lit = flash.filter(|f| !f.1 && f.0 & SITE != 0 && f.2 < 0.6).map(|f| f.0 & !SITE);
         let dt = std::mem::take(&mut self.pace);
         self.turrets(battle);
         self.gear(battle, dt);
+        self.poke(battle, dt);
         if !battle.based {
             self.puddles(battle, dt);
             self.fly();
@@ -335,7 +373,7 @@ impl Effects {
         }
         for (n, s) in board.sites.iter().enumerate().filter(|(_, s)| s.alive()) {
             let plan = s.make.plan();
-            self.obstacles.push(Obstacle::Rect { x: s.at[0], z: s.at[1], half_x: plan.half[0], half_z: plan.half[1], cos: ONE, sin: 0 });
+            self.obstacles.push(Obstacle::Rect { x: s.at[0], z: s.at[1], half_x: s.half()[0], half_z: s.half()[1], cos: ONE, sin: 0 });
             let left = 1.0 - s.melted as f32 / s.most() as f32;
             let sunk = |tall: f32| ((tall * left.max(0.0) + 0.1) * 100.0) as u32;
             let high = tall(s.make, s.level);
@@ -343,15 +381,15 @@ impl Effects {
             let next = if s.make == Make::Tower { tall(s.make, s.level + 1) } else if s.make == Make::Quarters && s.level > 1 { TOP_TALL } else { crown(s.make) };
             let taller = if s.melted > 0 { sunk(next) } else if s.rising { ((next * s.extra as f32 / s.price() as f32 + 0.45) * 100.0) as u32 } else { 0 };
             if picked.contains(&(n as u16)) {
-                self.chosen.push([real(s.at[0]), real(s.at[1]), real(plan.half[0]).hypot(real(plan.half[1])) + 0.9, 0.0]);
+                self.chosen.push([real(s.at[0]), real(s.at[1]), real(s.half()[0]).hypot(real(s.half()[1])) + 0.9, 0.0]);
             }
             let part = (s.health + s.melted) as f32 / s.most() as f32;
             let stage = if !s.ready() || part >= 0.75 { 0 } else if part >= 0.5 { 1 } else if part >= 0.25 { 2 } else { 3 };
-            let half = plan.half.map(real);
+            let half = s.half().map(real);
             let whole = if s.make != Make::Tower && s.level > 1 { crown(s.make) } else { high };
             let broken = |cut: u32| if stage > 0 && cut == 0 { ((whole + 0.5) * 100.0) as u32 } else { cut };
             let (height, taller) = (broken(height), if s.level > 1 { broken(taller) } else { taller });
-            let mark = if picked.contains(&(n as u16)) { 2 } else { 0 } | stage << 2 | if s.make == Make::Tower { 15 } else { (((half[0] + half[1]) * 0.5) as u32).min(14) } << 4;
+            let mark = if lit == Some(n as u16) || picked.contains(&(n as u16)) && flash.is_none_or(|f| f.0 != n as u16 | SITE) { 2 } else { 0 } | stage << 2 | if s.make == Make::Tower { 15 } else { (((half[0] + half[1]) * 0.5) as u32).min(14) } << 4;
             if self.chance().abs() < SMOKE[stage as usize] * dt {
                 let side = [self.chance(), self.chance()].map(|v| if v < 0.0 { -0.5 } else { 0.5 });
                 let at = vec3(real(s.at[0]) + side[0] * half[0], if s.make == Make::Tower { UP_THERE + 1.2 } else { high * (0.95 - 0.2 * stage as f32) }, real(s.at[1]) + side[1] * half[1]);
@@ -361,7 +399,7 @@ impl Effects {
             self.fixtures.push(Instance {
                 position: vec3(real(s.at[0]), 0.0, real(s.at[1])),
                 scale: 1.0,
-                rotation: Quat::axis_angle(Vec3::UP, s.spot as f32 * std::f32::consts::PI),
+                rotation: Quat::axis_angle(Vec3::UP, (s.spot as f32 + s.turn as f32 * 0.5) * std::f32::consts::PI),
                 tint: battle.tints[s.army as usize],
                 kind: if s.make == Make::Tower { TOWERS[s.level as usize - 1] } else { house(s.make) } | mark << 8 | height << 16,
             });
@@ -385,7 +423,7 @@ impl Effects {
                 self.mounts.resize(board.sites.len().max(self.mounts.len()), [0.0; 2]);
                 if s.mounted() && s.melted == 0 {
                     let man = s.guard.filter(|_| s.manned()).map(|u| &battle.units[u as usize]);
-                    let look = man.map_or([sim::ways(s.spot)[0] as f32, 0.0], |u| {
+                    let look = man.map_or(s.way().map(|v| v as f32), |u| {
                         let t = battle.blend();
                         let way = [0, 1].map(|k| u.facing_from[k] as f32 + (u.facing_to[k] - u.facing_from[k]) as f32 * t);
                         let l = way[0].hypot(way[1]).max(1.0);
@@ -421,7 +459,7 @@ impl Effects {
         }
         for s in board.sites.iter().filter(|s| s.alive() && s.melted > 0) {
             let gone = s.melted as f32 / s.most() as f32;
-            let half = s.make.plan().half.map(real);
+            let half = s.half().map(real);
             self.fixtures.push(Instance {
                 position: vec3(real(s.at[0]), 0.0, real(s.at[1])),
                 scale: half[0].hypot(half[1]) * (0.8 + 0.35 * gone),
@@ -457,11 +495,11 @@ impl Effects {
                 }
             }
         }
-        if let Some((make, at, good)) = ghost {
+        if let Some((make, turn, at, good)) = ghost {
             self.fixtures.push(Instance {
                 position: vec3(at[0], 0.0, at[1]),
                 scale: 1.0,
-                rotation: Quat::axis_angle(Vec3::UP, battle.board.spot[battle.side as usize] as f32 * std::f32::consts::PI),
+                rotation: Quat::axis_angle(Vec3::UP, (battle.board.spot[battle.side as usize] as f32 + turn as f32 * 0.5) * std::f32::consts::PI),
                 tint: if good { vec3(0.12, 0.7, 0.1) } else { vec3(0.9, 0.06, 0.03) },
                 kind: house(make) | 3 << 8,
             });
@@ -687,7 +725,7 @@ impl Effects {
         for (n, (pool, pile)) in self.pools.iter_mut().zip(piles).enumerate().filter(|(_, (_, p))| p.scrap) {
             if pool.at != pile.at || pile.amount == 0 {
                 let melted = battle.board.sites.iter().rev().find(|s| s.at == pile.at && !s.alive() && s.melted > 0 && pile.amount > 0);
-                let size = melted.map_or(0.0, |s| real(s.make.plan().half).length() * 1.1);
+                let size = melted.map_or(0.0, |s| real(s.half()).length() * 1.1);
                 *pool = Pool { at: pile.at, size, wait: if melted.is_some() { 0.0 } else { 1.8 } };
             }
             pool.wait -= dt;
@@ -781,14 +819,43 @@ impl Effects {
         vec3(self.chance(), self.chance(), self.chance()) * size
     }
 
-    fn scopes(&mut self, battle: &Battle, picked: &[u16], ghost: Option<(sim::Make, [f32; 2], bool)>) {
+    fn signal(&mut self, battle: &Battle, flash: Option<(u16, bool, f32)>) {
+        let Some((target, hostile, part)) = flash else { return };
+        let real = |v: i32| v as f32 / ONE as f32;
+        let (at, wide) = if target & SITE != 0 {
+            let Some(s) = battle.board.sites.get((target & !SITE) as usize) else { return };
+            (s.at.map(real), real(s.half()[0]).hypot(real(s.half()[1])) + 0.9)
+        } else {
+            if battle.units.get(target as usize).is_none_or(|u| u.figure == sim::FALLEN) {
+                return;
+            }
+            (battle.place(target as usize), if matches!(battle.units[target as usize].figure & 15, 7..=11) { 4.6 } else { 2.2 })
+        };
+        let kind = if hostile { 3.0 } else { 4.0 };
+        self.chosen.push([at[0], at[1], wide + 1.6 * (1.0 - part), kind + 0.95 * (1.0 - part)]);
+    }
+
+    fn poke(&mut self, battle: &Battle, dt: f32) {
+        self.barrels.retain_mut(|b| {
+            b.age += dt;
+            b.out = (b.out + dt * if b.age > LEVEL { -3.0 } else { 6.0 }).min(1.0);
+            b.kick = (b.kick - dt * 7.0).max(0.0);
+            b.out > 0.0 && battle.board.sites.iter().any(|s| s.alive() && s.crew.contains(&b.unit))
+        });
+        for b in &self.barrels {
+            let position = b.at - b.way * (2.55 + 1.3 * (1.0 - b.out) + 0.28 * b.kick * b.kick) - vec3(0.0, 3.13, 0.0);
+            self.fixtures.push(Instance { position, scale: 1.0, rotation: Quat::axis_angle(Vec3::UP, b.way.x.atan2(b.way.z)), tint: self.tints[b.army], kind: mount(Kind::Sniper) });
+        }
+    }
+
+    fn scopes(&mut self, battle: &Battle, picked: &[u16], ghost: Option<(sim::Make, u8, [f32; 2], bool)>) {
         let real = |v: i32| v as f32 / ONE as f32;
         let mut ring = |at: [f32; 2], reach: i32, sort: f32| {
             if reach > 0 {
                 self.chosen.push([at[0], at[1], real(reach), sort + 0.8]);
             }
         };
-        if let Some((make, at, _)) = ghost {
+        if let Some((make, _, at, _)) = ghost {
             let [range, sight] = make.promise();
             ring(at, range, 1.0);
             ring(at, sight, 2.0);
@@ -874,11 +941,21 @@ impl Effects {
                     n => (MUZZLES[(n == 1) as usize], Noise::Shot, 0.7, 1.0),
                 };
                 self.noises.push((noise, at, loud));
-                let from = at + vec3(muzzle.x * cos + muzzle.z * sin, muzzle.y, muzzle.z * cos - muzzle.x * sin);
+                let mut from_at = at + vec3(muzzle.x * cos + muzzle.z * sin, muzzle.y, muzzle.z * cos - muzzle.x * sin);
+                if let Some((s, slot)) = battle.board.sites.iter().filter(|s| s.make == Make::Bunker).find_map(|s| Some((s, s.crew.iter().position(|u| *u == from)?))) {
+                    let (hole, way) = slit(s, slot, aim);
+                    self.barrels.retain(|b| b.unit != from || b.way.dot(way) > 0.5);
+                    match self.barrels.iter_mut().find(|b| b.unit == from) {
+                        Some(b) => (b.at, b.way, b.age, b.kick) = (hole, way, 0.0, 1.0),
+                        None => self.barrels.push(Barrel { unit: from, army: s.army as usize, at: hole, way, age: 0.0, out: 0.4, kick: 1.0 }),
+                    }
+                    from_at = hole + way;
+                }
+                let from = from_at;
                 let army = if to & SITE != 0 { battle.board.sites[(to & !SITE) as usize].army } else { battle.units[to as usize].army } as usize & 127;
                 let mut to = if to & SITE != 0 {
                     let site = &battle.board.sites[(to & !SITE) as usize];
-                    let half = site.make.plan().half.map(|v| v as f32 / ONE as f32);
+                    let half = site.half().map(|v| v as f32 / ONE as f32);
                     let spread = self.scatter(1.0);
                     let near = vec3((from.x - aim.x).clamp(-half[0], half[0]), 0.0, (from.z - aim.z).clamp(-half[1], half[1]));
                     aim + near * 0.8 + vec3(spread.x * 1.5, 2.4 + spread.y * 1.6, spread.z * 1.5)
@@ -1041,7 +1118,7 @@ impl Effects {
             }
             Event::Crash { site, by } => {
                 let s = battle.board.sites[site as usize];
-                let half = s.make.plan().half.map(|v| v as f32 / ONE as f32);
+                let half = s.half().map(|v| v as f32 / ONE as f32);
                 let at = spot(site | SITE).0;
                 let push = (at - spot(by).0).normalize();
                 if s.melted > 0 && by & SITE == 0 && battle.units[by as usize].army & 127 == s.army {

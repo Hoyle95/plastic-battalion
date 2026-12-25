@@ -147,6 +147,24 @@ impl Field {
         Field { goal, cost }
     }
 
+    pub fn lane(&self, p: [i32; 2]) -> [i32; 2] {
+        let at = cell(p);
+        let (x, z) = (at as i32 % WIDTH, at as i32 / WIDTH);
+        let cost = |x: i32, z: i32| if x < 0 || z < 0 || x >= WIDTH || z >= DEPTH { WALL } else { self.cost[(x + z * WIDTH) as usize] & !PLAIN };
+        let whole = |(dx, dz): &(i32, i32)| *dx == 0 || *dz == 0 || cost(x + dx, z) != WALL && cost(x, z + dz) != WALL;
+        let next = AROUND.into_iter().filter(whole).map(|(dx, dz)| (cost(x + dx, z + dz), dx, dz)).min_by_key(|n| n.0);
+        match next.filter(|n| n.0 < cost(x, z)) {
+            Some((_, dx, dz)) => {
+                let own = middle(x, z);
+                let to = middle(x + dx, z + dz);
+                let off = if dx == 0 { (p[0] - own[0]).abs() } else if dz == 0 { (p[1] - own[1]).abs() } else { ((p[0] - own[0]) * dz - (p[1] - own[1]) * dx).abs() };
+                let to = if off > ONE / 2 { own } else { to };
+                unit((to[0] - p[0]) as i64, (to[1] - p[1]) as i64)
+            }
+            None => [0, 0],
+        }
+    }
+
     pub fn direction(&self, p: [i32; 2]) -> [i32; 2] {
         let at = cell(p);
         let (x, z) = (at as i32 % WIDTH, at as i32 / WIDTH);
