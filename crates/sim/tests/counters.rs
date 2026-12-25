@@ -76,7 +76,7 @@ fn buildings_take_as_long_as_the_button_says() {
         let start = Start { ai: [Skill::Person, Skill::Person, Skill::Empty, Skill::Empty], trucks: 1, soldiers: 0, fog: false, ..Start::default() };
         let mut world = World::with_bases(&[], &[[-130 * ONE, 40 * ONE], [130 * ONE, -40 * ONE]], [-110 * ONE, 0], 3, start);
         world.gift(90000);
-        world.step(&[give(0, vec![0], Act::Build { make: make as u8, x: -84 * ONE, z: 24 * ONE })]);
+        world.step(&[give(0, vec![0], Act::Build { make: make as u8, turn: 0, x: -84 * ONE, z: 24 * ONE })]);
         if world.board().sites.len() < 3 {
             continue;
         }

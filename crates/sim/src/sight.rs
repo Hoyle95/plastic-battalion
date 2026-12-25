@@ -96,7 +96,7 @@ impl Site {
     }
 
     fn corners(&self) -> [[i32; 2]; 5] {
-        let [x, z] = self.make.plan().half;
+        let [x, z] = self.half();
         [[0, 0], [-x, -z], [x, -z], [-x, z], [x, z]].map(|[a, b]| [self.at[0] + a, self.at[1] + b])
     }
 }
@@ -230,7 +230,7 @@ impl World {
                 open(s.army, s.at, s.sight(), true);
                 continue;
             }
-            let [x, z] = s.make.plan().half.map(|h| h + CELL);
+            let [x, z] = s.half().map(|h| h + CELL);
             for [a, b] in [[-x, 0], [x, 0], [0, -z], [0, z]] {
                 open(s.army, [s.at[0] + a, s.at[1] + b], s.sight() - a.abs().max(b.abs()) / ONE, false);
             }

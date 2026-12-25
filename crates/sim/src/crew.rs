@@ -1,7 +1,7 @@
 use crate::burner::Menace;
 use crate::*;
 
-pub const CREW: usize = 4;
+pub const CREW: usize = 6;
 const BESIDE: i64 = 10 * ONE as i64;
 const TOUCH: i64 = 4 * ONE as i64;
 const REACH: i64 = 45 * ONE as i64;
@@ -17,6 +17,7 @@ pub struct Fixer {
     pub patient: Option<u16>,
     pub busy: bool,
     pub foe: Option<u16>,
+    pub(crate) charge: Option<u16>,
     pub(crate) goal: Option<[i32; 2]>,
     pub(crate) menace: Menace,
     pub(crate) alarm: u8,
@@ -24,7 +25,7 @@ pub struct Fixer {
 
 impl Fixer {
     pub(crate) fn new(unit: u16) -> Fixer {
-        Fixer { unit, patient: None, busy: false, foe: None, goal: None, menace: Menace::default(), alarm: 0 }
+        Fixer { unit, patient: None, busy: false, foe: None, charge: None, goal: None, menace: Menace::default(), alarm: 0 }
     }
 }
 
@@ -33,7 +34,7 @@ impl Site {
         self.crew.iter().filter(|u| **u != ALONE).count()
     }
 
-    pub(crate) fn room(&self) -> usize {
+    pub fn room(&self) -> usize {
         match self.make {
             Make::Tower => self.guard.is_none() as usize,
             Make::Bunker => CREW - self.crewed(),
@@ -59,12 +60,12 @@ impl World {
     pub(crate) fn evict(&mut self, n: usize, hurt: bool) {
         let site = self.base.board.sites[n];
         self.base.board.sites[n].crew = [ALONE; CREW];
-        let (door, side) = (site.door(), ways(site.spot)[0]);
+        let door = site.door();
         for (k, u) in site.crew.into_iter().enumerate().filter(|(_, u)| *u != ALONE) {
             let i = u as usize;
-            let at = self.open_spot([door[0], door[1] + (k as i32 * 2 - 3) * SLOT / 2], 0);
+            let at = self.open_spot(site.from(door, 0, (k as i32 * 2 + 1 - CREW as i32) * SLOT / 2), 0);
             self.post[i] = ALONE;
-            (self.position[i], self.previous[i], self.aim[i], self.front[i]) = (at, at, at, [side * ONE, 0]);
+            (self.position[i], self.previous[i], self.aim[i], self.front[i]) = (at, at, at, site.front());
             if hurt {
                 self.health[i] = (self.health[i] / 2).max(1);
             }
@@ -76,7 +77,7 @@ impl World {
         let slot = site.crew.iter().position(|u| *u == i as u16).unwrap_or(0);
         let look = match self.aimed(&self.previous, site.at, self.target[i]) {
             Some(p) => unit((p[0] - site.at[0]) as i64, (p[1] - site.at[1]) as i64),
-            None => [[ONE, 0], [-ONE, 0], [0, ONE], [0, -ONE]][slot],
+            None => [[ONE, 0], [-ONE, 0], [0, ONE], [0, -ONE]][slot % 4],
         };
         self.turn(i, look);
         let toward = [0, 1].map(|k| site.at[k] + look[k] * 40);
@@ -191,7 +192,27 @@ impl World {
         if (self.tick + i as u64).is_multiple_of(HEAL) {
             near.iter().for_each(|&u| self.health[u] += 1);
         }
-        self.base.board.fixers[k] = Fixer { unit: own, patient, busy: patient.is_some(), foe: None, goal: None, menace: Menace::default(), alarm: 0 };
+        self.base.board.fixers[k] = Fixer { unit: own, patient, busy: patient.is_some(), foe: None, charge: None, goal: None, menace: Menace::default(), alarm: 0 };
+    }
+
+    fn cures(&self, i: usize, u: usize) -> bool {
+        let kin = if self.kind[i] == Kind::Medic { self.kind[u].class() == Class::Soldier && self.kind[u] != Kind::Windup && self.inside(u).is_none() } else { self.kind[u].class() != Class::Soldier };
+        kin && u != i && self.alive[u] && !self.foes(self.army_of[u], self.army_of[i]) && self.health[u] < self.kind[u].health()
+    }
+
+    pub(crate) fn aid(&mut self, army: u8, units: &[u16], unit: u16) {
+        if unit as usize >= self.position.len() {
+            return;
+        }
+        for k in 0..self.base.board.fixers.len() {
+            let own = self.base.board.fixers[k].unit;
+            if units.contains(&own) && self.army_of[own as usize] == army && self.cures(own as usize, unit as usize) {
+                let there = self.position[unit as usize];
+                self.go(own, there, there);
+                let f = &mut self.base.board.fixers[k];
+                (f.charge, f.patient, f.goal, f.alarm) = (Some(unit), Some(unit), Some(self.aim[own as usize]), 0);
+            }
+        }
     }
 
     pub(crate) fn mend(&mut self) {
@@ -200,7 +221,7 @@ impl World {
             if self.kind[i] == Kind::Fixer && self.brave(k) {
                 continue;
             }
-            let Fixer { unit: own, patient, goal, menace, alarm, .. } = self.base.board.fixers[k];
+            let Fixer { unit: own, patient, charge, goal, menace, alarm, .. } = self.base.board.fixers[k];
             let army = self.army_of[i];
             let medic = self.kind[i] == Kind::Medic;
             if let Some(n) = self.inside(i) {
@@ -211,13 +232,15 @@ impl World {
             let fits = |u: usize| if medic { self.kind[u].class() == Class::Soldier && self.kind[u] != Kind::Windup && self.inside(u).is_none() && !self.drops(u) } else { self.kind[u].class() != Class::Soldier };
             let ill = |u: usize| u != i && self.alive[u] && fits(u) && !self.foes(self.army_of[u], army) && self.health[u] < self.kind[u].health();
             let mut patient = patient.filter(|&u| ill(u as usize) && self.away(i, self.position[u as usize]) < REACH * 3 / 2);
+            let charge = charge.filter(|&u| ill(u as usize));
+            patient = charge.or(patient);
             let idle = self.gap(i) < 3 * ONE as i64;
             if (self.tick + i as u64).is_multiple_of(10) && patient.is_none() && idle {
                 let near = (0..self.position.len()).filter(|&u| ill(u) && self.away(i, self.position[u]) < REACH);
                 patient = near.min_by_key(|&u| (self.away(i, self.position[u]), u)).map(|u| u as u16);
             }
             let mut goal = goal;
-            let called = patient.is_some() && goal == Some(self.aim[i]);
+            let called = charge.is_some() || patient.is_some() && goal == Some(self.aim[i]);
             let mut busy = false;
             if let Some(u) = patient.map(|u| u as usize) {
                 let there = self.position[u];
@@ -232,7 +255,7 @@ impl World {
                         if (self.tick + i as u64).is_multiple_of(HEAL) {
                             self.health[u] += 1;
                         }
-                        self.base.board.fixers[k] = Fixer { unit: own, patient, busy, foe: None, goal, menace, alarm };
+                        self.base.board.fixers[k] = Fixer { unit: own, patient, busy, foe: None, charge, goal, menace, alarm };
                         continue;
                     }
                     self.beside(i, there);
@@ -254,7 +277,7 @@ impl World {
                 self.accompany(i);
                 goal = Some(self.aim[i]);
             }
-            self.base.board.fixers[k] = Fixer { unit: own, patient, busy, foe: None, goal, menace, alarm };
+            self.base.board.fixers[k] = Fixer { unit: own, patient, busy, foe: None, charge, goal, menace, alarm };
         }
     }
 

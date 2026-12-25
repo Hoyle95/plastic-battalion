@@ -71,7 +71,7 @@ fn a_building_is_remembered_as_it_was() {
         copy(&world, 0, &mut memory);
     }
     assert!(!world.alive(scout as usize));
-    world.step(&[give(1, &[builder], Act::Build { make: Make::Barracks as u8, x: 96 * ONE, z: -34 * ONE })]);
+    world.step(&[give(1, &[builder], Act::Build { make: Make::Barracks as u8, turn: 0, x: 96 * ONE, z: -34 * ONE })]);
     run(&mut world, 1500);
     let (units, board, _) = copy(&world, 0, &mut memory);
     assert!(world.board().sites[2].alive() && !board.sites[2].alive());

@@ -152,7 +152,7 @@ fn options() -> Options {
             "--stats" => o.stats = true,
             "--capture" => o.capture = Some(next()),
             "--benchmark" => o.benchmark = true,
-            "--rich" | "--parade" | "--towers" | "--workshop" | "--scuffle" | "--dug" => {}
+            "--rich" | "--parade" | "--towers" | "--dugout" | "--workshop" | "--scuffle" | "--dug" => {}
             "--film" => o.film = Some(next()),
             "--both" => o.both = true,
             "--teams" => {
@@ -405,7 +405,7 @@ fn run(only: only::Only) -> Result<(), String> {
                 effects.take(event, &battle);
             }
             effects.update(flow);
-            effects.stand(&battle, command.picked_sites(), None);
+            effects.stand(&battle, command.picked_sites(), None, command.flash());
             sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
             if !menu.playing {
                 camera.jump(drift(started.elapsed().as_secs_f32()));
@@ -838,6 +838,9 @@ fn run(only: only::Only) -> Result<(), String> {
             }
         } else {
             if menu.playing {
+                if command.placing().is_some() && keys.tilts_and_rotates() {
+                    input.tilt = input.tilt.min(0.0);
+                }
                 camera.update(&input, dt.min(0.1));
                 if battle.watching {
                     command.watch(&mut input, &mut screen, &mut camera, size);
@@ -873,7 +876,7 @@ fn run(only: only::Only) -> Result<(), String> {
         }
         effects.update(flow);
         let ghost = command.ghost(&camera, size.0 as f32 / size.1 as f32, &battle, &scene.obstacles);
-        effects.stand(&battle, command.picked_sites(), ghost);
+        effects.stand(&battle, command.picked_sites(), ghost, command.flash());
         sound.watch(&battle, begun, menu.playing && benchmark.is_none());
         sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
         sound.stage(menu.playing);

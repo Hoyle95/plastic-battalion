@@ -43,12 +43,19 @@ impl Site {
         if self.make == Make::Tower && self.who == Kind::Medic && self.manned() { NURSED[self.topped() as usize] } else { 0 }
     }
 
+    pub fn admits(&self, kind: Kind) -> bool {
+        match self.make {
+            Make::Bunker => kind == Kind::Soldier,
+            _ => kind.class() == Class::Soldier && kind != Kind::Windup,
+        }
+    }
+
     pub fn welcomes(&self) -> bool {
         self.room() > 0 && self.ready() && !self.doomed
     }
 
     fn foot(&self) -> [i32; 2] {
-        [self.at[0] + ways(self.spot)[0] * (self.make.plan().half[0] + ONE / 2), self.at[1]]
+        self.from(self.at, self.half()[self.turn as usize % 2] + ONE / 2, 0)
     }
 }
 
@@ -105,7 +112,7 @@ impl World {
 
     pub(crate) fn enter(&mut self, army: u8, n: usize, units: &[u16]) {
         let at = self.base.board.sites[n].at;
-        let fit = |u: &u16| self.kind[*u as usize].class() == Class::Soldier && self.kind[*u as usize] != Kind::Windup && self.inside(*u as usize).is_none();
+        let fit = |u: &u16| self.base.board.sites[n].admits(self.kind[*u as usize]) && self.inside(*u as usize).is_none();
         let mut chosen: Vec<u16> = units.iter().copied().filter(fit).collect();
         if chosen.is_empty() {
             return;
@@ -120,8 +127,14 @@ impl World {
         chosen.into_iter().for_each(|u| self.approach(u, n));
     }
 
+    fn gate(&self, n: usize) -> [i32; 2] {
+        let site = &self.base.board.sites[n];
+        let door = site.door();
+        self.beside_site(site, door, door).unwrap_or(door)
+    }
+
     fn approach(&mut self, u: u16, n: usize) {
-        let door = self.base.board.sites[n].door();
+        let door = self.gate(n);
         self.post[u as usize] = n as u16;
         self.go(u, door, door);
     }
@@ -165,12 +178,12 @@ impl World {
                 continue;
             }
             (site.guard, site.leaving) = (None, false);
-            let (i, step, side) = (u as usize, site.step, ways(site.spot)[0]);
+            let (i, step, front) = (u as usize, site.step, site.front());
             self.post[i] = ALONE;
             self.position[i] = step;
             self.aim[i] = step;
             self.lift[i] = [0; 2];
-            self.front[i] = [side * ONE, 0];
+            self.front[i] = front;
         }
         for i in 0..self.post.len() {
             let n = self.post[i] as usize;
@@ -180,7 +193,7 @@ impl World {
             let site = self.base.board.sites[n];
             if !site.welcomes() {
                 self.post[i] = ALONE;
-            } else if self.away(i, self.aim[i]) < HAND && self.away(i, site.door()) < 4 * HAND {
+            } else if self.away(i, self.aim[i]) < if self.aim[i] == site.door() { HAND } else { 2 * HAND } && self.away(i, site.edge(self.position[i], 0)) < 4 * HAND {
                 if site.make == Make::Bunker { self.man(i, n) } else { self.board_tower(i, n) }
             } else if (self.tick + i as u64).is_multiple_of(100) {
                 self.approach(i as u16, n);
@@ -198,11 +211,11 @@ impl World {
         let (climb, foot) = (site.climb as i32, site.foot());
         let mix = |a: [i32; 2], b: [i32; 2], part: i32, whole: i32| [0, 1].map(|k| a[k] + (b[k] - a[k]) * part / whole);
         let look = if climb < CLIMB as i32 {
-            [-ways(site.spot)[0] * ONE, 0]
-        } else if let Some(p) = self.aimed(&self.previous, site.at, self.target[i]) {
+            site.front().map(|v| -v)
+        } else if let Some(p) = self.aimed(&self.previous, site.at, if self.target[i] == ALONE { self.prey[i] } else { self.target[i] }) {
             unit((p[0] - site.at[0]) as i64, (p[1] - site.at[1]) as i64)
         } else {
-            [ways(site.spot)[0] * ONE, 0]
+            site.front()
         };
         self.turn(i, look);
         let stand = if site.mounted() { [0, 1].map(|k| site.at[k] - self.facing[i][k] * BEHIND / ONE) } else { site.at };
@@ -238,7 +251,7 @@ impl World {
                 continue;
             }
             let wanted = if self.outgunned(army) { Kind::Bazooka } else { Kind::Soldier };
-            let fit = |i: &usize| self.army_of[*i] == army && (matches!(self.kind[*i], Kind::Soldier | Kind::Grenadier | Kind::Gunner) || self.kind[*i] == wanted) && self.away(*i, site.at) < 70 * ONE as i64;
+            let fit = |i: &usize| self.army_of[*i] == army && site.admits(self.kind[*i]) && (matches!(self.kind[*i], Kind::Soldier | Kind::Grenadier | Kind::Gunner) || self.kind[*i] == wanted) && self.away(*i, site.at) < 70 * ONE as i64;
             let own: Vec<usize> = self.fighters().filter(fit).collect();
             if own.len() < 4 {
                 continue;

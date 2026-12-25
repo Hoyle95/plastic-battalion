@@ -33,7 +33,7 @@ fn until(world: &mut World, what: &str, done: impl Fn(&World) -> bool) {
 
 fn tower(world: &mut World) -> u16 {
     let trucks: Vec<u16> = (12..15).collect();
-    world.step(&[give(0, &trucks, Act::Build { make: Make::Tower as u8, x: AT[0], z: AT[1] })]);
+    world.step(&[give(0, &trucks, Act::Build { make: Make::Tower as u8, turn: 0, x: AT[0], z: AT[1] })]);
     assert_eq!(world.board().sites.len(), 3);
     until(world, "the tower is built", |w| w.board().sites[2].ready());
     2

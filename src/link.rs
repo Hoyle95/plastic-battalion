@@ -782,9 +782,10 @@ mod tests {
         room[1].0.ask(Ask::Team(3));
         room[2].0.ask(Ask::Ready(true));
         room[1].0.say(EVERYONE, "  hello ");
-        pump(&mut room);
+        let heard = |room: &mut Room, text: &str| room.iter().all(|(link, table)| *table == room[0].1 && link.chat.iter().any(|s| s.text == text));
+        until(&mut room, |room| heard(room, "hello"));
         room[0].0.say(EVERYONE, "hi");
-        pump(&mut room);
+        until(&mut room, |room| heard(room, "hi") && room[0].1.title(1) == "Samantha" && room[0].1.seats[2].ready);
         for (link, table) in &room {
             assert_eq!(*table, room[0].1);
             assert_eq!((table.title(1).as_str(), table.seats[1].team, table.seats[2].ready), ("Samantha", 3, true));
@@ -793,16 +794,16 @@ mod tests {
             assert!(link.chat.iter().any(|s| s.text == "Alex is playing"));
         }
         room[0].1.open(1);
-        pump(&mut room);
+        until(&mut room, |room| room[1].0.trouble.is_some() && !room[2].1.person(1) && [0, 2].iter().all(|n| room[*n].0.chat.back().unwrap().text.ends_with("by host")));
         assert_eq!(room[1].0.trouble.as_deref(), Some(net::sorry(REMOVED)));
         assert!(!room[2].1.person(1) && [0, 2].iter().all(|n: &usize| room[*n].0.chat.back().unwrap().text == "Samantha booted by host"));
         room.remove(1);
         come(&mut room, "New").unwrap();
         assert_eq!(room[2].0.side as usize, ARMIES);
         put(&mut room, "New", 1);
-        assert_eq!(room[2].0.side, 1);
+        until(&mut room, |room| room[2].0.side == 1);
         room.remove(0);
-        pump(&mut room);
+        until(&mut room, |room| room.iter().all(|r| r.0.trouble.is_some()));
         assert!(room.iter().all(|r| r.0.trouble.as_deref() == Some("The host has left")));
     }
 

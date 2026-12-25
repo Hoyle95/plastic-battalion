@@ -135,6 +135,33 @@ impl World {
         }
     }
 
+    pub fn dugout(&mut self) {
+        self.gift(90000);
+        self.step(&[]);
+        self.base.board.tier[0] = 3;
+        let home = self.base.board.sites[0].at;
+        let side = ways(self.base.board.spot[0])[0];
+        let at = |x: i32, z: i32| [home[0] + side * x * ONE, home[1] + z * ONE];
+        let n = self.base.board.sites.len();
+        let units = self.base.trucks.iter().map(|t| t.unit).filter(|&u| self.army_of[u as usize] == 0).collect();
+        let [x, z] = at(26, -8);
+        self.step(&[Order { army: 0, units, act: Act::Build { make: Make::Bunker as u8, turn: 0, x, z } }]);
+        for _ in 0..3000 {
+            self.step(&[]);
+            if self.base.board.sites.get(n).is_none_or(|s| s.ready()) {
+                break;
+            }
+        }
+        let crew: Vec<u16> = (0..crate::CREW as i32).filter_map(|k| self.spawn(0, Kind::Soldier, at(36, -14 + k * 3))).map(|u| u as u16).collect();
+        self.step(&[Order { army: 0, units: crew, act: Act::Enter { site: n as u16 } }]);
+        for _ in 0..500 {
+            self.step(&[]);
+        }
+        for k in 0..12 {
+            self.spawn(1, Kind::Soldier, at(20 + k % 6 * 3, 22 + k / 6 * 3));
+        }
+    }
+
     pub fn parade(&mut self) {
         self.gift(90000);
         self.step(&[]);
@@ -144,7 +171,7 @@ impl World {
         for (make, x, z) in [(Make::Barracks, 0, -18), (Make::Bunker, 22, -14), (Make::Flak, 22, -28), (Make::Garage, 0, 22)] {
             let [x, z] = at(x, z);
             let units = self.base.trucks.iter().map(|t| t.unit).filter(|&u| self.army_of[u as usize] == 0).collect();
-            self.step(&[Order { army: 0, units, act: Act::Build { make: make as u8, x, z } }]);
+            self.step(&[Order { army: 0, units, act: Act::Build { make: make as u8, turn: 0, x, z } }]);
             for _ in 0..3000 {
                 if self.base.board.sites.iter().all(|s| s.army != 0 || s.ready()) {
                     break;
@@ -181,7 +208,7 @@ impl World {
             let had = self.base.board.sites.len();
             let units: Vec<u16> = self.base.trucks.iter().map(|t| t.unit).filter(|&u| self.army_of[u as usize] == 0).collect();
             for shift in 0..12 {
-                self.step(&[Order { army: 0, units: units.clone(), act: Act::Build { make: Make::Tower as u8, x, z: z - shift * 7 * ONE } }]);
+                self.step(&[Order { army: 0, units: units.clone(), act: Act::Build { make: Make::Tower as u8, turn: 0, x, z: z - shift * 7 * ONE } }]);
                 if self.base.board.sites.len() > had {
                     break;
                 }

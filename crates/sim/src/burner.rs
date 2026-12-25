@@ -52,7 +52,7 @@ impl World {
 
     pub(crate) fn besieged(&self, n: usize) -> bool {
         let site = &self.base.board.sites[n];
-        let [x, z] = site.make.plan().half;
+        let [x, z] = site.half();
         let mut count = 0;
         self.threats(site.at, site.army, ALARM + (x.max(z) + 3 * ONE) as i64, &mut |_, _| count += 1);
         count > 0

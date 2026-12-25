@@ -49,7 +49,7 @@ Choose units or a building to see how far they can shoot (orange ring) and see (
 
 **The radio man** calls paratroops (240 plastic) or a bombing run (280 plastic) to a place you can see, then waits a minute. Anti-air guns can shoot the plane down. Every few seconds he also marks enemies hidden in the fog around him with red circles. You can't attack those until someone sees them.
 
-**The repair truck** runs from enemies, but uses its arm on a soldier who comes close. Right click an enemy to make it attack.
+**The repair truck** runs from enemies, but uses its arm on a soldier who comes close. Right click an enemy to make it attack, or a damaged vehicle to send it there. A **medic** goes to a hurt soldier you right click in the same way.
 
 Broken soldiers melt into pools of plastic, which trucks can collect.
 
@@ -59,7 +59,7 @@ You only see what your army and your team can see. Nobody sees through books, mu
 
 ## Towers, bunkers and anti-air guns
 
-A **bunker** holds up to four soldiers, who fire from cover. An **anti-air gun** needs nobody inside, and only shoots at things that fly.
+A **bunker** holds up to six riflemen, and nobody else, who fire from cover. The sign above it shows how many are inside, such as 2/6. An **anti-air gun** needs nobody inside, and only shoots at things that fly.
 
 An empty tower does nothing. Choose a soldier, then right click the tower to send them up. They shoot further and straighter from there, and what else the tower does depends on who you choose.
 
@@ -79,6 +79,8 @@ An empty tower does nothing. Choose a soldier, then right click the tower to sen
 | Mortar | Can hit enemies close by | **Heavy mortar:** fast shelling, very far away |
 | Radio man | Hears further, and can call planes | **Radio mast:** hears furthest, and calls are ready twice as fast |
 | Medic | Heals soldiers near the tower | **First aid post:** heals up to six soldiers at once |
+
+Soldiers in a tower or bunker shoot at enemies in range by themselves. To choose one, click the tower or bunker, then right click the enemy.
 
 Click the tower to upgrade it, or to make the soldier leave. **A level 3 tower goes back to level 2 when its soldier leaves**, and the 150 plastic is gone. Press Leave a second time if you are sure.
 
@@ -152,7 +154,7 @@ These are the keys the game starts with. Press **K** to change them.
 | Zoom | Mouse wheel |
 | Turn and tilt | Hold the middle mouse button and drag |
 | Turn | Q and E |
-| Tilt | R and F |
+| Tilt | R and F. R turns the building instead while you are placing one |
 | Look somewhere else | Click the small map |
 | Reset the view | Home |
 
@@ -183,7 +185,9 @@ These are the keys the game starts with. Press **K** to change them.
 |---|---|
 | Place a building | Click its button, or press Z, X, C, V, B, comma or full stop, then click near your base. Hold Shift to place more than one |
 | Upgrade the headquarters, a barracks or a tower | Click it, then J |
-| Put soldiers in a tower or bunker | Choose them, then right click it |
+| Turn a building before you place it | R |
+| Put soldiers in a tower or bunker | Choose them, then right click it. It flashes |
+| Aim a tower or bunker | Click it, then right click an enemy |
 | Make them leave | Click the tower or bunker, then Space |
 | Melt down a building, finished or not | Click it, then Delete. Again to stop. Or choose trucks, then Ctrl + right click it |
 

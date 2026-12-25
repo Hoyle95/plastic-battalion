@@ -10,6 +10,7 @@ const WALL: f32 = 0.13;
 const LID: f32 = 0.16;
 const STUD: f32 = 0.27;
 const RISE: f32 = 0.2;
+pub const TUCK: f32 = 0.4;
 const TUBE: [f32; 2] = [0.34, 0.24];
 
 type Corner = (Vec3, Vec3);
@@ -148,10 +149,10 @@ fn shape(brick: &Brick, sides: usize, open: bool) -> Mould {
         let edge = x - EDGE;
         let mut rim = Vec::new();
         for [sx, sz] in [[-1.0, -1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]] {
-            let center = vec3(sx * 0.45, y, sz * 0.45);
+            let center = vec3(sx * TUCK, y, sz * TUCK);
             let reach = |way: Vec3| {
                 let along = center.x * way.x + center.z * way.z;
-                let mut far = -along + (along * along - 0.405 + edge * edge).sqrt();
+                let mut far = -along + (along * along - 2.0 * TUCK * TUCK + edge * edge).sqrt();
                 for (c, w) in [(center.x, way.x), (center.z, way.z)] {
                     if c * w < 0.0 {
                         far = far.min(-c / w);
@@ -170,7 +171,10 @@ fn shape(brick: &Brick, sides: usize, open: bool) -> Mould {
         }
         let mut ring = |from, to| m.lathe(Vec3::ZERO, &angles, from, to);
         ring([edge, y, 0.0, 1.0], [x, y - EDGE, 1.0, 0.0]);
-        ring([x, y - EDGE, 1.0, 0.0], [x, EDGE - y, 1.0, 0.0]);
+        let steps = [y - EDGE, y - 0.06, y - 0.14, y - 0.3, EDGE - y];
+        for pair in steps.windows(2) {
+            ring([x, pair[0], 1.0, 0.0], [x, pair[1], 1.0, 0.0]);
+        }
         ring([x, EDGE - y, 1.0, 0.0], [edge, -y, 0.0, -1.0]);
         let inner = if open { x - WALL } else { 0.0 };
         ring([edge, -y, 0.0, -1.0], [inner, -y, 0.0, -1.0]);

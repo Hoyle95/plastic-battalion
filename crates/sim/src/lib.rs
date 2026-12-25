@@ -116,7 +116,7 @@ pub enum Act {
     Hunt { x: i32, z: i32 },
     Strike { target: u16 },
     Halt,
-    Build { make: u8, x: i32, z: i32 },
+    Build { make: u8, turn: u8, x: i32, z: i32 },
     Train { site: u16, pick: u8 },
     Upgrade { site: u16 },
     Duty { what: u8 },
@@ -127,6 +127,8 @@ pub enum Act {
     Leave,
     Burn { target: u16 },
     Enter { site: u16 },
+    Aid { unit: u16 },
+    Aim { site: u16, target: u16 },
     Out { site: u16 },
     Call { what: u8, x: i32, z: i32 },
 }
@@ -509,6 +511,16 @@ impl World {
             && !self.obstacles.iter().any(|o| o.covers(p[0], p[1], margin))
     }
 
+    pub(crate) fn beside_site(&self, site: &Site, from: [i32; 2], spot: [i32; 2]) -> Option<[i32; 2]> {
+        if self.free(spot, 2 * ONE) {
+            return Some(spot);
+        }
+        let start = [site.at[0], site.at[1] - HALF_Z * ONE];
+        let [x, z] = site.half().map(|h| (h + 4 * ONE) * 2);
+        let ring = (0..16).map(|k| site.around(start, 2 * (x + z) * k / 16)).filter(|&p| self.free(p, 2 * ONE));
+        ring.min_by_key(|p| (length((p[0] - from[0]) as i64, (p[1] - from[1]) as i64), *p))
+    }
+
     fn open_spot(&self, p: [i32; 2], margin: i32) -> [i32; 2] {
         let p = [
             p[0].clamp(-HALF_X * ONE + EDGE + margin, HALF_X * ONE - EDGE - margin),
@@ -580,12 +592,13 @@ impl World {
             return;
         }
         units.iter().for_each(|&u| self.den[u as usize] = None);
-        if matches!(order.act, Act::Strike { .. } | Act::March { .. } | Act::Hunt { .. } | Act::Halt) {
+        if matches!(order.act, Act::Strike { .. } | Act::March { .. } | Act::Hunt { .. } | Act::Halt | Act::Aid { .. }) {
             units.iter().for_each(|&u| self.post[u as usize] = ALONE);
         }
         if !matches!(order.act, Act::Work { .. }) {
             self.base.trucks.iter_mut().filter(|t| units.contains(&t.unit)).for_each(|t| t.chore = None);
         }
+        self.base.board.fixers.iter_mut().filter(|f| units.contains(&f.unit)).for_each(|f| f.charge = None);
         self.decree(order.army, order.act, &units);
         if units.is_empty() {
             return;
@@ -1245,8 +1258,8 @@ impl World {
             let clear = self.blind[i] == 0;
             let mut wish = [0; 2];
             let way = length((field.goal[0] - here[0]) as i64, (field.goal[1] - here[1]) as i64);
-            if led && !clear && way > 12 * one {
-                wish = field.direction(here);
+            if led && !clear && (way > NEAR || self.ground.sees(field.goal, aim)) {
+                wish = if self.blind[i] > 8 || way <= NEAR { field.lane(here) } else { field.direction(here) };
             }
             if wish == [0, 0] && far > one / 3 {
                 wish = unit(ax, az);
@@ -1277,7 +1290,8 @@ impl World {
             let pace = pace * (960 + (self.rank[i] as i64 * 37) % 128) / one;
 
             let (bx, bz) = bin(here);
-            if !truck && wish != [0, 0] && far > LOOK as i64 {
+            let slips = self.post[i] != ALONE;
+            if !truck && !slips && wish != [0, 0] && far > LOOK as i64 {
                 wish = self.dodge(i, here, wish, hand);
             }
             let mut push = [0i64; 2];
@@ -1293,7 +1307,7 @@ impl World {
                     }
                     let spacing = if !stand && self.rest_packed[k] == self.rest[i] { SPACING } else { SQUEEZE };
                     let square = dx * dx + dz * dz;
-                    if square >= spacing * spacing || self.sorted[k] as usize == i {
+                    if square >= spacing * spacing || self.sorted[k] as usize == i || slips && self.kind[self.sorted[k] as usize].class() == Class::Vehicle {
                         continue;
                     }
                     if square == 0 {
@@ -1323,7 +1337,7 @@ impl World {
                 }
                 let d = length(dx, dz).max(1);
                 if d < berth {
-                    let depth = (berth - d) / if truck { 4 } else { 1 };
+                    let depth = (berth - d) / if slips { 16 } else if truck { 4 } else { 1 };
                     push[0] += (dx - dz * hand / 4) * depth / d;
                     push[1] += (dz + dx * hand / 4) * depth / d;
                 }
@@ -1363,7 +1377,11 @@ impl World {
                 there = [here[0] + out[0] * SPEED / (2 * ONE), here[1] + out[1] * SPEED / (2 * ONE)];
             } else if !self.ground.open(there) {
                 self.blind[i] = 40;
-                if self.ground.open([there[0], here[1]]) {
+                let lane = if led { field.lane(here) } else { [0, 0] };
+                let ahead = [0, 1].map(|k| here[k] + (lane[k] as i64 * pace.max(SPEED as i64 / 2) / one) as i32);
+                if lane != [0, 0] && !stand && self.ground.open(ahead) {
+                    there = ahead;
+                } else if self.ground.open([there[0], here[1]]) {
                     there[1] = here[1];
                 } else if self.ground.open([here[0], there[1]]) {
                     there[0] = here[0];
