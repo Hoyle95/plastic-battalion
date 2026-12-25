@@ -9,10 +9,11 @@
 You win when the enemy has no buildings left.
 
 1. Choose **Play Offline**, then set each place to **AI** or leave it **Open** (nobody starts there), and pick the teams, the starting plastic and the army size. The computer follows the same rules as you at every level.
-2. You start with a headquarters and one truck. Make more trucks there. They collect plastic from piles of toy bricks by themselves.
+2. You start with a headquarters and one truck. Make more trucks there. They collect plastic by themselves, from piles of toy bricks and of bottle caps, buttons, dice, pegs and straws.
 3. Build a **barracks** first, and make soldiers there.
 4. Build a **depot**, a vat of melted plastic, near a pile to shorten the trucks' trip, and **towers** to guard your base. A tower needs a soldier inside.
 5. **Upgrade the barracks** for more kinds of soldier, and **your headquarters** to open the garage and the bunker. A third headquarters, once you have a garage, opens the last units.
+6. **Fight for the middle.** The toy dinosaur and the bucket hold twice as much plastic as a pile, and a truck carries three times its usual load from them. Your trucks only go there when you tell them to: choose them, then right click the dinosaur or the bucket. Guard them, as a full truck is worth attacking.
 
 The first attack comes after about three minutes, or six on easy.
 

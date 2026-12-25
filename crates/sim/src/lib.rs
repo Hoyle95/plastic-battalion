@@ -23,8 +23,8 @@ use field::{Field, Ground};
 
 pub const ONE: i32 = 1024;
 pub const TICKS_PER_SECOND: u32 = 20;
-pub const HALF_X: i32 = 150;
-pub const HALF_Z: i32 = 90;
+pub const HALF_X: i32 = 168;
+pub const HALF_Z: i32 = 114;
 pub const MAX_UNITS: usize = 16384;
 pub const SHARE: usize = MAX_UNITS / ARMIES;
 pub const SPACING: i32 = 2662;
@@ -400,9 +400,13 @@ impl World {
     }
 
     pub fn with_bases(obstacles: &[Obstacle], piles: &[[i32; 2]], home: [i32; 2], seed: u64, start: Start) -> World {
+        World::with_prizes(obstacles, piles, &[], home, seed, start)
+    }
+
+    pub fn with_prizes(obstacles: &[Obstacle], piles: &[[i32; 2]], prizes: &[[i32; 2]], home: [i32; 2], seed: u64, start: Start) -> World {
         let mut world = World::new(0, obstacles, seed, Rules { roam: [false; 2], fight: true });
         world.based = true;
-        world.found(piles, home, start);
+        world.found(piles, prizes, home, start);
         world
     }
 

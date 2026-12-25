@@ -19,11 +19,14 @@ What changed in each version of Plastic Battalion, newest first.
 - Rings show how far the units or buildings you choose can shoot (orange) and see (blue), and a tower, bunker or anti-air gun before you place it.
 - A picture on every action button: each unit, building, upgrade and order.
 - Five tunes for battles, in any order, with a short rest between them.
+- **A toy dinosaur and a bucket in the middle of the table, to fight over.** Each holds twice as much plastic as a pile, and a truck carries three times its usual load from them. They sink into a puddle as they melt.
+- Piles of bottle caps, buttons, dice, pegs and straws, as well as bricks.
 
 ### Changed
 
 - **The barracks can be upgraded.** A new one makes riflemen and grenadiers. Upgrade it for the rest.
 - The soldier is now called the rifleman.
+- **The table is bigger,** and armies on the same side of it start much further apart.
 - The headquarters has two windows on each side, and the upgrade no longer covers them.
 - There is a log for each time you start the game, in the `logs` folder, named with the date and time. The last 30 are kept, and they say much more about what went wrong. They still have no names, folders, chat or network addresses in them.
 

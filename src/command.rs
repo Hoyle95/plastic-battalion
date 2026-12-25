@@ -242,7 +242,7 @@ impl Command {
             (d[0] - p[0]).hypot(d[1] - p[1])
         };
         let piles = battle.board.piles.iter().enumerate();
-        let near = piles.filter(|(_, q)| q.amount > 0 && away(q) < if q.scrap { 5.0 } else { 7.0 });
+        let near = piles.filter(|(_, q)| q.amount > 0 && away(q) < if q.scrap { 5.0 } else if q.prize { 10.0 } else { 7.0 });
         near.min_by(|a, b| away(a.1).total_cmp(&away(b.1))).map(|(n, _)| n as u16)
     }
 

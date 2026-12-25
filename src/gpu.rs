@@ -144,7 +144,7 @@ impl Gpu {
                 .scalar_block_layout(true)
                 .descriptor_binding_partially_bound(true)
                 .descriptor_indexing(true);
-            let mut v13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true).synchronization2(true).maintenance4(true);
+            let mut v13 = vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true).synchronization2(true).maintenance4(true).shader_demote_to_helper_invocation(true);
             let info = vk::DeviceCreateInfo::default()
                 .queue_create_infos(&queues)
                 .enabled_extension_names(&names)

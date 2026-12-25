@@ -55,6 +55,9 @@ pub const ROCKET: u32 = 47;
 pub const PUFF: u32 = 48;
 pub const BOMB: u32 = 49;
 pub const BRICK: u32 = 50;
+pub const ODDS: u32 = 82;
+pub const DINO: u32 = 87;
+pub const PAIL: u32 = 88;
 pub const ARM: u32 = 57;
 pub const TORCH: u32 = 58;
 pub const HATCH: u32 = 59;
@@ -235,6 +238,7 @@ pub struct Scene {
     pub props: Vec<(Model, Instance)>,
     pub obstacles: Vec<Obstacle>,
     pub heaps: Vec<[i32; 2]>,
+    pub prizes: Vec<[i32; 2]>,
     pub home: [i32; 2],
 }
 
@@ -295,7 +299,7 @@ impl Scene {
     }
 
     fn table() -> Scene {
-        let mut s = Scene { props: Vec::new(), obstacles: Vec::new(), heaps: Vec::new(), home: [0; 2] };
+        let mut s = Scene { props: Vec::new(), obstacles: Vec::new(), heaps: Vec::new(), prizes: Vec::new(), home: [0; 2] };
         s.put(Model::Table, vec3(0.0, -2.0, 0.0), 0.0, WHITE);
         s.props[0].1.kind = 1;
         s
@@ -307,15 +311,16 @@ impl Scene {
         for army in 0..ARMIES as u8 {
             let [x, z] = ways(army).map(|v| v as f32);
             let face = |turn: f32| if x * z > 0.0 { turn } else { -turn } + if x > 0.0 { 0.0 } else { half };
-            s.books(x * -48.0, z * 24.0, face(0.5), if z > 0.0 { &[RED, YELLOW, TEAL] } else { &[TEAL, BLUE, RED] });
-            s.blocks(x * -60.0, z * 66.0, face(1.2), x > 0.0);
-            s.mug(x * -104.0, z * 12.0, face(0.7));
-            s.pencil(x * -16.0, z * 58.0, face(1.1));
+            s.books(x * -56.0, z * 32.0, face(0.5), if z > 0.0 { &[RED, YELLOW, TEAL] } else { &[TEAL, BLUE, RED] });
+            s.blocks(x * -68.0, z * 86.0, face(1.2), x > 0.0);
+            s.mug(x * -118.0, z * 16.0, face(0.7));
+            s.pencil(x * -22.0, z * 76.0, face(1.1));
             s.heaps.extend(CORNER.map(|p| [p[0] * x as i32 * ONE, p[1] * z as i32 * ONE]));
         }
         s.blocks(-15.0, 0.0, half * 0.5, false);
         s.blocks(15.0, 0.0, half * 0.5, false);
-        s.home = [-118 * ONE, 54 * ONE];
+        s.prizes = PRIZES.map(|p| p.map(|v| v * ONE)).to_vec();
+        s.home = [-132 * ONE, 76 * ONE];
         s
     }
 
@@ -338,4 +343,5 @@ impl Scene {
     }
 }
 
-const CORNER: [[i32; 2]; 4] = [[-138, 20], [-80, 78], [-78, 34], [-24, 30]];
+const CORNER: [[i32; 2]; 4] = [[-152, 42], [-94, 100], [-92, 56], [-36, 48]];
+const PRIZES: [[i32; 2]; 2] = [[0, -24], [0, 24]];

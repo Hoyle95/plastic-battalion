@@ -143,7 +143,7 @@ impl Hoses {
                 Some(Flow::Pile(n)) if (n as usize) < board.piles.len() => {
                     let pile = &board.piles[n as usize];
                     let at = real(pile.at);
-                    melting = bricks.near(n as usize, pile.amount as f32 / pile.full as f32, base - at).map(|b| b.map(|(p, tint)| (p + at, tint)));
+                    melting = bricks.near(n as usize, pile.prize, pile.amount as f32 / pile.full as f32, base - at).map(|b| b.map(|(p, tint)| (p + at, tint)));
                     if let Some((brick, tint)) = melting[0] {
                         let way = along(brick);
                         let side = vec3(way.z, 0.0, -way.x);

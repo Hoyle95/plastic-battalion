@@ -430,9 +430,9 @@ impl Effects {
             });
         }
         for (n, p) in board.piles.iter().enumerate().filter(|(_, p)| !p.scrap && p.amount > 0) {
-            self.obstacles.push(Obstacle::Circle { x: p.at[0], z: p.at[1], radius: Pile::RADIUS });
+            self.obstacles.push(Obstacle::Circle { x: p.at[0], z: p.at[1], radius: p.radius() });
             let at = vec3(real(p.at[0]), 0.0, real(p.at[1]));
-            self.bricks.draw(n, at, p.amount as f32 / p.full as f32, &mut self.fixtures);
+            self.bricks.draw(n, p.prize, at, p.amount as f32 / p.full as f32, &mut self.fixtures);
         }
         let walkers = battle.units.iter().enumerate().filter(|(_, u)| u.figure != sim::FALLEN);
         self.strays.update(&self.obstacles, walkers.map(|(i, u)| (battle.place(i), if matches!(u.figure & 15, 7..=10) { 3.4 } else { 0.9 })));
@@ -733,7 +733,7 @@ impl Effects {
             p.mix[army] += worth;
             return;
         }
-        let new = Pile { at, amount: worth, full: worth, scrap: true, mix, ripe: 0, known: 0 };
+        let new = Pile { at, amount: worth, full: worth, scrap: true, prize: false, mix, ripe: 0, known: 0 };
         if let Some(p) = self.spills.iter_mut().find(|p| p.amount == 0) {
             *p = new;
         } else if self.spills.len() < SPILLS {

@@ -73,6 +73,8 @@ impl Skill {
     }
 }
 const HEAP: i32 = 4000;
+const PRIZE: i32 = 8000;
+const RICH: i32 = 3;
 pub const SCRAP: i32 = 8;
 pub const MERGE: i32 = 4 * ONE;
 const RIPE: u64 = 50;
@@ -442,16 +444,19 @@ pub struct Pile {
     pub amount: i32,
     pub full: i32,
     pub scrap: bool,
+    pub prize: bool,
     pub mix: [i32; ARMIES],
     pub ripe: u64,
     pub known: u8,
 }
 
 impl Pile {
-    pub const RADIUS: i32 = 5 * ONE;
+    pub fn radius(&self) -> i32 {
+        if self.prize { 8 * ONE } else { 5 * ONE }
+    }
 
     fn reach(&self) -> i32 {
-        if self.scrap { ONE + (self.amount.max(0).isqrt() * ONE / 2).min(6 * ONE) } else { Self::RADIUS + 3 * ONE }
+        if self.scrap { ONE + (self.amount.max(0).isqrt() * ONE / 2).min(6 * ONE) } else { self.radius() + 3 * ONE }
     }
 }
 
@@ -586,7 +591,7 @@ fn blocks(fixed: &[Obstacle], board: &Board) -> Vec<Obstacle> {
     let mut all = fixed.to_vec();
     all.extend(board.sites.iter().filter(|s| s.alive()).map(Site::obstacle));
     let whole = board.piles.iter().filter(|p| !p.scrap && p.amount > 0);
-    all.extend(whole.map(|p| Obstacle::Circle { x: p.at[0], z: p.at[1], radius: Pile::RADIUS }));
+    all.extend(whole.map(|p| Obstacle::Circle { x: p.at[0], z: p.at[1], radius: p.radius() }));
     all
 }
 
@@ -635,7 +640,7 @@ pub fn fits(fixed: &[Obstacle], board: &Board, units: impl Iterator<Item = [i32;
             if fixed.iter().any(|o| o.covers(p[0], p[1], room)) {
                 return false;
             }
-            if board.piles.iter().any(|q| !q.scrap && length((q.at[0] - p[0]) as i64, (q.at[1] - p[1]) as i64) < (Pile::RADIUS + room * 2) as i64) {
+            if board.piles.iter().any(|q| !q.scrap && length((q.at[0] - p[0]) as i64, (q.at[1] - p[1]) as i64) < (q.radius() + room * 2) as i64) {
                 return false;
             }
         }
@@ -666,7 +671,7 @@ impl World {
         self.kind[i]
     }
 
-    pub(crate) fn found(&mut self, piles: &[[i32; 2]], home: [i32; 2], start: Start) {
+    pub(crate) fn found(&mut self, piles: &[[i32; 2]], prizes: &[[i32; 2]], home: [i32; 2], start: Start) {
         self.base.fixed = self.obstacles.clone();
         self.base.ai = start.ai;
         self.base.board.most = start.most.min(CAP);
@@ -676,8 +681,9 @@ impl World {
         self.base.board.spot = start.spot;
         self.base.board.plastic = start.ai.map(|a| if a == Skill::Empty { 0 } else { start.plastic });
         self.base.board.tier = [1; ARMIES];
-        for p in piles {
-            self.base.board.piles.push(Pile { at: *p, amount: HEAP, full: HEAP, scrap: false, mix: [0; ARMIES], ripe: 0, known: 255 });
+        for (p, prize) in piles.iter().map(|p| (p, false)).chain(prizes.iter().map(|p| (p, true))) {
+            let full = if prize { PRIZE } else { HEAP };
+            self.base.board.piles.push(Pile { at: *p, amount: full, full, scrap: false, prize, mix: [0; ARMIES], ripe: 0, known: 255 });
         }
         let way = |army: u8| ways(start.spot[army as usize]);
         let place = |army: u8| [0, 1].map(|i| home[i] * way(army)[i]);
@@ -1014,7 +1020,7 @@ impl World {
             }
             return;
         }
-        let new = Pile { at, amount: worth, full: worth, scrap: true, mix: own, ripe: self.tick + RIPE, known: 0 };
+        let new = Pile { at, amount: worth, full: worth, scrap: true, prize: false, mix: own, ripe: self.tick + RIPE, known: 0 };
         match piles.iter_mut().find(|p| p.scrap && p.amount == 0) {
             Some(p) => *p = new,
             None => piles.push(new),
@@ -1194,9 +1200,10 @@ impl World {
                 Job::Loading(n) => {
                     let Some(p) = self.base.trucks[k].pile else { continue };
                     let pile = &mut self.base.board.piles[p];
-                    let space = LOAD - self.base.trucks[k].load;
+                    let rich = if pile.prize { RICH } else { 1 };
+                    let space = LOAD * rich - self.base.trucks[k].load;
                     let room = if pile.scrap && pile.amount < space + SCRAP { pile.amount } else { space.max(0) };
-                    let took = if n == 0 && pile.scrap { room } else if n % 3 == 0 { room.min(pile.amount).min(GULP) } else { 0 };
+                    let took = if n == 0 && pile.scrap { room } else if n % 3 == 0 { room.min(pile.amount).min(GULP * rich) } else { 0 };
                     pile.amount -= took;
                     let (scrap, empty, at) = (pile.scrap, pile.amount == 0, pile.at);
                     self.base.trucks[k].load += took;
@@ -1584,6 +1591,21 @@ impl World {
         }
     }
 
+    fn covet(&mut self, army: u8, collectors: &[(Duty, u16)]) {
+        let Some(home) = self.base.board.sites.iter().find(|s| s.army == army && s.ready()).map(|s| s.at) else { return };
+        let piles = &self.base.board.piles;
+        let far = |p: usize| length((piles[p].at[0] - home[0]) as i64, (piles[p].at[1] - home[1]) as i64);
+        let Some(best) = (0..piles.len()).filter(|&p| piles[p].prize && piles[p].amount > 0 && !self.guarded(piles[p].at, army)).min_by_key(|&p| (far(p), p)) else { return };
+        let there = |u: u16| self.base.trucks.iter().any(|t| t.unit == u && t.pile.is_some_and(|p| piles[p].prize));
+        let sent = collectors.iter().filter(|t| there(t.1)).count();
+        if collectors.len() < 3 || sent * 3 >= collectors.len() {
+            return;
+        }
+        let idle = |u: u16| self.base.trucks.iter().any(|t| t.unit == u && t.load == 0 && t.work.is_none());
+        let Some(unit) = collectors.iter().map(|t| t.1).find(|&u| !there(u) && idle(u)) else { return };
+        self.command(&Order { army, units: vec![unit], act: Act::Gather { pile: best as u16 } });
+    }
+
     fn think(&mut self, army: u8, level: &Level) {
         let sites = self.base.board.sites.clone();
         let mine = |make: Make| sites.iter().filter(|s| s.army == army && s.alive() && s.make == make).count();
@@ -1597,6 +1619,7 @@ impl World {
         if !units.is_empty() {
             self.command(&Order { army, units, act: Act::Duty { what: 1 } });
         }
+        self.covet(army, &others);
         let fleet = (level.trucks.0 + (self.tick as usize / 1200 / level.trucks.1).min(level.trucks.2)).min(self.base.board.most / 3);
         let barracks = mine(Make::Barracks);
         let mut saving = 0;

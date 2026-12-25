@@ -1,5 +1,6 @@
 use crate::window::Input;
 use kit::math::{Vec3, vec3};
+use sim::{HALF_X, HALF_Z};
 
 #[derive(Clone, Copy)]
 pub struct Pose {
@@ -11,6 +12,8 @@ pub struct Pose {
 
 pub const START: Pose = Pose { focus: vec3(-4.0, 1.0, 4.0), distance: 62.0, yaw: 0.0, pitch: 0.52 };
 pub const FOV: f32 = 0.56;
+const WIDE: f32 = HALF_X as f32;
+const DEEP: f32 = HALF_Z as f32;
 
 pub struct Camera {
     goal: Pose,
@@ -47,7 +50,7 @@ impl Camera {
             return None;
         }
         let hit = eye + ray * ((eye.y - height) / -ray.y);
-        (hit.x.abs() < 170.0 && hit.z.abs() < 110.0).then_some([hit.x.clamp(-148.0, 148.0), hit.z.clamp(-88.0, 88.0)])
+        (hit.x.abs() < WIDE + 20.0 && hit.z.abs() < DEEP + 20.0).then_some([hit.x.clamp(2.0 - WIDE, WIDE - 2.0), hit.z.clamp(2.0 - DEEP, DEEP - 2.0)])
     }
 
     pub fn project(&self, p: Vec3, aspect: f32) -> Option<[f32; 3]> {
@@ -70,7 +73,7 @@ impl Camera {
         }
         let zoom = (-input.wheel * 0.14).exp();
         let old = g.distance;
-        g.distance = (g.distance * zoom).clamp(self.nearest, 240.0);
+        g.distance = (g.distance * zoom).clamp(self.nearest, 270.0);
         if g.distance != old && input.wheel != 0.0 {
             let far = ((g.distance / old).ln() * 0.16).clamp(-0.2, 0.2);
             g.pitch += far;
@@ -80,8 +83,8 @@ impl Camera {
         let speed = g.distance * dt * if input.fast { 1.8 } else { 0.8 };
         let (s, c) = g.yaw.sin_cos();
         g.focus += vec3(c, 0.0, -s) * (input.pan[0] * speed) + vec3(-s, 0.0, -c) * (input.pan[1] * speed);
-        g.focus.x = g.focus.x.clamp(-150.0, 150.0);
-        g.focus.z = g.focus.z.clamp(-90.0, 90.0);
+        g.focus.x = g.focus.x.clamp(-WIDE, WIDE);
+        g.focus.z = g.focus.z.clamp(-DEEP, DEEP);
         let t = 1.0 - (-dt * 11.0).exp();
         self.now.focus = self.now.focus.lerp(g.focus, t);
         self.now.distance += (g.distance - self.now.distance) * t;

@@ -1,14 +1,14 @@
 use crate::hoses::{COLORS, odd};
-use crate::scene::{BRICK, Instance};
+use crate::scene::{BRICK, DINO, Instance, ODDS, PAIL, POOL};
 use kit::math::{Quat, Vec3, vec3};
-use sim::{ONE, Obstacle};
+use sim::{HALF_X, HALF_Z, ONE, Obstacle};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 const UNIT: f32 = 0.9;
 const TALL: f32 = 1.08;
 const STUD: f32 = 0.2;
 const REACH: f32 = 5.8;
-const HALVES: [Vec3; 7] = [
+const HALVES: [Vec3; 12] = [
     vec3(0.88, 0.54, 0.43),
     vec3(0.43, 0.54, 0.43),
     vec3(0.88, 0.54, 0.88),
@@ -16,6 +16,11 @@ const HALVES: [Vec3; 7] = [
     vec3(1.78, 0.18, 0.88),
     vec3(0.88, 0.54, 0.88),
     vec3(0.88, 0.54, 0.88),
+    vec3(1.08, 0.31, 1.08),
+    vec3(1.38, 0.39, 0.66),
+    vec3(0.98, 0.18, 0.98),
+    vec3(0.6, 0.6, 0.6),
+    vec3(1.15, 0.36, 0.36),
 ];
 const PAIR: usize = 0;
 const SINGLE: usize = 1;
@@ -24,6 +29,14 @@ const LONG: usize = 3;
 const FLAT: usize = 4;
 const ROOF: usize = 5;
 const ROUND: usize = 6;
+const CAP: usize = 7;
+const PEG: usize = 8;
+const BUTTON: usize = 9;
+const DIE: usize = 10;
+const STRAW: usize = 11;
+const WIDE: f32 = HALF_X as f32;
+const DEEP: f32 = HALF_Z as f32;
+const PRIZES: [(u32, Vec3, f32, f32); 2] = [(DINO, vec3(0.05, 0.36, 0.1), 0.7, 11.0), (PAIL, vec3(0.62, 0.05, 0.03), -0.5, 12.0)];
 const X: Vec3 = vec3(1.0, 0.0, 0.0);
 const Z: Vec3 = vec3(0.0, 0.0, 1.0);
 
@@ -84,8 +97,9 @@ impl Maker {
 
     fn put(&mut self, group: Vec<Piece>, near: f32) {
         let half = group.iter().fold([0.0f32; 2], |most, p| {
-            let h = HALVES[p.shape] + vec3(0.0, if p.turn.rotate(Vec3::UP).y.abs() < 0.8 { STUD } else { 0.0 }, 0.0);
-            let (x, y, z) = (p.turn.rotate(X * h.x), p.turn.rotate(Vec3::UP * h.y), p.turn.rotate(Z * h.z));
+            let h = HALVES[p.shape] + vec3(0.0, if p.shape < CAP && p.turn.rotate(Vec3::UP).y.abs() < 0.8 { STUD } else { 0.0 }, 0.0);
+            let turn = if matches!(p.shape, CAP | BUTTON) { Quat::axis_angle(Vec3::UP, 0.0) } else { p.turn };
+            let (x, y, z) = (turn.rotate(X * h.x), turn.rotate(Vec3::UP * h.y), turn.rotate(Z * h.z));
             [most[0].max(p.at.x.abs() + x.x.abs() + y.x.abs() + z.x.abs()), most[1].max(p.at.z.abs() + x.z.abs() + y.z.abs() + z.z.abs())]
         });
         for _ in 0..60 {
@@ -205,6 +219,45 @@ impl Maker {
         Piece { order: 0.0, ..self.piece(shape, vec3(0.0, y, 0.0), turn) }
     }
 
+    fn stack(&mut self, shape: usize, layers: usize) -> Vec<Piece> {
+        let tall = HALVES[shape].y * 2.0;
+        (0..layers).map(|l| {
+            let turn = Quat::axis_angle(Vec3::UP, self.roll() * if shape == DIE { 0.5 } else { 6.0 });
+            self.piece(shape, vec3(0.0, (l as f32 + 0.5) * tall, 0.0), turn)
+        }).collect()
+    }
+
+    fn bundle(&mut self, rows: usize) -> Vec<Piece> {
+        let round = HALVES[STRAW].y;
+        let mut out = Vec::new();
+        for l in 0..rows {
+            for k in 0..rows - l {
+                let z = (k as f32 * 2.0 - (rows - l) as f32 + 1.0) * round;
+                out.push(self.piece(STRAW, vec3(0.0, round + l as f32 * round * 1.733, z), Quat::axis_angle(Vec3::UP, 0.0)));
+            }
+        }
+        out
+    }
+
+    fn odds(&mut self) {
+        for (shape, least, near) in [(CAP, 6, 1.5), (DIE, 5, 2.5), (BUTTON, 9, 3.0), (DIE, 3, 4.0), (CAP, 3, 4.5)] {
+            let layers = least + self.pick(3);
+            let group = self.stack(shape, layers);
+            self.put(group, near);
+        }
+        for rows in [4, 3] {
+            let group = self.bundle(rows);
+            self.put(group, 4.8);
+        }
+        for _ in 0..90 {
+            let shape = [CAP, CAP, PEG, PEG, PEG, BUTTON, BUTTON, DIE, DIE, STRAW][self.pick(10)];
+            let turn = if shape != STRAW && self.pick(3) == 0 { Quat::axis_angle(X, PI) } else { Quat::axis_angle(Vec3::UP, 0.0) };
+            let piece = Piece { order: 0.0, ..self.piece(shape, vec3(0.0, HALVES[shape].y, 0.0), turn) };
+            self.put(vec![piece], REACH);
+        }
+        self.pieces.sort_by(|a, b| a.order.total_cmp(&b.order));
+    }
+
     fn make(&mut self) {
         let group = match self.pick(3) {
             0 => {
@@ -249,12 +302,23 @@ pub struct Bricks {
 
 fn build(n: usize) -> Vec<Piece> {
     let mut maker = Maker { seed: n as u32 * 7919 + 11, spots: Vec::new(), pieces: Vec::new() };
-    maker.make();
+    if n % 4 == 1 { maker.odds() } else { maker.make() }
     maker.pieces
 }
 
+fn kind(shape: usize) -> u32 {
+    if shape < CAP { BRICK + shape as u32 } else { ODDS + (shape - CAP) as u32 }
+}
+
 impl Bricks {
-    pub fn near(&self, n: usize, left: f32, from: Vec3) -> [Option<(Vec3, Vec3)>; 3] {
+    pub fn near(&self, n: usize, prize: bool, left: f32, from: Vec3) -> [Option<(Vec3, Vec3)>; 3] {
+        if prize {
+            let (_, tint, _, tall) = PRIZES[n % 2];
+            let way = vec3(from.x, 0.0, from.z).normalize();
+            let side = vec3(way.z, 0.0, -way.x);
+            let high = (tall * left * 0.4).clamp(0.5, 3.0);
+            return [0.0, 1.1, -1.1].map(|s| Some((way * 4.2 + side * s + vec3(0.0, high, 0.0), tint)));
+        }
         let Some(pile) = self.piles.get(n) else { return [None; 3] };
         let count = (pile.len() as f32 * left.clamp(0.0, 1.0)).ceil() as usize;
         let mut top: Vec<&Piece> = pile[count.saturating_sub(16)..count].iter().collect();
@@ -263,7 +327,17 @@ impl Bricks {
         [0, 1, 2].map(|k| top.get(k).map(|p| (p.at, p.tint)))
     }
 
-    pub fn draw(&mut self, n: usize, at: Vec3, left: f32, out: &mut Vec<Instance>) {
+    pub fn draw(&mut self, n: usize, prize: bool, at: Vec3, left: f32, out: &mut Vec<Instance>) {
+        if prize {
+            let (kind, tint, yaw, tall) = PRIZES[n % 2];
+            let gone = 1.0 - left.clamp(0.0, 1.0);
+            let rotation = Quat::axis_angle(Vec3::UP, yaw);
+            out.push(Instance { position: at - vec3(0.0, gone * tall, 0.0), scale: 1.0, rotation, tint, kind });
+            if gone > 0.0 {
+                out.push(Instance { position: at, scale: 5.0 + 3.0 * gone.sqrt(), rotation, tint: tint * 1.25, kind: POOL });
+            }
+            return;
+        }
         while self.piles.len() <= n {
             self.piles.push(build(self.piles.len()));
         }
@@ -272,7 +346,7 @@ impl Bricks {
         for (k, p) in pile.iter().enumerate().take(count.ceil() as usize) {
             let size = ((count - k as f32) * 6.0).min(1.0);
             let place = vec3(p.at.x, p.at.y * size, p.at.z);
-            out.push(Instance { position: at + place, scale: size, rotation: p.turn, tint: p.tint, kind: BRICK + p.shape as u32 });
+            out.push(Instance { position: at + place, scale: size, rotation: p.turn, tint: p.tint, kind: kind(p.shape) });
         }
     }
 }
@@ -298,8 +372,8 @@ impl Stray {
         if away < room {
             let (dx, dz) = if away > 0.01 { (dx / away, dz / away) } else { (1.0, 0.0) };
             let push = (room - away).min(0.6);
-            self.x = (self.x + dx * push).clamp(-147.0, 147.0);
-            self.z = (self.z + dz * push).clamp(-87.0, 87.0);
+            self.x = (self.x + dx * push).clamp(3.0 - WIDE, WIDE - 3.0);
+            self.z = (self.z + dz * push).clamp(3.0 - DEEP, DEEP - 3.0);
             self.yaw += push * if dx * dz > 0.0 { 0.7 } else { -0.7 };
         }
     }
@@ -340,7 +414,7 @@ impl Strays {
         self.turn += 1;
         let mut maker = Maker { seed: self.turn as u32 * 5003 + 77, spots: Vec::new(), pieces: Vec::new() };
         while self.list.len() < LOST {
-            let (x, z) = ((maker.roll() - 0.5) * 286.0, (maker.roll() - 0.5) * 166.0);
+            let (x, z) = ((maker.roll() - 0.5) * (WIDE * 2.0 - 14.0), (maker.roll() - 0.5) * (DEEP * 2.0 - 14.0));
             for _ in 0..[1, 1, 1, 2, 3][maker.pick(5)] {
                 let shape = [SINGLE, SINGLE, SINGLE, PAIR, PAIR, SQUARE, FLAT, LONG, ROOF, ROUND][maker.pick(10)];
                 let p = maker.rest(shape);
@@ -446,7 +520,7 @@ mod tests {
         let s = &strays.list[0];
         assert!((s.x - at[0]).hypot(s.z - at[1]) > 1.0);
         for s in &strays.list {
-            assert!(s.x.abs() < 150.0 && s.z.abs() < 90.0);
+            assert!(s.x.abs() < WIDE && s.z.abs() < DEEP);
             assert!((s.x - 20.0).abs() > 10.0 || s.z.abs() > 4.0);
         }
     }

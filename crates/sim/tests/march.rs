@@ -38,7 +38,7 @@ fn same_result_every_time() {
     let sums = [march(1000, 400).checksum(), march(1000, 400).checksum()];
     assert_eq!(sums[0], sums[1]);
     println!("checksum {:#x}", sums[0]);
-    assert_eq!(sums[0], 0xca7e1ebc744e6870);
+    assert_eq!(sums[0], 0xe97ef20d2f331391);
 }
 
 #[test]
@@ -55,18 +55,27 @@ fn nobody_enters_an_obstacle_or_leaves_the_table() {
 
 #[test]
 fn soldiers_keep_apart() {
-    let world = march(1000, 600);
-    let p = world.positions();
+    let mut world = World::new(1000, &clutter(), 7, PEACE);
     let limit = (SPACING as i64 * 6 / 10).pow(2);
-    let mut close = 0;
-    for a in 0..p.len() {
-        for b in a + 1..p.len() {
-            let (x, z) = ((p[a][0] - p[b][0]) as i64, (p[a][1] - p[b][1]) as i64);
-            close += (x * x + z * z < limit) as usize;
+    let (mut close, mut looks) = (0, 0);
+    for t in 0..1800 {
+        let orders = if t == 100 { vec![send(army(&world, 0), 60, 20)] } else { Vec::new() };
+        world.step(&orders);
+        if t < 300 || t % 50 > 0 {
+            continue;
+        }
+        looks += 1;
+        let p = world.positions();
+        for a in 0..p.len() {
+            for b in a + 1..p.len() {
+                let (x, z) = ((p[a][0] - p[b][0]) as i64, (p[a][1] - p[b][1]) as i64);
+                close += (x * x + z * z < limit) as usize;
+            }
         }
     }
-    println!("{close} pairs too close");
-    assert!(close < world.len() / 10, "{close} pairs overlap");
+    let usual = close / looks;
+    println!("{usual} pairs too close");
+    assert!(usual < world.len() / 10, "{usual} pairs overlap");
 }
 
 #[test]
@@ -99,7 +108,7 @@ fn same_battle_every_time() {
     let (a, b) = (war(1200), war(1200));
     assert_eq!(a.checksum(), b.checksum());
     println!("battle {:#x}, left {} and {}", a.checksum(), living(&a, 0), living(&a, 1));
-    assert_eq!(a.checksum(), 0x137a1ad86f434ee5);
+    assert_eq!(a.checksum(), 0xaa486e2faf3b9637);
 }
 
 #[test]

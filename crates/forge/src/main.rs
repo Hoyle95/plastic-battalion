@@ -483,7 +483,7 @@ fn main() {
         let block = props::Block { letters: ['B', 'P', 'A'], colors: [[196, 40, 32], [30, 94, 178], [40, 140, 62]] };
         sculpt("block", &block, 0.035, &[7000], None, 0.8);
         sculpt("mug", &props::Mug, 0.1, &[16000], None, 4.0);
-        slab("table", vec3(150.0, 2.0, 90.0), 0.35, [255, 255, 255], 0.4);
+        slab("table", vec3(168.0, 2.0, 114.0), 0.35, [255, 255, 255], 0.4);
         slab("book", vec3(11.0, 1.4, 8.0), 0.18, [255, 255, 255], 0.5);
     }
 }

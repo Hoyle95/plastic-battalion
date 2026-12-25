@@ -81,7 +81,7 @@ input:disabled { color: #7f8a76; }
 .version { font-size: 11px; color: #8d9679; text-align: center; padding: 3px 0 0 0; }
 
 #bottom { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 10px; padding: 7px; }
-map { width: 285px; height: 171px; background: #151a12; border: 2px solid; border-color: #14170f #78826a #78826a #14170f; }
+map { width: 252px; height: 171px; background: #151a12; border: 2px solid; border-color: #14170f #78826a #78826a #14170f; }
 #work { display: flex; flex-direction: column; gap: 7px; }
 #line { display: flex; gap: 7px; }
 #work .panel { appearance: none; background: var(--well); border: 1px solid; border-color: #14170f #78826a #78826a #14170f; padding: 5px 10px; }
@@ -315,8 +315,8 @@ button:disabled .face { opacity: 0.45; }
 .mate .does { width: 0; height: 20px; white-space: nowrap; overflow: hidden; }
 #choose { width: 509px; }
 #where { width: 288px; }
-#picture { width: 288px; height: 173px; }
-#picture img { position: absolute; left: 0; top: 0; width: 288px; height: 173px; border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
+#picture { width: 288px; height: 195px; }
+#picture img { position: absolute; left: 0; top: 0; width: 288px; height: 195px; border: 1px solid; border-color: var(--shade) var(--light) var(--light) var(--shade); }
 .ends .go { height: 34px; padding: 0 26px; font-size: 17px; background: var(--button-on); }
 .ends .go:hover { background: #998b45; }
 .ends .go:disabled { background: var(--well); color: var(--quiet); }

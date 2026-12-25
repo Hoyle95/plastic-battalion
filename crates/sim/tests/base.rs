@@ -314,7 +314,7 @@ fn same_match_every_time() {
     let (a, b) = (play(6000), play(6000));
     println!("match {:#x}, {:?}", a.checksum(), a.board().count);
     assert_eq!(a.checksum(), b.checksum());
-    assert_eq!(a.checksum(), 0x6c8e7e2eb1dd6c44);
+    assert_eq!(a.checksum(), 0x64c89b39e860e21c);
 }
 
 #[test]
@@ -1142,4 +1142,34 @@ fn a_truck_keeps_burning_a_building_or_a_hidden_soldier() {
         world.step(&[]);
     }
     keeps(&mut world, men[0], "soldier in a tower");
+}
+
+#[test]
+fn a_prize_fills_a_truck_three_times_over() {
+    let start = Start { trucks: 1, soldiers: 0, ..computers([false; 2]) };
+    let mut world = World::with_prizes(&[], &[[-100 * ONE, 0]], &[[-60 * ONE, 0]], HOME, 5, start);
+    let truck = (0..world.len()).find(|&i| world.army(i) == 0 && world.kind(i) == Kind::Truck).unwrap() as u16;
+    let full = world.board().piles[1].full;
+    assert!(world.board().piles[1].prize && !world.board().piles[0].prize && full > world.board().piles[0].full);
+    world.step(&[Order { army: 0, units: vec![truck], act: Act::Gather { pile: 1 } }]);
+    let mut most = 0;
+    for _ in 0..1200 {
+        world.step(&[]);
+        most = most.max(world.board().hoses.iter().filter(|h| h.unit == truck).map(|h| h.load).max().unwrap_or(0));
+    }
+    let piles = &world.board().piles;
+    assert_eq!(most, sim::LOAD * 3);
+    assert_eq!((full - piles[1].amount) % (sim::LOAD * 3), 0);
+    assert!(piles[1].amount < full && piles[0].amount == piles[0].full);
+}
+
+#[test]
+fn computers_go_for_the_prizes() {
+    let mut world = World::with_prizes(&scenery(), &piles(), &[[0, -40 * ONE], [0, 40 * ONE]], HOME, 5, computers([true; 2]));
+    for _ in 0..7200 {
+        world.step(&[]);
+    }
+    let taken: i32 = world.board().piles.iter().filter(|p| p.prize).map(|p| p.full - p.amount).sum();
+    println!("{taken} taken from the prizes");
+    assert!(taken > 200, "{taken}");
 }
