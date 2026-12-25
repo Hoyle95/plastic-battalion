@@ -5,8 +5,10 @@ const CELL: i32 = 2 * ONE;
 const WIDTH: i32 = HALF_X;
 const DEPTH: i32 = HALF_Z;
 const CLEARANCE: i32 = ONE + ONE / 2;
-const WALL: u32 = u32::MAX;
+const WALL: u32 = u32::MAX >> 1;
+const PLAIN: u32 = 1 << 31;
 const RINGS: usize = 32;
+const POCKET: usize = 40;
 const AROUND: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
 
 pub struct Ground {
@@ -16,7 +18,7 @@ pub struct Ground {
 
 pub struct Field {
     pub goal: [i32; 2],
-    steer: Vec<[i16; 2]>,
+    cost: Vec<u32>,
 }
 
 fn cell(p: [i32; 2]) -> usize {
@@ -49,6 +51,32 @@ impl Ground {
                         *s = if o.covers(p[0], p[1], CLEARANCE) { 2 } else { 1 };
                     }
                 }
+            }
+        }
+        let mut seen: Vec<bool> = state.iter().map(|s| *s == 2).collect();
+        let mut pocket = Vec::new();
+        for from in 0..state.len() {
+            if seen[from] {
+                continue;
+            }
+            pocket.clear();
+            pocket.push(from);
+            seen[from] = true;
+            let mut next = 0;
+            while let Some(&at) = pocket.get(next) {
+                next += 1;
+                let (x, z) = (at as i32 % WIDTH, at as i32 / WIDTH);
+                for (dx, dz) in &AROUND[..4] {
+                    let (nx, nz) = (x + dx, z + dz);
+                    if nx < 0 || nz < 0 || nx >= WIDTH || nz >= DEPTH || seen[(nx + nz * WIDTH) as usize] {
+                        continue;
+                    }
+                    seen[(nx + nz * WIDTH) as usize] = true;
+                    pocket.push((nx + nz * WIDTH) as usize);
+                }
+            }
+            if pocket.len() < POCKET {
+                pocket.iter().for_each(|&at| state[at] = 2);
             }
         }
         let mut walls = vec![false; SIGHT_X * SIGHT_Z];
@@ -113,42 +141,43 @@ impl Field {
                 }
             }
         }
-        let mut steer = vec![[0i16; 2]; size];
-        for z in 0..DEPTH {
-            for x in 0..WIDTH {
-                let at = (x + z * WIDTH) as usize;
-                let mut pull = [0i64; 2];
-                let mut best = cost[at];
-                let mut lowest = [0i32; 2];
-                for (dx, dz) in AROUND {
-                    let (nx, nz) = (x + dx, z + dz);
-                    if nx < 0 || nz < 0 || nx >= WIDTH || nz >= DEPTH {
-                        continue;
-                    }
-                    let c = cost[(nx + nz * WIDTH) as usize];
-                    if c == WALL {
-                        continue;
-                    }
-                    if c < best {
-                        best = c;
-                        lowest = [dx, dz];
-                    }
-                    if cost[at] != WALL {
-                        let gain = cost[at] as i64 - c as i64;
-                        pull[0] += dx as i64 * gain;
-                        pull[1] += dz as i64 * gain;
-                    }
-                }
-                let smooth = unit(pull[0], pull[1]);
-                let sharp = unit(lowest[0] as i64, lowest[1] as i64);
-                let blend = if state[at] == 0 { smooth } else { unit((smooth[0] + sharp[0] * 2) as i64, (smooth[1] + sharp[1] * 2) as i64) };
-                steer[at] = blend.map(|v| v as i16);
-            }
+        for (c, s) in cost.iter_mut().zip(state) {
+            *c |= if *s == 0 { PLAIN } else { 0 };
         }
-        Field { goal, steer }
+        Field { goal, cost }
     }
 
     pub fn direction(&self, p: [i32; 2]) -> [i32; 2] {
-        self.steer[cell(p)].map(|v| v as i32)
+        let at = cell(p);
+        let (x, z) = (at as i32 % WIDTH, at as i32 / WIDTH);
+        let own = self.cost[at] & !PLAIN;
+        let mut pull = [0i64; 2];
+        let mut best = own;
+        let mut lowest = [0i32; 2];
+        for (dx, dz) in AROUND {
+            let (nx, nz) = (x + dx, z + dz);
+            if nx < 0 || nz < 0 || nx >= WIDTH || nz >= DEPTH {
+                continue;
+            }
+            let c = self.cost[(nx + nz * WIDTH) as usize] & !PLAIN;
+            if c == WALL {
+                continue;
+            }
+            if c < best {
+                best = c;
+                lowest = [dx, dz];
+            }
+            if own != WALL {
+                let gain = own as i64 - c as i64;
+                pull[0] += dx as i64 * gain;
+                pull[1] += dz as i64 * gain;
+            }
+        }
+        let smooth = unit(pull[0], pull[1]);
+        if self.cost[at] & PLAIN != 0 {
+            return smooth;
+        }
+        let sharp = unit(lowest[0] as i64, lowest[1] as i64);
+        unit((smooth[0] + sharp[0] * 2) as i64, (smooth[1] + sharp[1] * 2) as i64)
     }
 }

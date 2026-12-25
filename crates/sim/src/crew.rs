@@ -179,6 +179,21 @@ impl World {
         true
     }
 
+    fn nurse(&mut self, k: usize, n: usize) {
+        let own = self.base.board.fixers[k].unit;
+        let (i, site) = (own as usize, self.base.board.sites[n]);
+        let far = site.nurses() as i64;
+        let ill = |u: &usize| self.alive[*u] && self.kind[*u].class() == Class::Soldier && self.kind[*u] != Kind::Windup && self.inside(*u).is_none() && !self.drops(*u) && !self.foes(self.army_of[*u], self.army_of[i]) && self.health[*u] < self.kind[*u].health() && self.away(i, self.position[*u]) < far;
+        let mut near: Vec<usize> = (0..self.position.len()).filter(ill).collect();
+        near.sort_unstable_by_key(|&u| (self.away(i, self.position[u]), u));
+        near.truncate(if site.topped() { 6 } else { 2 });
+        let patient = near.first().map(|&u| u as u16);
+        if (self.tick + i as u64).is_multiple_of(HEAL) {
+            near.iter().for_each(|&u| self.health[u] += 1);
+        }
+        self.base.board.fixers[k] = Fixer { unit: own, patient, busy: patient.is_some(), foe: None, goal: None, menace: Menace::default(), alarm: 0 };
+    }
+
     pub(crate) fn mend(&mut self) {
         for k in 0..self.base.board.fixers.len() {
             let i = self.base.board.fixers[k].unit as usize;
@@ -188,6 +203,10 @@ impl World {
             let Fixer { unit: own, patient, goal, menace, alarm, .. } = self.base.board.fixers[k];
             let army = self.army_of[i];
             let medic = self.kind[i] == Kind::Medic;
+            if let Some(n) = self.inside(i) {
+                self.nurse(k, n);
+                continue;
+            }
             let (beside, stand) = if medic { (TOUCH, KNEEL) } else { (BESIDE, STAND) };
             let fits = |u: usize| if medic { self.kind[u].class() == Class::Soldier && self.kind[u] != Kind::Windup && self.inside(u).is_none() && !self.drops(u) } else { self.kind[u].class() != Class::Soldier };
             let ill = |u: usize| u != i && self.alive[u] && fits(u) && !self.foes(self.army_of[u], army) && self.health[u] < self.kind[u].health();

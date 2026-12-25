@@ -63,11 +63,18 @@ fn save(path: &str, data: &[u8]) {
 
 const ARMY: [&str; 9] = ["rifleman", "charger", "grenadier", "bazooka", "gunner", "sniper", "mortar", "radio", "medic"];
 
-const POSTS: [(&str, f32, [usize; 3]); 49] = [
+const POSTS: [(&str, f32, [usize; 3]); 56] = [
     ("tower", 0.036, [16000, 6000, 2000]),
     ("tower_roof", 0.036, [26000, 9000, 3000]),
     ("tower_gun", 0.036, [30000, 10000, 3200]),
     ("mount", 0.018, [9000, 3000, 900]),
+    ("mount_twin", 0.018, [11000, 3600, 1100]),
+    ("mount_lobber", 0.018, [9000, 3000, 900]),
+    ("mount_rockets", 0.018, [11000, 3600, 1100]),
+    ("mount_rifle", 0.018, [9000, 3000, 900]),
+    ("mount_mortar", 0.018, [9000, 3000, 900]),
+    ("mount_mast", 0.018, [9000, 3000, 900]),
+    ("mount_aid", 0.018, [9000, 3000, 900]),
     ("tank", 0.024, [34000, 9000, 2600]),
     ("turret", 0.022, [16000, 4500, 1300]),
     ("track", 0.024, [9000, 2400, 700]),

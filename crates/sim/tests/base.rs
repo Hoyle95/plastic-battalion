@@ -314,7 +314,7 @@ fn same_match_every_time() {
     let (a, b) = (play(6000), play(6000));
     println!("match {:#x}, {:?}", a.checksum(), a.board().count);
     assert_eq!(a.checksum(), b.checksum());
-    assert_eq!(a.checksum(), 0xb757a7bd8623d6a8);
+    assert_eq!(a.checksum(), 0x120305d933aeb0b2);
 }
 
 #[test]
@@ -1172,4 +1172,69 @@ fn computers_go_for_the_prizes() {
     let taken: i32 = world.board().piles.iter().filter(|p| p.prize).map(|p| p.full - p.amount).sum();
     println!("{taken} taken from the prizes");
     assert!(taken > 200, "{taken}");
+}
+
+#[test]
+fn buildings_stand_side_by_side_and_nobody_is_shut_in() {
+    let mut world = begin([false; 2]);
+    world.gift(90000);
+    world.step(&[]);
+    let home = world.board().sites[0].at;
+    let half = |m: Make| m.plan().half;
+    let place = |world: &mut World, make: Make, x: i32, z: i32| {
+        let had = world.board().sites.len();
+        world.step(&[crew(&TRUCKS, Act::Build { make: make as u8, x, z })]);
+        world.board().sites.len() > had
+    };
+    let x = home[0] + half(Make::Quarters)[0] + half(Make::Depot)[0];
+    assert!(!place(&mut world, Make::Depot, x - ONE, home[1]), "it would stand in the headquarters");
+    assert!(place(&mut world, Make::Depot, x + ONE / 2, home[1]));
+    until_ready(&mut world, 2);
+    let (mut row, mut towers) = (0, 0);
+    while towers < 6 && row < 60 {
+        towers += place(&mut world, Make::Tower, home[0] + (24 + row % 3 * 6) * ONE, home[1] + (-24 + row / 3 * 6) * ONE) as i32;
+        for _ in 0..200 {
+            world.step(&[]);
+        }
+        row += 1;
+    }
+    assert_eq!(towers, 6);
+    let n = world.board().sites.len();
+    for (i, a) in world.board().sites.iter().enumerate() {
+        for b in &world.board().sites[i + 1..n] {
+            let (p, q) = (half(a.make), half(b.make));
+            assert!((a.at[0] - b.at[0]).abs() >= p[0] + q[0] || (a.at[1] - b.at[1]).abs() >= p[1] + q[1]);
+        }
+    }
+    for t in TRUCKS {
+        world.step(&[crew(&[t], Act::March { x: 0, z: 0 })]);
+    }
+    let mut out = [false; 3];
+    for _ in 0..1500 {
+        world.step(&[]);
+        for (k, t) in TRUCKS.into_iter().enumerate() {
+            out[k] |= world.positions()[t as usize][0].abs() < 40 * ONE;
+        }
+    }
+    assert_eq!(out, [true; 3], "a truck is shut in: {:?}", TRUCKS.map(|t| world.positions()[t as usize]));
+}
+
+#[test]
+#[ignore]
+fn how_fast_a_battle_runs() {
+    for n in 0..4u64 {
+        let mut world = World::with_bases(&scenery(), &piles(), HOME, 31 + n * 991, Start { ai: [Skill::Hard; 4], ..Default::default() });
+        let start = std::time::Instant::now();
+        let (mut worst, mut ticks) = (0.0f64, 0);
+        for _ in 0..24000 {
+            let one = std::time::Instant::now();
+            world.step(&[]);
+            worst = worst.max(one.elapsed().as_secs_f64() * 1000.0);
+            ticks += 1;
+            if world.board().over.is_some() {
+                break;
+            }
+        }
+        println!("{ticks} ticks, {:.3} ms each, worst {worst:.1} ms, units {:?}", start.elapsed().as_secs_f64() * 1000.0 / ticks as f64, world.board().count);
+    }
 }

@@ -24,7 +24,7 @@ impl World {
         if target & SITE != 0 { self.base.board.sites[(target & !SITE) as usize].at } else { self.position[target as usize] }
     }
 
-    fn harms(&self, i: usize, target: u16) -> bool {
+    pub(crate) fn harms(&self, i: usize, target: u16) -> bool {
         let class = if target & SITE != 0 { Class::Building } else { self.kind[target as usize].class() };
         self.kind[i].armed() && self.arms(i).good[class as usize] > 0
     }

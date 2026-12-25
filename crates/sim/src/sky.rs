@@ -60,7 +60,11 @@ impl World {
     }
 
     pub(crate) fn sail(&mut self) {
-        self.base.board.radios.iter_mut().for_each(|r| r.wait = r.wait.saturating_sub(1));
+        for k in 0..self.base.board.radios.len() {
+            let top = self.inside(self.base.board.radios[k].unit as usize).is_some_and(|n| self.base.board.sites[n].topped());
+            let r = &mut self.base.board.radios[k];
+            r.wait = r.wait.saturating_sub(1 + top as u16);
+        }
         for k in 0..self.base.board.planes.len() {
             let plane = &mut self.base.board.planes[k];
             plane.at[0] += plane.way * GLIDE;

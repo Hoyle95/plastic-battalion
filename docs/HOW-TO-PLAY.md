@@ -15,24 +15,35 @@ You win when the enemy has no buildings left.
 5. **Upgrade the barracks** for more kinds of soldier, and **your headquarters** to open the garage and the bunker. A third headquarters, once you have a garage, opens the last units.
 6. **Fight for the middle.** The toy dinosaur and the bucket hold twice as much plastic as a pile, and a truck carries three times its usual load from them. Your trucks only go there when you tell them to: choose them, then right click the dinosaur or the bucket. Guard them, as a full truck is worth attacking.
 
-The first attack comes after about three minutes, or six on easy.
+The first attack comes after about three minutes, or eight on easy.
+
+**New to this? Start on easy.** An easy computer attacks in small groups with a few minutes between them, and then goes home. It never finishes you off: it leaves you your last two buildings, and stops shooting at your base when your headquarters is below half, so you can rebuild and try again. You can still beat it.
+
+A bar appears above anyone who is hurt, and goes a few seconds after they are healed. Piles of plastic shrink towards the middle as they run out, one block at a time.
 
 ## Your army
 
-| Unit | Best for | Needs |
-|---|---|---|
-| Rifleman | A cheap start | Barracks |
-| Grenadier | Crowds | Barracks |
-| Bazooka | Stopping tanks and helicopters | Upgraded barracks |
-| Machine gunner, sniper | Stopping soldiers | Upgraded barracks |
-| Mortar | Reaching furthest | Upgraded barracks |
-| Medic | Heals soldiers nearby, for free. No weapon | Upgraded barracks |
-| Radio man | Calls planes, and hears enemies in the fog | Upgraded barracks, headquarters 3 |
-| Tank | Breaking through | Garage |
-| Armoured car | Fast, good against soldiers and helicopters | Garage |
-| Repair truck | Mends vehicles, for a little plastic | Garage |
-| Helicopter | Flies over everything, hunts tanks | Garage, headquarters 3 |
-| Wind-up bomb | Walks up to a building and goes off | Garage, headquarters 3 |
+Everything has something that beats it. This is for equal plastic on each side, so numbers and good positions still matter.
+
+| Unit | Good against | Watch out for | Needs |
+|---|---|---|---|
+| Rifleman | Bazookas. A cheap start | Grenadiers, tanks | Barracks |
+| Grenadier | Riflemen, machine gunners, bazookas | Snipers, mortars, vehicles | Barracks |
+| Bazooka | Tanks, armoured cars, helicopters | Any soldier | Upgraded barracks |
+| Machine gunner | Bazookas, helicopters | Snipers, vehicles | Upgraded barracks |
+| Sniper | Machine gunners, grenadiers, bazookas, mortars | Anything on wheels, helicopters | Upgraded barracks |
+| Mortar | Buildings, grenadiers, bazookas. Reaches furthest | Snipers, vehicles, anyone up close | Upgraded barracks |
+| Medic | Heals soldiers nearby, for free. No weapon | Everything | Upgraded barracks |
+| Radio man | Calls planes, and hears enemies in the fog | Everything | Upgraded barracks, headquarters 3 |
+| Tank | Armoured cars, soldiers, buildings | Bazookas, helicopters | Garage |
+| Armoured car | Fast. Snipers, mortars, machine gunners, grenadiers | Bazookas, tanks | Garage |
+| Repair truck | Mends vehicles, for a little plastic | Everything | Garage |
+| Helicopter | Flies over everything. Tanks, mortars, snipers, grenadiers | Machine gunners, bazookas, anti-air guns | Garage, headquarters 3 |
+| Wind-up bomb | Walks up to a building and goes off | Everything | Garage, headquarters 3 |
+
+The buttons show what each thing costs and how long it takes, cheapest first. Building times are for one truck: more trucks are quicker.
+
+**Your soldiers think for themselves a little.** If somebody out of reach shoots them, idle ones go after them and then come back. Mortars, snipers, medics and radio men step back from enemies who get too close. An order from you always comes first.
 
 Choose units or a building to see how far they can shoot (orange ring) and see (dashed blue ring).
 
@@ -50,15 +61,26 @@ You only see what your army and your team can see. Nobody sees through books, mu
 
 A **bunker** holds up to four soldiers, who fire from cover. An **anti-air gun** needs nobody inside, and only shoots at things that fly.
 
-An empty tower does nothing. Choose a soldier, then right click the tower to send them up. They shoot further from there, with their own weapon.
+An empty tower does nothing. Choose a soldier, then right click the tower to send them up. They shoot further and straighter from there, and what else the tower does depends on who you choose.
 
 | Level | Costs | What you get |
 |---|---|---|
 | 1 | 80 plastic | A bare platform. The soldier can be shot, and once they are gone the tower can be damaged |
 | 2 | 100 more | A roof. The soldier is safe until the whole tower falls, and falls with it |
-| 3 | 150 more, needs an upgraded headquarters | A mounted machine gun, deadly against soldiers |
+| 3 | 150 more, needs an upgraded headquarters and a soldier inside | A weapon of its own, made for that soldier |
 
-Click the tower to upgrade it, or to make the soldier leave.
+| Soldier inside | Levels 1 and 2 | Level 3 |
+|---|---|---|
+| Rifleman | Shoots faster | **Machine gun:** mows down soldiers |
+| Machine gunner | Shoots further | **Twin machine gun:** stops soldiers and helicopters |
+| Grenadier | Throws further | **Grenade launcher:** quick blasts at crowds |
+| Bazooka | Reloads faster | **Rocket rack:** wrecks tanks, cars and helicopters |
+| Sniper | Sees further, reloads faster | **Long rifle:** very far shots that hurt vehicles too |
+| Mortar | Can hit enemies close by | **Heavy mortar:** fast shelling, very far away |
+| Radio man | Hears further, and can call planes | **Radio mast:** hears furthest, and calls are ready twice as fast |
+| Medic | Heals soldiers near the tower | **First aid post:** heals up to six soldiers at once |
+
+Click the tower to upgrade it, or to make the soldier leave. **A level 3 tower goes back to level 2 when its soldier leaves**, and the 150 plastic is gone. Press Leave a second time if you are sure.
 
 ## Damaged buildings
 

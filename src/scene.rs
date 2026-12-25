@@ -1,5 +1,5 @@
 use kit::math::{Quat, Vec3, vec3};
-use sim::{ARMIES, Make, ONE, Obstacle, ways};
+use sim::{ARMIES, Kind, Make, ONE, Obstacle, ways};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -20,7 +20,7 @@ pub enum Model {
     Mug,
 }
 
-pub const FIGURES: usize = 99;
+pub const FIGURES: usize = 106;
 pub const FIXER_TOOL: u32 = 98;
 pub const FIXER_REACH: u32 = 97;
 pub const FIXER_ARM: u32 = 96;
@@ -62,7 +62,20 @@ pub const ARM: u32 = 57;
 pub const TORCH: u32 = 58;
 pub const HATCH: u32 = 59;
 pub const TOWERS: [u32; 3] = [36, 60, 61];
-pub const MOUNT: u32 = 62;
+
+pub fn mount(who: Kind) -> u32 {
+    match who {
+        Kind::Gunner => 99,
+        Kind::Grenadier => 100,
+        Kind::Bazooka => 101,
+        Kind::Sniper => 102,
+        Kind::Mortar => 103,
+        Kind::Radio => 104,
+        Kind::Medic => 105,
+        _ => 62,
+    }
+}
+
 pub const VAT: u32 = 63;
 pub const PARTS: usize = 23;
 pub const TRUCK: u8 = 7;
@@ -121,7 +134,7 @@ pub fn brim(stock: f32) -> f32 {
 
 pub const SOLDIERS: usize = 7;
 pub const FIRST_FIGURE: usize = 5;
-pub const MESHES: [&[u8]; 104] = [
+pub const MESHES: [&[u8]; 111] = [
     include_bytes!("../assets/meshes/table.mesh"),
     include_bytes!("../assets/meshes/book.mesh"),
     include_bytes!("../assets/meshes/block.mesh"),
@@ -226,6 +239,13 @@ pub const MESHES: [&[u8]; 104] = [
     include_bytes!("../assets/meshes/fixer_arm.mesh"),
     include_bytes!("../assets/meshes/fixer_reach.mesh"),
     include_bytes!("../assets/meshes/fixer_tool.mesh"),
+    include_bytes!("../assets/meshes/mount_twin.mesh"),
+    include_bytes!("../assets/meshes/mount_lobber.mesh"),
+    include_bytes!("../assets/meshes/mount_rockets.mesh"),
+    include_bytes!("../assets/meshes/mount_rifle.mesh"),
+    include_bytes!("../assets/meshes/mount_mortar.mesh"),
+    include_bytes!("../assets/meshes/mount_mast.mesh"),
+    include_bytes!("../assets/meshes/mount_aid.mesh"),
 ];
 
 const WHITE: Vec3 = vec3(1.0, 1.0, 1.0);

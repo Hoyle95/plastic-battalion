@@ -1,4 +1,5 @@
 use crate::*;
+use std::sync::OnceLock;
 
 const CELL: i32 = 3 * ONE;
 pub const SIGHT_X: usize = 2 * HALF_X as usize / 3;
@@ -76,8 +77,7 @@ impl Site {
     pub fn scope(&self, guard: Option<Kind>) -> [i32; 2] {
         let range = match self.make {
             Make::Flak => sky::FLAK as i32,
-            Make::Tower if self.mounted() && guard.is_some() => arms::mounted().range as i32 + tower::HIGH as i32,
-            Make::Tower => guard.map_or(0, |k| k.scope()[0] + tower::HIGH as i32),
+            Make::Tower => guard.filter(|k| k.armed()).map_or(0, |k| arms::posted(k, self.topped()).range as i32),
             Make::Bunker if self.crewed() > 0 => Kind::Soldier.scope()[0] + tower::HIGH as i32 + 2 * ONE,
             _ => 0,
         };
@@ -86,7 +86,7 @@ impl Site {
 
     fn sight(&self) -> i32 {
         match self.make {
-            Make::Tower if self.manned() => 64 + 4 * self.level as i32,
+            Make::Tower if self.manned() => 64 + 4 * self.level as i32 + if self.who == Kind::Sniper { 14 } else { 0 },
             _ if self.unfinished() => 24,
             Make::Flak => 62,
             Make::Bunker if self.crewed() > 0 => 54,
@@ -115,31 +115,51 @@ impl Board {
     }
 }
 
+struct Rays {
+    ends: Vec<u32>,
+    cells: Vec<[i16; 2]>,
+}
+
+fn rays(r: i32) -> &'static Rays {
+    static MADE: [OnceLock<Rays>; 128] = [const { OnceLock::new() }; 128];
+    MADE[r as usize].get_or_init(|| {
+        let far = r * r + r;
+        let mut made = Rays { ends: Vec::new(), cells: Vec::new() };
+        let mut ray = |dx: i32, dz: i32| {
+            let round = |i: i32, d: i32| (d * i * 2 + r * d.signum()) / (r * 2);
+            let line = (1..=r).map(|i| [round(i, dx), round(i, dz)]).take_while(|[a, b]| a * a + b * b <= far);
+            made.cells.extend(line.map(|p| p.map(|v| v as i16)));
+            made.ends.push(made.cells.len() as u32);
+        };
+        for k in -r..=r {
+            ray(k, -r);
+            ray(k, r);
+            ray(-r, k);
+            ray(r, k);
+        }
+        made
+    })
+}
+
 fn gaze(walls: &[bool], sight: &mut [u8], [x, z]: [i32; 2], r: i32, bit: u8) {
     sight[(x + z * SIGHT_X as i32) as usize] |= bit;
-    let far = r * r + r;
-    let mut ray = |dx: i32, dz: i32| {
+    let rays = rays(r);
+    let mut from = 0;
+    for &end in &rays.ends {
         let mut inside = false;
-        for i in 1..=r {
-            let round = |d: i32| (d * i * 2 + r * d.signum()) / (r * 2);
-            let (a, b) = (round(dx), round(dz));
-            let (px, pz) = (x + a, z + b);
-            if a * a + b * b > far || px < 0 || pz < 0 || px >= SIGHT_X as i32 || pz >= SIGHT_Z as i32 {
-                return;
+        for &[a, b] in &rays.cells[from..end as usize] {
+            let (px, pz) = (x + a as i32, z + b as i32);
+            if px as u32 >= SIGHT_X as u32 || pz as u32 >= SIGHT_Z as u32 {
+                break;
             }
             let at = (px + pz * SIGHT_X as i32) as usize;
             if inside && !walls[at] {
-                return;
+                break;
             }
             inside = walls[at];
             sight[at] |= bit;
         }
-    };
-    for k in -r..=r {
-        ray(k, -r);
-        ray(k, r);
-        ray(-r, k);
-        ray(r, k);
+        from = end as usize;
     }
 }
 
@@ -148,13 +168,14 @@ impl World {
         if !self.tick.is_multiple_of(PING) {
             return;
         }
+        let ears: Vec<i64> = self.base.board.radios.iter().map(|r| self.inside(r.unit as usize).map_or(LISTEN, |n| self.base.board.sites[n].hears()) as i64).collect();
         let mut blips = std::mem::take(&mut self.base.board.blips);
         blips.clear();
         for i in (0..self.position.len()).filter(|&i| self.alive[i] && self.inside(i).is_none()) {
             let mut teams = 0;
-            for r in &self.base.board.radios {
+            for (r, &ear) in self.base.board.radios.iter().zip(&ears) {
                 let army = self.army_of[r.unit as usize];
-                if self.foes(self.army_of[i], army) && self.away(r.unit as usize, self.position[i]) < LISTEN as i64 && !self.spotted(army, i) {
+                if self.foes(self.army_of[i], army) && self.away(r.unit as usize, self.position[i]) < ear && !self.spotted(army, i) {
                     teams |= 1 << self.base.board.team[army as usize];
                 }
             }

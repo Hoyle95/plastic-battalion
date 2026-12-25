@@ -21,7 +21,10 @@ pub struct Command {
     calling: Option<usize>,
     mapping: bool,
     assault: bool,
+    sure: Option<(u16, u64)>,
 }
+
+const PATIENCE: u64 = 160;
 
 fn fixed(v: f32) -> i32 {
     (v * ONE as f32) as i32
@@ -60,6 +63,19 @@ impl Command {
 
     pub fn calling(&self) -> Option<usize> {
         self.calling
+    }
+
+    pub fn sure(&self, battle: &Battle) -> bool {
+        self.sure.is_some_and(|(n, until)| self.picked_site() == Some(n) && battle.board.now < until && self.topped(battle))
+    }
+
+    fn topped(&self, battle: &Battle) -> bool {
+        self.sites.iter().filter_map(|&n| battle.board.sites.get(n as usize)).any(|s| s.topped() && s.guard.is_some() && !s.leaving && !s.doomed)
+    }
+
+    pub fn radios(&self, battle: &Battle) -> Vec<(u16, u16)> {
+        let posted = |u: u16| self.sites.iter().filter_map(|&n| battle.board.sites.get(n as usize)).any(|s| s.make == Make::Tower && s.army == battle.side && s.guard == Some(u) && s.manned());
+        battle.board.radios.iter().filter(|r| battle.chosen(r.unit) || posted(r.unit)).map(|r| (r.unit, r.wait)).collect()
     }
 
     pub fn assault(&self) -> bool {
@@ -117,12 +133,12 @@ impl Command {
             }
             self.placing = if self.placing == Some(make) { None } else { Some(make) };
         }
-        let radios = |battle: &Battle| battle.board.radios.iter().filter(|r| r.wait == 0 && battle.chosen(r.unit)).map(|r| r.unit).collect::<Vec<_>>();
+        let radios: Vec<u16> = self.radios(battle).into_iter().filter(|r| r.1 == 0).map(|r| r.0).collect();
         if let Some(n) = input.call {
-            self.calling = if self.calling == Some(n) || radios(battle).is_empty() { None } else { Some(n) };
+            self.calling = if self.calling == Some(n) || radios.is_empty() { None } else { Some(n) };
             self.placing = None;
         }
-        if self.placing.is_some() || radios(battle).is_empty() {
+        if self.placing.is_some() || radios.is_empty() {
             self.calling = None;
         }
         if let Some(what) = input.duty {
@@ -134,7 +150,13 @@ impl Command {
         for &site in self.sites.iter().filter(|_| input.upgrade) {
             battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Upgrade { site } });
         }
-        for &site in self.sites.iter().filter(|_| input.out) {
+        let asks = input.out && self.topped(battle) && !self.sure(battle);
+        if asks {
+            self.sure = self.picked_site().map(|n| (n, battle.board.now + PATIENCE));
+        } else if input.out || input.cancel {
+            self.sure = None;
+        }
+        for &site in self.sites.iter().filter(|_| input.out && !asks) {
             battle.order(Order { army: battle.side, units: Vec::new(), act: Act::Out { site } });
         }
         let marked = self.site(battle).is_some_and(|s| s.doomed);
@@ -163,10 +185,11 @@ impl Command {
             let press = screen.press(at, size);
             match press {
                 Press::Table => {
+                    self.sure = None;
                     if let Some(what) = self.calling {
                         let at = camera.ground(at, aspect).map(|p| p.map(fixed)).filter(|p| battle.board.sees(battle.side, *p));
                         if let Some([x, z]) = at {
-                            battle.order(Order { army: battle.side, units: radios(battle), act: Act::Call { what: what as u8, x, z } });
+                            battle.order(Order { army: battle.side, units: radios.clone(), act: Act::Call { what: what as u8, x, z } });
                             self.calling = None;
                         }
                         input.press = None;

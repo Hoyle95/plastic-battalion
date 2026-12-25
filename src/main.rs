@@ -152,7 +152,7 @@ fn options() -> Options {
             "--stats" => o.stats = true,
             "--capture" => o.capture = Some(next()),
             "--benchmark" => o.benchmark = true,
-            "--rich" | "--parade" | "--workshop" | "--scuffle" => {}
+            "--rich" | "--parade" | "--towers" | "--workshop" | "--scuffle" | "--dug" => {}
             "--film" => o.film = Some(next()),
             "--both" => o.both = true,
             "--teams" => {
@@ -1041,6 +1041,7 @@ fn run(only: only::Only) -> Result<(), String> {
         if benchmark.is_none() {
             screen.table(size, &camera);
             if battle.based {
+                screen.health(size, &battle, &camera);
                 screen.bars(size, &battle, &command, &camera);
                 if !covered {
                     screen.map(&battle, &camera);

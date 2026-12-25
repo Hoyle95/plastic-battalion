@@ -2,7 +2,7 @@ use crate::battle::Battle;
 use crate::bricks::{Bricks, Strays};
 use crate::colors::{USUAL, blend, tints};
 use crate::hoses::{Hoses, toward};
-use crate::scene::{ANNEX, ANNEX_TOP, BARRACKS_TOP, crown, BLOB, BOMB, BUILDING, FIRST_FIGURE, FIRST_PART, FLAG, GRENADE, Instance, MESHES, MOUNT, PARTS as PIECES, POOL, PUFF, ROCKET, SHARD, TOWERS, TRACK, TURRET, VAT, CAR, CAR_GUN, CHUTE, COPTER, FLAK_GUN, FOOT, KEY, PLANE, PROP, MEDIC, MEDIC_PARTS, RADIO_PARTS, TOP_TALL, ROTOR, TAIL_ROTOR, WINDUP, brim, house, part, tall};
+use crate::scene::{ANNEX, ANNEX_TOP, BARRACKS_TOP, crown, BLOB, BOMB, BUILDING, FIRST_FIGURE, FIRST_PART, FLAG, GRENADE, Instance, MESHES, PARTS as PIECES, POOL, PUFF, ROCKET, SHARD, TOWERS, TRACK, TURRET, VAT, CAR, CAR_GUN, CHUTE, COPTER, FLAK_GUN, FOOT, KEY, PLANE, PROP, MEDIC, MEDIC_PARTS, RADIO_PARTS, TOP_TALL, ROTOR, TAIL_ROTOR, WINDUP, brim, house, mount, part, tall};
 use crate::crane::Crane;
 use crate::sound::Noise;
 use kit::math::{Quat, Vec3, vec3};
@@ -27,6 +27,7 @@ const SMOKE: [f32; 4] = [0.0, 0.0, 7.0, 16.0];
 const HAND: Vec3 = vec3(-0.5, 4.72, 0.72);
 const BARREL: Vec3 = vec3(-0.48, 4.1, 2.1);
 const TUBE: Vec3 = vec3(0.0, 2.55, 1.68);
+const MOUNTED_TUBE: Vec3 = vec3(0.0, 3.9, 1.0 + BEHIND as f32 / ONE as f32);
 const MOUNTED_GUN: Vec3 = vec3(0.0, 3.12, 2.5 + BEHIND as f32 / ONE as f32);
 const UP_THERE: f32 = DECK as f32 / ONE as f32;
 const RING: Vec3 = vec3(0.0, 2.1, -0.2);
@@ -396,7 +397,7 @@ impl Effects {
                     self.mounts[n] = now;
                     let kick = man.map_or(0.0, |u| ((u.figure >> 4) as f32 / 7.0).powi(2));
                     let rotation = Quat::axis_angle(Vec3::UP, now[0].atan2(now[1]));
-                    self.fixtures.push(Instance { position: house.position + vec3(0.0, UP_THERE, 0.0) + rotation.rotate(vec3(0.0, 0.0, -0.09 * kick)), rotation, kind: MOUNT | (mark & 3) << 8, ..house });
+                    self.fixtures.push(Instance { position: house.position + vec3(0.0, UP_THERE, 0.0) + rotation.rotate(vec3(0.0, 0.0, -0.09 * kick)), rotation, kind: mount(s.who) | (mark & 3) << 8, ..house });
                 }
             } else if matches!(s.make, Make::Quarters | Make::Barracks) && (s.rising || s.level > 1) {
                 let house = *self.fixtures.last().unwrap();
@@ -793,9 +794,12 @@ impl Effects {
             ring(at, sight, 2.0);
         }
         for s in picked.iter().filter_map(|&n| battle.board.sites.get(n as usize)).filter(|s| s.alive() && s.army == battle.side) {
-            let guard = s.guard.and_then(|g| battle.units.get(g as usize)).and_then(|u| Kind::of(u.figure));
-            let [range, sight] = s.scope(guard);
+            let [range, sight] = s.scope(s.guard.map(|_| s.who));
             let at = s.at.map(real);
+            ring(at, s.nurses(), 1.0);
+            if battle.fogged() && s.guard.is_some() && s.who == Kind::Radio {
+                ring(at, s.hears(), 4.0);
+            }
             ring(at, range, 1.0);
             ring(at, sight, 2.0);
         }
@@ -902,6 +906,7 @@ impl Effects {
                     Kind::Mortar => (TUBE, Noise::Thump),
                     _ => (HAND, Noise::Throw),
                 };
+                let hand = if battle.units[from as usize].lift[1] & MOUNTED != 0 { if kind == Kind::Mortar { MOUNTED_TUBE } else { MOUNTED_GUN } } else { hand };
                 let start = at + vec3(hand.x * cos + hand.z * sin, hand.y, hand.z * cos - hand.x * sin);
                 let to = vec3(to[0] as f32 / ONE as f32, if high { HIGH as f32 / ONE as f32 + 2.0 } else { 0.4 + raised(to) }, to[1] as f32 / ONE as f32);
                 let far = (to - start).length();

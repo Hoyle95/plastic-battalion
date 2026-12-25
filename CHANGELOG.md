@@ -21,15 +21,26 @@ What changed in each version of Plastic Battalion, newest first.
 - Five tunes for battles, in any order, with a short rest between them.
 - **A toy dinosaur and a bucket in the middle of the table, to fight over.** Each holds twice as much plastic as a pile, and a truck carries three times its usual load from them. They sink into a puddle as they melt.
 - Piles of bottle caps, buttons, dice, pegs and straws, as well as bricks.
+- **Health bars above hurt units.** A bar goes a few seconds after the unit is back to full health.
+- **Every soldier makes a different tower.** Each kind gets its own bonus in a tower, and its own weapon at level 3: a machine gun, twin machine gun, grenade launcher, rocket rack, long rifle, heavy mortar, radio mast or first aid post.
+- **Every build and train button shows its plastic and its time,** cheapest first.
 
 ### Changed
 
+- **A level 3 tower belongs to the soldier in it.** If they leave, it goes back to level 2 and you pay for the upgrade again. The game asks you first.
+- **Buildings can stand side by side,** as long as they don't touch each other or anything on the table. A unit that gets shut in squeezes out.
+- **Clearer strengths and weaknesses.** Snipers fire less often, machine gunners are easier to break, armoured cars do less to helicopters, bazookas are better against vehicles and worse against soldiers, and mortars and tanks do more to buildings.
+- **Soldiers look after themselves better.** If someone out of reach shoots them, idle soldiers go after them, then come back. Mortars, snipers, medics and radio men step back from enemies who get too close. Units finish off weak enemies first, and snipers pick the most valuable soldier.
+- The hard computer trains what beats the units it has seen.
+- **Battles take much less of the processor.** Working out routes and sight takes less than half the time.
 - **The barracks can be upgraded.** A new one makes riflemen and grenadiers. Upgrade it for the rest.
 - The soldier is now called the rifleman.
 - **Ready means settled.** In a lobby, you can't change your colour or team while you are ready. If the host changes yours, only you have to press Ready again, not everyone.
-- **Grenadiers are stronger.** They throw a little further and more often, and the blast is slightly wider.
+- **Grenadiers are stronger.** They cost a little less, throw a little further and more often, and the blast is slightly wider and stronger.
 - Riflemen do less damage to helicopters. Use bazookas, machine gunners, armoured cars or anti-air guns.
 - The computer buys more trucks in a long battle.
+- **The easy computer gives you a chance to learn.** It attacks later, in smaller groups, with a rest between, and goes home after a while. It never destroys your last two buildings, and leaves your base alone while your headquarters is badly damaged.
+- **You can see a pile running out.** Each block slowly melts away, from the outside in, so the pile gets smaller instead of thinner.
 - **The game opens faster,** most of all the first time, when the graphics driver has to prepare it.
 - **Only one copy of the game opens at a time.** Opening it again brings the one you have to the front.
 - **The table is bigger,** and armies on the same side of it start much further apart.

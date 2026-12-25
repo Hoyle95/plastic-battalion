@@ -243,3 +243,59 @@ fn the_computer_mans_and_upgrades_its_towers() {
     }
     assert!(manned && best > 1, "manned: {manned}, best level: {best}");
 }
+
+#[test]
+fn the_top_level_goes_when_the_soldier_does() {
+    let mut world = begin(400);
+    tower(&mut world);
+    raise(&mut world, 2);
+    let paid = world.board().sites[2].paid;
+    world.step(&[give(0, &[12, 13, 14], Act::Upgrade { site: 2 })]);
+    assert!(!world.board().sites[2].rising, "level three needs a soldier inside");
+    man(&mut world, 0);
+    raise(&mut world, 3);
+    assert_eq!(world.board().sites[2].paid, paid + 150);
+    world.step(&[give(0, &[], Act::Out { site: 2 })]);
+    until(&mut world, "the soldier is out", |w| w.board().sites[2].guard.is_none());
+    world.step(&[]);
+    let site = world.board().sites[2];
+    assert_eq!((site.level, site.paid, site.health), (2, paid, site.most()));
+    man(&mut world, 1);
+    raise(&mut world, 3);
+    assert_eq!(world.board().sites[2].level, 3);
+}
+
+#[test]
+fn leaving_during_the_last_upgrade_gives_the_plastic_back() {
+    let mut world = begin(400);
+    tower(&mut world);
+    man(&mut world, 0);
+    raise(&mut world, 2);
+    world.step(&[give(0, &[12, 13, 14], Act::Upgrade { site: 2 })]);
+    until(&mut world, "some is paid", |w| w.board().sites[2].extra > 10);
+    world.step(&[give(0, &[], Act::Out { site: 2 })]);
+    until(&mut world, "it stops", |w| !w.board().sites[2].rising);
+    assert_eq!((world.board().sites[2].level, world.board().sites[2].extra), (2, 0));
+}
+
+#[test]
+fn every_soldier_makes_a_different_tower() {
+    for level in 1..=3 {
+        let mut world = begin(400);
+        let made = world.towers(level);
+        assert_eq!(made.len(), 8);
+        let sites: Vec<_> = made.iter().map(|&n| world.board().sites[n]).collect();
+        assert!(sites.iter().all(|s| s.manned() && s.level == level));
+        let reach: Vec<i32> = sites.iter().map(|s| s.scope(Some(s.who))[0] / ONE).collect();
+        println!("level {level}: {:?}", sites.iter().zip(&reach).map(|(s, r)| (s.who.name(), *r, s.scope(None)[1] / ONE)).collect::<Vec<_>>());
+        assert!(reach[7] == 0 && sites[7].nurses() > 0 && sites[6].hears() > 100 * ONE);
+        let foes = raiders(&world, 12);
+        raid(&mut world, &foes);
+        let events = run(&mut world, 1600);
+        let fired = |n: usize| {
+            let guard = world.board().sites[made[n]].guard;
+            events.iter().any(|e| matches!(e, Event::Shot { from, .. } | Event::Lob { from, .. } if Some(*from) == guard))
+        };
+        println!("  fired: {:?}", (0..8).map(fired).collect::<Vec<_>>());
+    }
+}

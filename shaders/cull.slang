@@ -1,6 +1,6 @@
 #include "common.slang"
 
-static const uint FIGURES = 99;
+static const uint FIGURES = 106;
 static const uint SPARE = 55;
 static const uint RADIO = 68;
 static const uint MEDIC = 92;
