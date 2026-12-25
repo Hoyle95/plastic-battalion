@@ -6,6 +6,7 @@ static const uint RADIO = 68;
 static const uint MEDIC = 92;
 static const uint PLANE = 80;
 static const uint TOYS = 82;
+static const uint DINO = 87;
 static const uint TRUCK = 7;
 static const uint SHARD = 32;
 static const uint HOSE = 40;
@@ -65,8 +66,10 @@ void sort(uint slot, uint figure, float3 middle, float radius)
     bool house = building(figure);
     if (house)
         size *= 2.6;
-    else if (figure == POOL || figure >= BRICK && figure < TOWER || figure >= TOYS && figure < 89)
+    else if (figure == POOL || figure >= BRICK && figure < TOWER || figure >= TOYS && figure < DINO)
         size *= radius * 0.5;
+    else if (figure == DINO || figure == DINO + 1)
+        size *= 2.6;
     else if (figure >= HOSE && figure < TOWER)
         size *= 0.5;
     size *= thrift(figure);
@@ -127,7 +130,9 @@ void piece(uint id)
         return;
     }
     push.instances[slot] = item;
-    if (figure >= HOSE && figure < TOWER || figure >= TOYS && figure < 89)
+    if (figure == DINO || figure == DINO + 1)
+        sort(slot, figure, item.position + float3(0, 7, 0), 14.0);
+    else if (figure >= HOSE && figure < TOWER || figure >= TOYS && figure < DINO)
         sort(slot, figure, item.position, figure == POOL ? item.scale * 1.2 : figure >= BRICK ? item.scale * 2.1 : 1.8);
     else if (figure > SHARD)
         sort(slot, figure, item.position + float3(0, 5, 0), 12.0);

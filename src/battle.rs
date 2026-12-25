@@ -84,7 +84,7 @@ impl Battle {
         let (send, work) = channel::<Work>();
         let (finish, receive) = channel::<Done>();
         let based = count == 0;
-        let mut world = if waves { World::with_waves(&scene.obstacles, seed) } else if based { World::with_bases(&scene.obstacles, &scene.heaps, scene.home, seed, start) } else { World::new(count, &scene.obstacles, seed, rules) };
+        let mut world = if waves { World::with_waves(&scene.obstacles, seed) } else if based { World::with_prizes(&scene.obstacles, &scene.heaps, &scene.prizes, scene.home, seed, start) } else { World::new(count, &scene.obstacles, seed, rules) };
         if based && link.is_none() && std::env::args().any(|a| a == "--rich") {
             world.gift(20000);
         }
@@ -416,7 +416,7 @@ mod tests {
             if n >= count {
                 return;
             }
-            let mut world = World::with_bases(&scene.obstacles, &scene.heaps, scene.home, 47 + n * 991, start);
+            let mut world = World::with_prizes(&scene.obstacles, &scene.heaps, &scene.prizes, scene.home, 47 + n * 991, start);
             let end = (0..72000).find_map(|t| {
                 world.step(&[]);
                 world.board().over.map(|team| (t / 1200, team, world.len()))
@@ -447,7 +447,7 @@ mod tests {
                 (dice >> 33) % n
             };
             let start = Start { ai: [Skill::Person, Skill::Person, Skill::Empty, Skill::Empty], ..Start::default() };
-            let mut world = World::with_bases(&scene.obstacles, &scene.heaps, scene.home, seed, start);
+            let mut world = World::with_prizes(&scene.obstacles, &scene.heaps, &scene.prizes, scene.home, seed, start);
             let mut still = vec![0; 400];
             let most = still.len();
             for tick in 0..9600 {
