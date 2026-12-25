@@ -22,6 +22,7 @@ const HALVES: [Vec3; 12] = [
     vec3(0.6, 0.6, 0.6),
     vec3(1.15, 0.36, 0.36),
 ];
+const MELTS: f32 = 4.0;
 const PAIR: usize = 0;
 const SINGLE: usize = 1;
 const SQUARE: usize = 2;
@@ -47,6 +48,9 @@ struct Piece {
     shape: usize,
     tint: Vec3,
     order: f32,
+    low: f32,
+    group: usize,
+    goes: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -92,7 +96,7 @@ impl Maker {
     }
 
     fn piece(&mut self, shape: usize, at: Vec3, turn: Quat) -> Piece {
-        Piece { at, turn, shape, tint: COLORS[self.pick(COLORS.len())], order: at.y }
+        Piece { at, turn, shape, tint: COLORS[self.pick(COLORS.len())], order: at.y, low: 0.0, group: 0, goes: 0.0 }
     }
 
     fn put(&mut self, group: Vec<Piece>, near: f32) {
@@ -113,7 +117,8 @@ impl Maker {
             let early = self.roll();
             for p in group {
                 let at = turn.rotate(p.at) + vec3(spot.x, 0.0, spot.z);
-                self.pieces.push(Piece { at, turn: (turn * p.turn).normalize(), order: p.order / TALL + early, ..p });
+                let low = p.at.y - half_high(&p);
+                self.pieces.push(Piece { at, turn: (turn * p.turn).normalize(), order: p.order / TALL + early + spot.x.hypot(spot.z) * 2.0, low: if low < 0.3 { 0.0 } else { low }, group: self.spots.len(), ..p });
             }
             self.spots.push(spot);
             return;
@@ -255,7 +260,6 @@ impl Maker {
             let piece = Piece { order: 0.0, ..self.piece(shape, vec3(0.0, HALVES[shape].y, 0.0), turn) };
             self.put(vec![piece], REACH);
         }
-        self.pieces.sort_by(|a, b| a.order.total_cmp(&b.order));
     }
 
     fn make(&mut self) {
@@ -291,7 +295,6 @@ impl Maker {
             let group = self.loose();
             self.put(group, REACH);
         }
-        self.pieces.sort_by(|a, b| a.order.total_cmp(&b.order));
     }
 }
 
@@ -303,7 +306,26 @@ pub struct Bricks {
 fn build(n: usize) -> Vec<Piece> {
     let mut maker = Maker { seed: n as u32 * 7919 + 11, spots: Vec::new(), pieces: Vec::new() };
     if n % 4 == 1 { maker.odds() } else { maker.make() }
-    maker.pieces
+    let mut pile = maker.pieces;
+    pile.sort_by(|a, b| b.order.total_cmp(&a.order));
+    for k in 0..pile.len() {
+        let above = pile[..k].iter().filter(|p| p.group == pile[k].group && p.low > pile[k].low + 0.1).map(|p| p.goes + MELTS);
+        pile[k].goes = above.fold(k as f32, f32::max);
+    }
+    pile
+}
+
+fn half_high(p: &Piece) -> f32 {
+    let half = HALVES[p.shape];
+    [X * half.x, Vec3::UP * half.y, Z * half.z].map(|v| p.turn.rotate(v).y.abs()).iter().sum()
+}
+
+fn ends(pile: &[Piece]) -> f32 {
+    pile.iter().map(|p| p.goes).fold(0.0, f32::max) + MELTS
+}
+
+fn whole(end: f32, p: &Piece, left: f32) -> f32 {
+    (1.0 - ((1.0 - left.clamp(0.0, 1.0)) * end - p.goes) / MELTS).clamp(0.0, 1.0)
 }
 
 fn kind(shape: usize) -> u32 {
@@ -320,8 +342,8 @@ impl Bricks {
             return [0.0, 1.1, -1.1].map(|s| Some((way * 4.2 + side * s + vec3(0.0, high, 0.0), tint)));
         }
         let Some(pile) = self.piles.get(n) else { return [None; 3] };
-        let count = (pile.len() as f32 * left.clamp(0.0, 1.0)).ceil() as usize;
-        let mut top: Vec<&Piece> = pile[count.saturating_sub(16)..count].iter().collect();
+        let end = ends(pile);
+        let mut top: Vec<&Piece> = pile.iter().filter(|p| whole(end, p, left) > 0.0).take(16).collect();
         let far = |p: &Piece| (vec3(p.at.x, 0.0, p.at.z) - vec3(from.x, 0.0, from.z)).length();
         top.sort_by(|a, b| far(a).total_cmp(&far(b)));
         [0, 1, 2].map(|k| top.get(k).map(|p| (p.at, p.tint)))
@@ -342,10 +364,13 @@ impl Bricks {
             self.piles.push(build(self.piles.len()));
         }
         let pile = &self.piles[n];
-        let count = pile.len() as f32 * left.clamp(0.0, 1.0);
-        for (k, p) in pile.iter().enumerate().take(count.ceil() as usize) {
-            let size = ((count - k as f32) * 6.0).min(1.0);
-            let place = vec3(p.at.x, p.at.y * size, p.at.z);
+        let end = ends(pile);
+        for p in pile {
+            let size = whole(end, p, left);
+            if size <= 0.0 {
+                continue;
+            }
+            let place = vec3(p.at.x, p.low + (p.at.y - p.low) * size, p.at.z);
             out.push(Instance { position: at + place, scale: size, rotation: p.turn, tint: p.tint, kind: kind(p.shape) });
         }
     }
@@ -483,8 +508,33 @@ mod tests {
             for (k, p) in pile.iter().enumerate() {
                 for q in &pile[..k] {
                     let same = (p.at.x - q.at.x).hypot(p.at.z - q.at.z) < 0.2;
-                    assert!(!same || q.at.y < p.at.y + 0.01, "pile {n} loses a brick from below");
+                    assert!(!same || q.at.y > p.at.y - 0.01 && p.goes >= q.goes + MELTS, "pile {n} loses a brick from below");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn piles_shrink_as_they_run_out() {
+        for n in 0..40 {
+            let pile = build(n);
+            let end = ends(&pile);
+            assert!(pile.iter().all(|p| whole(end, p, 1.0) == 1.0 && whole(end, p, 0.0) == 0.0));
+            let things = |left| pile.iter().filter(|p| whole(end, p, left) > 0.0).map(|p| p.group).collect::<std::collections::BTreeSet<_>>().len();
+            let (all, half, few, last) = (things(1.0), things(0.5), things(0.2), things(0.01));
+            assert!(half * 3 <= all * 2 && few * 3 <= all && last > 0, "pile {n} has {all} things, then {half}, {few} and {last}");
+            for left in 1..100 {
+                let all = |left: i32| pile.iter().map(|p| whole(end, p, left as f32 / 100.0)).sum::<f32>();
+                assert!(all(left + 1) - all(left) > 0.03, "pile {n} looks the same at {left}%");
+                let some = pile.iter().filter(|p| (0.01..0.99).contains(&whole(end, p, left as f32 / 100.0))).count();
+                assert!(some <= 24, "pile {n} has {some} melting at {left}%");
+            }
+            let mut bricks = Bricks { piles: vec![pile] };
+            for left in 1..=100 {
+                let left = left as f32 / 100.0;
+                let mut out = Vec::new();
+                bricks.draw(0, false, Vec3::ZERO, left, &mut out);
+                assert!(!out.is_empty() && bricks.near(0, false, left, vec3(9.0, 0.0, 0.0))[0].is_some());
             }
         }
     }

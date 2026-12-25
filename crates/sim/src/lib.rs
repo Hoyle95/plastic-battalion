@@ -8,6 +8,7 @@ mod sight;
 mod sky;
 mod tower;
 mod waves;
+mod wits;
 
 pub use arms::Class;
 pub use burner::ALARM;
@@ -234,6 +235,7 @@ pub struct World {
     reload: Vec<u8>,
     kick: Vec<u8>,
     wary: Vec<u8>,
+    den: Vec<Option<[i32; 2]>>,
     ready: Vec<[u8; 2]>,
     since: Vec<u8>,
     act: Vec<[u8; 2]>,
@@ -310,6 +312,7 @@ impl World {
             reload: (0..count).map(|i| (i * 13 % 30) as u8).collect(),
             kick: vec![0; count],
             wary: vec![0; count],
+            den: vec![None; count],
             ready: vec![[0; 2]; count],
             since: vec![255; count],
             act: vec![[0; 2]; count],
@@ -458,6 +461,14 @@ impl World {
         self.health[i]
     }
 
+    pub fn vigor(&self, out: &mut Vec<u8>) {
+        out.clear();
+        out.extend(self.health.iter().zip(&self.kind).map(|(&now, kind)| {
+            let most = kind.health();
+            if now >= most { 255 } else { (now * 255 / most).clamp(1, 254) as u8 }
+        }));
+    }
+
     pub fn tick(&self) -> u64 {
         self.tick
     }
@@ -494,6 +505,7 @@ impl World {
     fn free(&self, p: [i32; 2], margin: i32) -> bool {
         p[0].abs() <= HALF_X * ONE - EDGE
             && p[1].abs() <= HALF_Z * ONE - EDGE
+            && self.ground.open(p)
             && !self.obstacles.iter().any(|o| o.covers(p[0], p[1], margin))
     }
 
@@ -567,6 +579,7 @@ impl World {
         {
             return;
         }
+        units.iter().for_each(|&u| self.den[u as usize] = None);
         if matches!(order.act, Act::Strike { .. } | Act::March { .. } | Act::Hunt { .. } | Act::Halt) {
             units.iter().for_each(|&u| self.post[u as usize] = ALONE);
         }
@@ -733,6 +746,7 @@ impl World {
             self.lost(i);
             self.bury(i);
         }
+        self.alarm(i, by);
     }
 
     fn burst(&mut self, shell: Shell) {
@@ -817,8 +831,9 @@ impl World {
                 if good == 0 || square >= range * range || square < close * close || !self.spotted(self.army_of[i], u as usize) {
                     continue;
                 }
-                let score = square * 100 / good + (((i as i64 * 31) ^ (u as i64 * 17)) & 63) * (1 << 20);
-                if score < least && self.clear(i, u, self.outlook(i, p), self.outlook(u as usize, here)) {
+                let weak = 60 + 40 * self.health[u as usize] as i64 / self.kind[u as usize].health() as i64;
+                let score = square * 100 / good * if fort.is_some() { 100 } else { weak * self.liking(i, u as usize) / 100 } / 100 + (((i as i64 * 31) ^ (u as i64 * 17)) & 63) * (1 << 20);
+                if score < least && !fort.is_some_and(|n| self.holds_fire(i, n as u16 | SITE)) && self.clear(i, u, self.outlook(i, p), self.outlook(u as usize, here)) {
                     least = score;
                     best = fort.map_or(u, |n| n as u16 | SITE);
                 }
@@ -893,6 +908,9 @@ impl World {
             let (range, close) = (arms.range, arms.least);
             let first = matches!(kind, Kind::Bazooka | Kind::Mortar) && self.based;
             let mut target = self.target[i];
+            if self.holds_fire(i, target) {
+                target = ALONE;
+            }
             if target != ALONE {
                 let a = self.position[i];
                 let far = |b: [i32; 2]| !(close..range + 2 * ONE as i64).contains(&length((a[0] - b[0]) as i64, (a[1] - b[1]) as i64));
@@ -1173,6 +1191,7 @@ impl World {
         if self.fight {
             self.chase();
             self.shoot();
+            self.wits();
             self.crush();
         }
         self.drill();
@@ -1392,7 +1411,7 @@ impl World {
             figure: match self.kind[i] {
                 _ if !self.alive[i] || self.inside(i).is_some_and(|n| self.base.board.sites[n].make == Make::Bunker) => FALLEN,
                 Kind::Truck | Kind::Fixer => self.kind[i].figure(i),
-                Kind::Sniper | Kind::Mortar | Kind::Radio if self.gunning(i) => Kind::Soldier.figure(1),
+                kind if kind.armed() && kind != Kind::Gunner && self.gunning(i) => Kind::Soldier.figure(1) | self.kick[i] << 4,
                 kind => kind.figure(i) | self.kick[i] << 4,
             },
         }));

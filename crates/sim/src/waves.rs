@@ -116,6 +116,12 @@ impl World {
         }
     }
 
+    pub fn dig(&mut self) {
+        for (pile, left) in self.base.board.piles.iter_mut().zip([75, 40, 20, 6]) {
+            pile.amount = pile.full * left / 100;
+        }
+    }
+
     pub fn scuffle(&mut self) {
         self.gift(5000);
         self.step(&[]);
@@ -162,6 +168,49 @@ impl World {
         }
     }
 
+    pub fn towers(&mut self, level: u8) -> Vec<usize> {
+        self.gift(90000);
+        self.step(&[]);
+        let home = self.base.board.sites[0].at;
+        let side = ways(self.base.board.spot[0])[0];
+        let kinds = [Kind::Soldier, Kind::Gunner, Kind::Grenadier, Kind::Bazooka, Kind::Sniper, Kind::Mortar, Kind::Radio, Kind::Medic];
+        let mut made = Vec::new();
+        for (k, kind) in kinds.into_iter().enumerate() {
+            let k = k as i32;
+            let [x, z] = [home[0] + side * (18 + k % 4 * 10) * ONE, home[1] + (k / 4 * 14 - 16) * ONE];
+            let had = self.base.board.sites.len();
+            let units: Vec<u16> = self.base.trucks.iter().map(|t| t.unit).filter(|&u| self.army_of[u as usize] == 0).collect();
+            for shift in 0..12 {
+                self.step(&[Order { army: 0, units: units.clone(), act: Act::Build { make: Make::Tower as u8, x, z: z - shift * 7 * ONE } }]);
+                if self.base.board.sites.len() > had {
+                    break;
+                }
+            }
+            if self.base.board.sites.len() == had {
+                continue;
+            }
+            let Some(u) = self.spawn(0, kind, [x + side * 8 * ONE, z]) else { continue };
+            for _ in 0..3000 {
+                self.step(&[]);
+                if self.base.board.sites[had].ready() {
+                    break;
+                }
+            }
+            self.step(&[Order { army: 0, units: vec![u as u16], act: Act::Enter { site: had as u16 } }]);
+            for _ in 0..1500 {
+                self.step(&[]);
+                if self.base.board.sites[had].manned() {
+                    break;
+                }
+            }
+            self.base.board.sites[had].level = level;
+            self.base.board.sites[had].paid += (2..=level).map(|l| self.base.board.sites[had].price_of(l)).sum::<i32>();
+            self.base.board.sites[had].health = self.base.board.sites[had].most();
+            made.push(had);
+        }
+        made
+    }
+
     pub fn ration(&mut self, share: usize) {
         self.share = share.min(SHARE);
     }
@@ -204,6 +253,7 @@ impl World {
         self.users[0] += 1;
         (self.alive[i], self.health[i], self.kind[i]) = (true, kind.health(), kind);
         (self.target[i], self.prey[i], self.post[i]) = (ALONE, ALONE, ALONE);
+        self.den[i] = None;
         (self.kick[i], self.wary[i], self.since[i], self.shown[i]) = (0, 0, 255, (0, 0));
         (self.ready[i], self.act[i], self.lift[i], self.gait[i]) = ([0; 2], [0; 2], [0; 2], [0; 2]);
     }

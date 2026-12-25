@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 const TICK: f32 = 1.0 / TICKS_PER_SECOND as f32;
 pub const SEED: u64 = 20261222;
+const HEALED: f32 = 3.0;
 
 #[derive(Clone, Copy)]
 pub struct Setup {
@@ -38,10 +39,12 @@ struct Work {
     board: Board,
     events: Vec<Event>,
     space: Vec<UnitView>,
+    vigor: Vec<u8>,
     orders: Vec<Order>,
 }
 
 struct Done {
+    vigor: Vec<u8>,
     board: Board,
     events: Vec<Event>,
     units: Vec<UnitView>,
@@ -55,6 +58,8 @@ pub struct Battle {
     receive: Receiver<Done>,
     orders: Vec<Order>,
     chosen: Vec<bool>,
+    vigor: Vec<u8>,
+    healing: Vec<f32>,
     pub units: Vec<UnitView>,
     pub events: Vec<Event>,
     pub board: Board,
@@ -75,7 +80,7 @@ pub struct Battle {
     working: bool,
     known: Option<(u32, u64)>,
     check: Option<(u32, u64)>,
-    spare: Option<(Vec<UnitView>, Vec<Order>, Vec<Event>, Board)>,
+    spare: Option<(Vec<UnitView>, Vec<Order>, Vec<Event>, Board, Vec<u8>)>,
 }
 
 impl Battle {
@@ -91,11 +96,17 @@ impl Battle {
         if based && link.is_none() && std::env::args().any(|a| a == "--parade") {
             world.parade();
         }
+        if based && link.is_none() && std::env::args().any(|a| a == "--towers") {
+            world.towers(3);
+        }
         if based && link.is_none() && std::env::args().any(|a| a == "--workshop") {
             world.workshop();
         }
         if based && link.is_none() && std::env::args().any(|a| a == "--scuffle") {
             world.scuffle();
+        }
+        if based && link.is_none() && std::env::args().any(|a| a == "--dug") {
+            world.dig();
         }
         let mut units = Vec::with_capacity(count);
         world.view(&mut units);
@@ -108,10 +119,11 @@ impl Battle {
         }
         crate::log::side("battle", move || {
             let mut tick = 0;
-            while let Ok(Work { side, space: mut units, mut orders, mut events, mut board }) = work.recv() {
+            while let Ok(Work { side, space: mut units, mut orders, mut events, mut board, mut vigor }) = work.recv() {
                 let start = std::time::Instant::now();
                 world.step(&orders);
                 world.view(&mut units);
+                world.vigor(&mut vigor);
                 orders.clear();
                 events.clear();
                 board.clone_from(world.board());
@@ -122,7 +134,7 @@ impl Battle {
                 let check = (tick % 20 == 0).then(|| (tick, world.checksum()));
                 tick += 1;
                 let cost = start.elapsed().as_secs_f32() * 1000.0;
-                if finish.send(Done { units, orders, events, cost, check, board }).is_err() {
+                if finish.send(Done { units, orders, events, cost, check, board, vigor }).is_err() {
                     break;
                 }
             }
@@ -132,6 +144,8 @@ impl Battle {
             receive,
             orders: Vec::with_capacity(8),
             chosen: vec![false; units.len()],
+            vigor: vec![255; units.len()],
+            healing: Vec::new(),
             units,
             board,
             based,
@@ -152,7 +166,7 @@ impl Battle {
             working: false,
             check: None,
             known: None,
-            spare: Some((Vec::with_capacity(count), Vec::with_capacity(8), Vec::new(), Board::default())),
+            spare: Some((Vec::with_capacity(count), Vec::with_capacity(8), Vec::new(), Board::default(), Vec::new())),
         };
         battle.lift_haze(1.0);
         battle.dispatch();
@@ -237,10 +251,10 @@ impl Battle {
                 }
             }
         };
-        let Some((space, empty, events, board)) = self.spare.take() else { return };
+        let Some((space, empty, events, board, vigor)) = self.spare.take() else { return };
         let orders = next.unwrap_or_else(|| std::mem::replace(&mut self.orders, empty));
         let side = (!self.watching).then_some(self.side);
-        let _ = self.send.send(Work { side, space, orders, events, board });
+        let _ = self.send.send(Work { side, space, orders, events, board, vigor });
         self.tick += 1;
         self.working = true;
     }
@@ -292,10 +306,27 @@ impl Battle {
             }
             let space = std::mem::replace(&mut self.units, done.units);
             let board = std::mem::replace(&mut self.board, done.board);
-            self.spare = Some((space, done.orders, done.events, board));
+            let vigor = std::mem::replace(&mut self.vigor, done.vigor);
+            self.spare = Some((space, done.orders, done.events, board, vigor));
+            self.heal();
             self.mark();
             self.dispatch();
         }
+    }
+
+    fn heal(&mut self) {
+        self.healing.resize(self.units.len(), 0.0);
+        for ((left, u), vigor) in self.healing.iter_mut().zip(&self.units).zip(&self.vigor) {
+            *left = match (u.figure, vigor) {
+                (FALLEN, _) => 0.0,
+                (_, 255) => (*left - TICK).max(0.0),
+                _ => HEALED,
+            };
+        }
+    }
+
+    pub fn hurt(&self) -> impl Iterator<Item = (usize, f32, f32)> {
+        self.healing.iter().enumerate().filter(|(_, left)| **left > 0.0).map(|(i, left)| (i, self.vigor[i] as f32 / 255.0, (left * 2.0).min(1.0)))
     }
 
     fn mark(&mut self) {
@@ -502,8 +533,74 @@ mod tests {
             let mut minutes: Vec<_> = ends.iter().flatten().map(|e| e.0).collect();
             minutes.sort_unstable();
             let made = ends.iter().flatten().map(|e| e.2).max();
-            println!("teams {team:?}: {} finished, wins {wins:?}, middle {} minutes, longest {:?}, most made {made:?}", minutes.len(), minutes[minutes.len() / 2], minutes.last());
+            println!("teams {team:?}: {} finished, {} over 30 minutes, {} over 45, wins {wins:?}, middle {} minutes, longest {:?}, most made {made:?}", minutes.len(), minutes.iter().filter(|m| **m >= 30).count(), minutes.iter().filter(|m| **m >= 45).count(), minutes[minutes.len() / 2], minutes.last());
             assert!(all < 480 || minutes.len() >= 478 && wins.iter().all(|w| (480 / sides * 3 / 4..=480 / sides * 5 / 4).contains(w)));
         }
+    }
+
+    fn learner(ai: [Skill; ARMIES], seed: u64, minutes: u64) -> (Option<u64>, i32, usize, usize, bool) {
+        use sim::{Act, Kind, Make};
+        let scene = Scene::corners();
+        let mut world = World::with_prizes(&scene.obstacles, &scene.heaps, &scene.prizes, scene.home, seed, Start { ai, plastic: 3000, trucks: 3, soldiers: 6, ..Start::default() });
+        let trucks: Vec<u16> = (0..world.len()).filter(|&i| world.army(i) == 0 && world.kind(i) == Kind::Truck).map(|i| i as u16).collect();
+        for (make, x, z) in [(Make::Barracks, 26, 0), (Make::Depot, 0, 22), (Make::Tower, 26, -20), (Make::Tower, 44, 0), (Make::Barracks, 0, -24)] {
+            let act = Act::Build { make: make as u8, x: scene.home[0] + x * ONE, z: scene.home[1] + z * ONE };
+            world.step(&[Order { army: 0, units: trucks.clone(), act }]);
+        }
+        let own = |w: &World| w.board().sites.iter().filter(|s| s.army == 0 && s.alive()).count();
+        assert!(own(&world) >= 5, "{}", own(&world));
+        let (mut first, mut worst) = (None, 100);
+        for t in 0..minutes * 1200 {
+            world.step(&[]);
+            if first.is_none() && world.board().sites.iter().any(|s| s.army == 0 && s.hurt()) {
+                first = Some(t / 1200);
+            }
+            let quarters = world.board().sites.iter().filter(|s| s.army == 0 && s.make == Make::Quarters).map(|s| s.health * 100 / s.most()).max();
+            worst = worst.min(quarters.unwrap_or(0));
+        }
+        let army = (0..world.len()).filter(|&i| world.alive(i) && world.army(i) == 1).count();
+        (first, worst, own(&world), army, world.board().over.is_some())
+    }
+
+    #[test]
+    fn an_easy_computer_attacks_but_leaves_a_base() {
+        use Skill::{Easy, Empty, Normal, Person};
+        let kinds = [[Person, Easy, Empty, Empty], [Person, Easy, Easy, Easy], [Person, Normal, Empty, Empty]];
+        let ends: Vec<_> = std::thread::scope(|s| {
+            let all: Vec<_> = [(0, 31), (0, 1022), (0, 2013), (1, 31), (1, 1022), (1, 2013), (2, 31)].map(|(k, seed)| (k, s.spawn(move || learner(kinds[k], seed, 30)))).into_iter().collect();
+            all.into_iter().map(|(k, t)| (k, t.join().unwrap())).collect()
+        });
+        println!("who, (first hit, worst headquarters, buildings left, their army, over): {ends:?}");
+        assert!(ends.iter().filter(|e| e.0 < 2 && e.1.0.is_some()).count() >= 5);
+        for (k, (first, worst, left, army, over)) in ends {
+            if k == 2 {
+                assert!(over && left == 0, "a normal computer still wins");
+            } else {
+                assert!(first.is_none_or(|m| m >= 7) && worst > 30 && left >= 2 && army <= 90 && !over);
+            }
+        }
+    }
+
+    #[test]
+    fn a_health_bar_goes_a_while_after_healing() {
+        let mut battle = Battle::new(Setup::new(0, Rules { roam: [false; 2], fight: true }), &Scene::corners(), 0, None);
+        let shown = |b: &Battle| b.hurt().find(|h| h.0 == 0);
+        let pass = |b: &mut Battle, seconds: f32| (0..(seconds / TICK) as usize).for_each(|_| b.heal());
+        assert!(battle.units[0].figure != FALLEN);
+        pass(&mut battle, 1.0);
+        assert_eq!(shown(&battle), None);
+        battle.vigor[0] = 51;
+        pass(&mut battle, 60.0);
+        assert_eq!(shown(&battle), Some((0, 0.2, 1.0)));
+        battle.vigor[0] = 255;
+        pass(&mut battle, 2.0);
+        assert_eq!(shown(&battle), Some((0, 1.0, 1.0)));
+        pass(&mut battle, 1.2);
+        assert_eq!(shown(&battle), None);
+        battle.vigor[0] = 51;
+        battle.heal();
+        battle.units[0].figure = FALLEN;
+        battle.heal();
+        assert_eq!(shown(&battle), None);
     }
 }

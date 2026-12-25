@@ -8,6 +8,8 @@ const RUNGS: i32 = 18;
 pub const BEHIND: i32 = 1075;
 pub(crate) const HIGH: i64 = 8 * ONE as i64;
 const HAND: i64 = 3 * ONE as i64;
+const POST: u8 = 3;
+pub const NURSED: [i32; 2] = [16 * ONE, 28 * ONE];
 
 impl Site {
     pub fn covered(&self) -> bool {
@@ -24,6 +26,21 @@ impl Site {
 
     pub fn manned(&self) -> bool {
         self.guard.is_some() && self.climb == CLIMB && !self.leaving || self.crewed() > 0
+    }
+
+    pub fn topped(&self) -> bool {
+        self.make == Make::Tower && self.level == POST
+    }
+
+    pub fn hears(&self) -> i32 {
+        match (self.make, self.who) {
+            (Make::Tower, Kind::Radio) if self.manned() => sight::LISTEN + if self.topped() { 70 } else { 30 } * ONE,
+            _ => sight::LISTEN,
+        }
+    }
+
+    pub fn nurses(&self) -> i32 {
+        if self.make == Make::Tower && self.who == Kind::Medic && self.manned() { NURSED[self.topped() as usize] } else { 0 }
     }
 
     pub fn welcomes(&self) -> bool {
@@ -60,9 +77,30 @@ impl World {
     pub(crate) fn arms(&self, i: usize) -> Arms {
         let own = self.kind[i].arms();
         let Some(n) = self.inside(i) else { return own };
-        let arms = if self.base.board.sites[n].mounted() { arms::mounted() } else { own };
-        let more = if self.base.board.sites[n].make == Make::Bunker { HIGH + 2 * ONE as i64 } else { HIGH };
-        Arms { range: arms.range + more, odds: arms.odds + 12, ..arms }
+        let site = &self.base.board.sites[n];
+        if site.make == Make::Bunker {
+            return Arms { range: own.range + HIGH + 2 * ONE as i64, odds: own.odds + 12, ..own };
+        }
+        arms::posted(self.kind[i], site.topped())
+    }
+
+    fn lower(&mut self, n: usize) {
+        let site = &mut self.base.board.sites[n];
+        if site.make != Make::Tower || site.guard.is_some() || site.doomed || !site.alive() {
+            return;
+        }
+        if site.topped() {
+            let lost = site.price_of(POST);
+            site.level -= 1;
+            site.paid -= lost;
+            site.health = site.health.min(site.most());
+            site.melted = site.melted.min(site.most() - site.health);
+        } else if site.rising && site.level + 1 == POST {
+            let back = std::mem::take(&mut site.extra);
+            site.rising = false;
+            let army = site.army as usize;
+            self.base.board.plastic[army] += back;
+        }
     }
 
     pub(crate) fn enter(&mut self, army: u8, n: usize, units: &[u16]) {
@@ -115,6 +153,7 @@ impl World {
 
     pub(crate) fn tend(&mut self) {
         for n in 0..self.base.board.sites.len() {
+            self.lower(n);
             let site = &mut self.base.board.sites[n];
             let Some(u) = site.guard else { continue };
             if !site.leaving {
@@ -198,12 +237,13 @@ impl World {
             if site.army != army || !site.welcomes() || self.post.iter().filter(|p| **p == n as u16).count() >= if site.make == Make::Bunker { CREW } else { 1 } {
                 continue;
             }
-            let fit = |i: &usize| self.army_of[*i] == army && matches!(self.kind[*i], Kind::Soldier | Kind::Grenadier | Kind::Gunner) && self.away(*i, site.at) < 70 * ONE as i64;
+            let wanted = if self.outgunned(army) { Kind::Bazooka } else { Kind::Soldier };
+            let fit = |i: &usize| self.army_of[*i] == army && (matches!(self.kind[*i], Kind::Soldier | Kind::Grenadier | Kind::Gunner) || self.kind[*i] == wanted) && self.away(*i, site.at) < 70 * ONE as i64;
             let own: Vec<usize> = self.fighters().filter(fit).collect();
             if own.len() < 4 {
                 continue;
             }
-            let Some(&i) = own.iter().min_by_key(|&&i| (self.away(i, site.at), i)) else { continue };
+            let Some(&i) = own.iter().min_by_key(|&&i| (site.make == Make::Tower && wanted == Kind::Bazooka && self.kind[i] != wanted, self.away(i, site.at), i)) else { continue };
             self.command(&Order { army, units: vec![i as u16], act: Act::Enter { site: n as u16 } });
         }
     }
