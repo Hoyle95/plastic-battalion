@@ -51,6 +51,7 @@ What changed in each version of Plastic Battalion, newest first.
 - **Only one copy of the game opens at a time.** Opening it again brings the one you have to the front.
 - **The table is bigger,** and armies on the same side of it start much further apart.
 - The headquarters has two windows on each side, and the upgrade no longer covers them.
+- The toy letter blocks say A, B and C, not B, P and A.
 - There is a log for each time you start the game, in the `logs` folder, named with the date and time. The last 30 are kept, and they say much more about what went wrong. They still have no names, folders, chat or network addresses in them.
 
 ### Fixed
