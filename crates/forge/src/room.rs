@@ -4,7 +4,6 @@ const LO: Vec3 = vec3(-190.0, -75.0, -240.0);
 const HI: Vec3 = vec3(230.0, 175.0, 200.0);
 pub const LEVELS: usize = 7;
 pub const LIT_SIZE: usize = 128;
-pub const VIEW_SIZE: usize = 256;
 
 fn within(a: f32, lo: f32, hi: f32, soft: f32) -> f32 {
     smoothstep(lo - soft, lo + soft, a) * (1.0 - smoothstep(hi - soft, hi + soft, a))
@@ -191,15 +190,5 @@ pub fn bake() -> Vec<u8> {
             sum * (1.0 / weight)
         }));
     }
-    out.extend(cube(VIEW_SIZE, |d| {
-        let (t, b) = basis(d);
-        let mut sum = Vec3::ZERO;
-        for i in 0..32 {
-            let r = ((i as f32 + 0.5) / 32.0).sqrt() * 0.022;
-            let phi = i as f32 * 2.399_963_1;
-            sum += room((d + t * (r * phi.cos()) + b * (r * phi.sin())).normalize(), false);
-        }
-        sum * (1.0 / 32.0)
-    }));
     out
 }

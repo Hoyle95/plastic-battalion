@@ -18,7 +18,7 @@ struct Globals
     float3 right;
     float time;
     float3 up;
-    float pad_up;
+    float drift;
     float3 forward;
     float pad_forward;
     float3 sun_direction;
@@ -115,7 +115,7 @@ struct Push
 [[vk::push_constant]] Push push;
 
 [[vk::binding(0, 0)]] Texture2D textures[32];
-[[vk::binding(1, 0)]] TextureCube cubes[2];
+[[vk::binding(1, 0)]] TextureCube cubes[1];
 [[vk::binding(2, 0)]] RWTexture2D<float4> images[32];
 [[vk::binding(3, 0)]] SamplerState linear_clamp;
 [[vk::binding(4, 0)]] SamplerState linear_repeat;
@@ -134,6 +134,10 @@ static const uint BLOOM = 9;
 static const uint BLOOM_LEVELS = 5;
 static const uint FONT = 14;
 static const uint PICTURES = 15;
+static const uint ROOM = 18;
+static const uint SMOKE_RAW = 19;
+static const uint SMOKE = 20;
+static const float3 SOOT = float3(0.0025, 0.0025, 0.003);
 
 static const float PI = 3.14159265;
 
@@ -343,6 +347,96 @@ float3 stand(uint index, Instance i, Vertex v)
         local = pull(index, v, local, false);
     precise float3 world = place(i, local);
     return world;
+}
+
+float slot(float a, float lo, float hi, float soft)
+{
+    return smoothstep(lo - soft, lo + soft, a) * (1.0 - smoothstep(hi - soft, hi + soft, a));
+}
+
+static const float WALL = -450.0;
+static const float PANE_LOW = -21.5294;
+static const float PANE_HIGH = 278.4706;
+static const float PANE_NEAR = -184.8235;
+static const float PANE_FAR = -4.8235;
+
+float window_light(float3 p)
+{
+    float3 s = push.globals.sun_direction;
+    float t = max((WALL - p.x) / s.x, 0.0);
+    float2 h = p.yz + s.yz * t;
+    float soft = max(t - 260.0 / abs(s.x), 20.0) * 0.0075;
+    float open = slot(h.x, PANE_LOW, PANE_HIGH, soft) * slot(h.y, PANE_NEAR, PANE_FAR, soft);
+    if (open <= 0.0)
+        return 0.0;
+    float2 pitch = float2(50.0, 45.0);
+    float2 low = float2(PANE_LOW, PANE_NEAR);
+    float2 bar = low + pitch * clamp(round((h - low) / pitch), 1.0, float2(5.0, 3.0));
+    open *= 1.0 - slot(h.x, bar.x - 2.5, bar.x + 2.5, soft);
+    return open * (1.0 - slot(h.y, bar.y - 2.5, bar.y + 2.5, soft));
+}
+
+float field(float2 p, uint layer, float fall)
+{
+    uint2 size = push.globals.haze_size;
+    float2 half_way = float2(size) * 1.5;
+    float2 out_by = max(abs(p) - half_way, 0.0);
+    float2 at = clamp((p + half_way) / 3.0 - 0.5, 0.0, float2(size) - 1.001);
+    uint2 low = uint2(at);
+    float2 f = at - float2(low);
+    float* map = push.globals.haze;
+    uint row = low.x + low.y * size.x + layer * size.x * size.y;
+    float a = lerp(map[row], map[row + 1], f.x);
+    float b = lerp(map[row + size.x], map[row + size.x + 1], f.x);
+    return lerp(a, b, f.y) * saturate(1.0 - max(out_by.x, out_by.y) * fall);
+}
+
+float smoke_depth(int2 pixel)
+{
+    Globals* g = push.globals;
+    float depth = min(view_depth(textures[DEPTH].Load(int3(min(pixel, int2(g.resolution) - 1), 0)).r), 65504.0);
+    float2 ndc = (float2(pixel) + 0.5) / g.resolution * 2.0 - 1.0;
+    float3 ray = g.forward + g.right * ndc.x - g.up * ndc.y;
+    float3 p = g.eye + ray * depth;
+    if (p.y < -0.3 || p.y > 26.0 || field(p.xz, 1, 0.25) < 0.42)
+        return depth;
+    return ray.y < -0.001 ? min(g.eye.y / -ray.y, 65504.0) : 65504.0;
+}
+
+float table_shade(float3 p)
+{
+    float3 s = push.globals.sun_direction;
+    if (p.y > -4.0)
+        return 1.0;
+    float t = (-4.0 - p.y) / s.y;
+    float2 h = abs(p.xz + s.xz * t);
+    float soft = 0.15 + t * 0.0075;
+    float lit = 1.0 - (1.0 - smoothstep(168.0 - soft, 168.0 + soft, h.x)) * (1.0 - smoothstep(114.0 - soft, 114.0 + soft, h.y));
+    if (p.y > -73.0 && abs(p.x) < 168.0)
+        return lit;
+    float long = length(s.xz);
+    float2 way = s.xz / long;
+    for (uint i = 0; i < 4; i++)
+    {
+        float2 leg = float2((i & 1) != 0 ? 152.0 : -152.0, (i & 2) != 0 ? 101.3 : -101.3) - p.xz;
+        float ahead = dot(leg, way);
+        float off = abs(leg.x * way.y - leg.y * way.x);
+        float edge = 0.4 + max(ahead, 0.0) * 0.0085;
+        float top = p.y + ahead * s.y / long;
+        lit *= 1.0 - step(0.0, ahead) * step(top, -4.0) * (1.0 - smoothstep(5.4 - edge, 5.4 + edge, off));
+    }
+    return lit;
+}
+
+bool buried(float2 pixel, float around)
+{
+    int2 edge = int2(push.globals.resolution) - 1;
+    int reach = int(ceil(around));
+    int2 at = int2(pixel * 2.0);
+    float least = textures[DEPTH].Load(int3(clamp(at, 0, edge), 0)).r;
+    for (int i = 0; i < 4 && least > 0.0; i++)
+        least = min(least, textures[DEPTH].Load(int3(clamp(at + int2((i & 1) * 2 - 1, (i & 2) - 1) * reach, 0, edge), 0)).r);
+    return least > 0.0;
 }
 
 float3 squeeze(float3 c)

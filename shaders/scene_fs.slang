@@ -1,26 +1,6 @@
 #include "common.slang"
 #include "scene_io.slang"
 
-float slot(float a, float lo, float hi, float soft)
-{
-    return smoothstep(lo - soft, lo + soft, a) * (1.0 - smoothstep(hi - soft, hi + soft, a));
-}
-
-float window_light(float3 p)
-{
-    float3 s = push.globals.sun_direction;
-    float t = (-190.0 - p.x) / s.x;
-    float2 h = p.yz + s.yz * t;
-    float soft = t * 0.0075;
-    float open = slot(h.x, 0.0, 150.0, soft) * slot(h.y, -90.0, 90.0, soft);
-    open *= 1.0 - slot(h.y, -47.5, -42.5, soft);
-    open *= 1.0 - slot(h.y, -2.5, 2.5, soft);
-    open *= 1.0 - slot(h.y, 42.5, 47.5, soft);
-    open *= 1.0 - slot(h.x, 47.5, 52.5, soft);
-    open *= 1.0 - slot(h.x, 97.5, 102.5, soft);
-    return open;
-}
-
 float2 spun(float2 turn, uint i, float count)
 {
     return sqrt((i + 0.5) / count) * turn;
@@ -138,25 +118,18 @@ float2 split_sum(float rough, float nv)
     return float2(-1.04, 1.04) * a + r.zw;
 }
 
-float haze(float3 p)
-{
-    uint2 size = push.globals.haze_size;
-    float2 half_way = float2(size) * 1.5;
-    float2 out_by = max(abs(p.xz) - half_way, 0.0);
-    float2 at = clamp((p.xz + half_way) / 3.0 - 0.5, 0.0, float2(size) - 1.001);
-    uint2 low = uint2(at);
-    float2 f = at - float2(low);
-    float* map = push.globals.haze;
-    uint row = low.x + low.y * size.x;
-    float a = lerp(map[row], map[row + 1], f.x);
-    float b = lerp(map[row + size.x], map[row + size.x + 1], f.x);
-    return smoothstep(0.15, 0.85, lerp(a, b, f.y)) * saturate(1.0 - max(out_by.x, out_by.y) * 0.05);
-}
-
 [shader("fragment")]
 float4 fragment_main(Varying v) : SV_Target
 {
     Instance item = push.instances[v.index];
+    float buried = 0.0;
+    bool fogged = push.globals.haze_size.x != 0;
+    if (fogged && v.world.y > -0.3)
+    {
+        buried = smoothstep(0.12, 0.42, field(v.world.xz, 1, 0.25));
+        if (buried > 0.998)
+            return float4(squeeze(SOOT), 1.0);
+    }
     float3 n = normalize(v.normal);
     float3 eye = push.globals.eye - v.world;
     float distance = length(eye);
@@ -173,10 +146,25 @@ float4 fragment_main(Varying v) : SV_Target
 
     if (FAMILY == TABLE)
     {
-        float2 uv = v.world.xz / 38.0;
-        float4 wood = textures[WOOD_COLOR].Sample(linear_repeat, uv);
-        float4 bump = textures[WOOD_NORMAL].Sample(linear_repeat, uv);
-        float4 close = textures[WOOD_COLOR].Sample(linear_repeat, uv * float2(5.0, 7.0));
+        float3 across = ddx(v.world) / 38.0;
+        float3 down = ddy(v.world) / 38.0;
+        float3 at = v.world / 38.0;
+        float2 finer = float2(5.0, 7.0);
+        float4 wood = textures[WOOD_COLOR].Sample(linear_repeat, at.xz);
+        float4 bump = textures[WOOD_NORMAL].Sample(linear_repeat, at.xz);
+        float4 close = textures[WOOD_COLOR].Sample(linear_repeat, at.xz * finer);
+        if (abs(v.normal.y) < 0.7)
+        {
+            bool side = abs(v.normal.x) > abs(v.normal.z);
+            float2 level = side ? float2(at.z, at.x) : at.xz;
+            float2 level_x = side ? float2(across.z, across.x) : across.xz;
+            float2 level_y = side ? float2(down.z, down.x) : down.xz;
+            bool upright = v.surface.a > 0.5;
+            float2 uv = upright ? float2(at.y, level.x * 0.45 + 0.1) : float2(level.x, at.y * 0.45);
+            float4 slope = upright ? float4(across.y, level_x.x * 0.45, down.y, level_y.x * 0.45) : float4(level_x.x, across.y * 0.45, level_y.x, down.y * 0.45);
+            wood = textures[WOOD_COLOR].SampleGrad(linear_repeat, uv, slope.xy, slope.zw);
+            close = textures[WOOD_COLOR].SampleGrad(linear_repeat, uv * finer, slope.xy * finer, slope.zw * finer);
+        }
         float broad = value_noise(float3(v.world.xz * float2(0.05, 0.11), 3.0));
         albedo = wood.rgb * wood.rgb * (0.82 + 0.36 * broad);
         albedo *= lerp(1.0, 0.72 + close.g * 0.62, 0.6 * detail);
@@ -256,6 +244,8 @@ float4 fragment_main(Varying v) : SV_Target
     float pane = window_light(v.world);
     float3 shade = pane > 0.001 && (nl > 0.0 || soft > 0.0) ? sun_shadow(v.world, normalize(v.normal)) : float3(0.0, 1.0, 1.0);
     float3 light = push.globals.sun_color * pane;
+    if (FAMILY == TABLE && v.world.y < -4.1)
+        shade = float3(table_shade(v.world), 0.0, 0.0);
 
     float3 half_way = normalize(view + sun);
     float nh = saturate(dot(n, half_way));
@@ -305,11 +295,13 @@ float4 fragment_main(Varying v) : SV_Target
         ambient += float3(0.3, 0.17, 0.06);
 
     float3 lit = direct * light + ambient;
-    if (push.globals.haze_size.x != 0)
+    if (fogged)
     {
-        float veil = haze(v.world);
-        float grey = dot(lit, float3(0.2126, 0.7152, 0.0722));
-        lit = lerp(lit, lerp(grey, lit, 0.45) * float3(0.29, 0.35, 0.47), veil);
+        float veil = smoothstep(0.15, 0.85, field(v.world.xz, 0, 0.05));
+        if (FAMILY == TABLE)
+            veil *= smoothstep(-40.0, -2.0, v.world.y);
+        lit = direct * light * (1.0 - veil) + ambient * lerp(1.0, 0.2, veil);
+        lit = lerp(lit, SOOT, buried);
     }
     return float4(squeeze(clamp(lit, 0.0, 200.0)), 1.0);
 }

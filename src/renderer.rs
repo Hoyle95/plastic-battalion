@@ -3,7 +3,7 @@ use crate::camera::{Camera, FOV};
 use crate::gpu::{Arena, Buffer, Gpu, Image, ImageInfo, Result, vk_error};
 use crate::battle::Battle;
 use crate::effects::{Effects, FIXTURES, MAX_PIECES, MAX_SPARKS, Spark};
-use crate::scene::{BUILDING, FIGURES, FIRST_FIGURE, FLAG, HOSE, Instance, MESHES, SOLDIERS, Scene};
+use crate::scene::{BUILDING, FIGURES, FIRST_FIGURE, FLAG, HOSE, Instance, MESHES, ROOM, SOLDIERS, Scene};
 use crate::panel::{MAX_QUADS, Screen};
 use ui::Quad;
 use ash::vk::{self, Format, ImageLayout as Layout, ImageUsageFlags as Usage};
@@ -27,6 +27,9 @@ const WOOD_SIZE: u32 = 2048;
 const WOOD_LEVELS: u32 = 12;
 const PATIENCE: u64 = 100_000_000;
 const NEAR: f32 = 0.5;
+const NEARBY: f32 = 200.0;
+const SOFT: f32 = 0.0022;
+const SOFTEST: f32 = 0.009;
 const HDR_FORMAT: Format = Format::A2B10G10R10_UNORM_PACK32;
 const DEPTH_FORMAT: Format = Format::D32_SFLOAT;
 const SHADOW_FORMAT: Format = Format::D32_SFLOAT;
@@ -44,6 +47,11 @@ mod slot {
     pub const BLOOM_LEVELS: u32 = 5;
     pub const FONT: u32 = 14;
     pub const PICTURES: u32 = 15;
+    pub const ROOM_SHARP: u32 = 16;
+    pub const ROOM_HALF: u32 = 17;
+    pub const ROOM: u32 = 18;
+    pub const SMOKE_RAW: u32 = 19;
+    pub const SMOKE: u32 = 20;
 }
 
 const BONES: usize = 10;
@@ -62,7 +70,7 @@ struct Globals {
     right: Vec3,
     time: f32,
     up: Vec3,
-    pad_up: f32,
+    drift: f32,
     forward: Vec3,
     pad_forward: f32,
     sun_direction: Vec3,
@@ -137,6 +145,11 @@ struct Pipelines {
     shadow: [vk::Pipeline; FAMILIES],
     depth: [vk::Pipeline; FAMILIES],
     scene: [vk::Pipeline; FAMILIES],
+    room: vk::Pipeline,
+    room_blur: vk::Pipeline,
+    smoke: vk::Pipeline,
+    smoke_blur: vk::Pipeline,
+    smoke_over: vk::Pipeline,
     sky: vk::Pipeline,
     ring: vk::Pipeline,
     spark: vk::Pipeline,
@@ -161,6 +174,13 @@ struct Targets {
     ao: Image,
     half: Image,
     bloom: Image,
+    room_depth: Image,
+    room_ms: Image,
+    room_sharp: Image,
+    room_half: Image,
+    room: Image,
+    smoke_raw: Image,
+    smoke: Image,
 }
 
 struct Swapchain {
@@ -461,7 +481,9 @@ impl Pipelines {
             write: false,
             ..depth
         };
+        let room = Raster { vertex: spirv!("room_vs"), fragment: Some(spirv!("room_fs")), compare: vk::CompareOp::GREATER, write: true, ..scene };
         let sky = Raster { vertex: spirv!("screen_vs"), fragment: Some(spirv!("sky_fs")), cull: vk::CullModeFlags::NONE, ..scene };
+        let smoke = Raster { fragment: Some(spirv!("smoke_fs")), compare: vk::CompareOp::ALWAYS, blend: true, ..sky };
         let ring = Raster {
             vertex: spirv!("ring_vs"),
             fragment: Some(spirv!("ring_fs")),
@@ -477,13 +499,16 @@ impl Pipelines {
         recipes.extend(families("scene", &scene));
         recipes.extend(families("shadow", &shadow));
         recipes.extend(families("depth", &depth));
-        recipes.extend([("sky", sky), ("ring", ring), ("spark", spark), ("last", last), ("ui", ui)].map(|(name, r)| (name, Recipe::Raster(r))));
+        recipes.extend([("room", room), ("smoke_over", smoke), ("sky", sky), ("ring", ring), ("spark", spark), ("last", last), ("ui", ui)].map(|(name, r)| (name, Recipe::Raster(r))));
         recipes.extend([
             ("cull", spirv!("cull") as &[u8]),
             ("wood", spirv!("wood")),
             ("ao", spirv!("ao")),
             ("ao_blur", spirv!("ao_blur")),
             ("halve", spirv!("halve")),
+            ("room_blur", spirv!("room_blur")),
+            ("smoke", spirv!("smoke")),
+            ("smoke_blur", spirv!("smoke_blur")),
             ("bloom_down", spirv!("bloom_down")),
             ("bloom_up", spirv!("bloom_up")),
         ].map(|(name, code)| (name, Recipe::Compute(code))));
@@ -499,6 +524,11 @@ impl Pipelines {
             shadow: five("shadow"),
             depth: five("depth"),
             scene: five("scene"),
+            room: one("room"),
+            room_blur: one("room_blur"),
+            smoke: one("smoke"),
+            smoke_blur: one("smoke_blur"),
+            smoke_over: one("smoke_over"),
             sky: one("sky"),
             ring: one("ring"),
             spark: one("spark"),
@@ -514,7 +544,7 @@ impl Pipelines {
     }
 
     fn all(&self) -> impl Iterator<Item = vk::Pipeline> {
-        let single = [self.cull, self.sky, self.ring, self.spark, self.last, self.ui, self.wood, self.ao, self.ao_blur, self.halve, self.bloom_down, self.bloom_up];
+        let single = [self.cull, self.room, self.room_blur, self.smoke, self.smoke_blur, self.smoke_over, self.sky, self.ring, self.spark, self.last, self.ui, self.wood, self.ao, self.ao_blur, self.halve, self.bloom_down, self.bloom_up];
         single.into_iter().chain(self.shadow).chain(self.depth).chain(self.scene)
     }
 }
@@ -561,7 +591,7 @@ impl Renderer {
 
             let kinds = [
                 (vk::DescriptorType::SAMPLED_IMAGE, 32),
-                (vk::DescriptorType::SAMPLED_IMAGE, 2),
+                (vk::DescriptorType::SAMPLED_IMAGE, 1),
                 (vk::DescriptorType::STORAGE_IMAGE, 32),
                 (vk::DescriptorType::SAMPLER, 1),
                 (vk::DescriptorType::SAMPLER, 1),
@@ -610,7 +640,7 @@ impl Renderer {
                     queries: gpu.device.create_query_pool(&queries, None).map_err(vk_error)?,
                     timed: false,
                     globals: gpu.buffer(&mut fixed, size_of::<Globals>() as u64, storage, true)?,
-                    haze: gpu.buffer(&mut fixed, (sim::SIGHT_X * sim::SIGHT_Z * 4) as u64, storage, true)?,
+                    haze: gpu.buffer(&mut fixed, (sim::SIGHT_X * sim::SIGHT_Z * 8) as u64, storage, true)?,
                     units: gpu.buffer(&mut fixed, (MAX_UNITS * size_of::<sim::UnitView>()) as u64, storage, true)?,
                     counts: gpu.buffer(&mut fixed, (BUCKETS * 20) as u64, vk::BufferUsageFlags::TRANSFER_DST, true)?,
                     version: u64::MAX,
@@ -628,8 +658,6 @@ impl Renderer {
             let wood = [gpu.image(&mut fixed, &wood_info)?, gpu.image(&mut fixed, &wood_info)?];
             let light_format = Format::E5B9G9R9_UFLOAT_PACK32;
             let lit = gpu.image(&mut fixed, &ImageInfo { levels: 7, cube: true, ..target(128, 128, light_format, sampled, one) })?;
-            let room = gpu.image(&mut fixed, &ImageInfo { cube: true, ..target(256, 256, light_format, sampled, one) })?;
-
             let letters = gpu.image(&mut fixed, &target(font.size[0], font.size[1], Format::R8_UNORM, sampled, one))?;
 
             let samples = fineness(&gpu, quality);
@@ -647,7 +675,6 @@ impl Renderer {
             write_slot(&gpu, set, 0, slot::SHADOW, shadow.view, ready);
             write_slot(&gpu, set, 0, slot::FONT, letters.view, ready);
             write_slot(&gpu, set, 1, 0, lit.view, ready);
-            write_slot(&gpu, set, 1, 1, room.view, ready);
             for (i, image) in wood.iter().enumerate() {
                 let level = gpu.view(&mut fixed, image, wood_info.format, false, 0, 1)?;
                 write_slot(&gpu, set, 0, slot::WOOD_COLOR + i as u32, image.view, ready);
@@ -688,16 +715,16 @@ impl Renderer {
             gpu.device.begin_command_buffer(cmd, &begin).map_err(vk_error)?;
             gpu.device.cmd_copy_buffer(cmd, staging.raw, geometry.raw, &[vk::BufferCopy { src_offset: 0, dst_offset: 0, size: geometry_size }]);
             let to_copy = Layout::TRANSFER_DST_OPTIMAL;
-            gpu.barrier(cmd, &[(lit, Layout::UNDEFINED, to_copy), (room, Layout::UNDEFINED, to_copy), (letters, Layout::UNDEFINED, to_copy)]);
+            gpu.barrier(cmd, &[(lit, Layout::UNDEFINED, to_copy), (letters, Layout::UNDEFINED, to_copy)]);
             let mut offset = geometry_size;
-            for (image, size, level) in (0..7).map(|l| (lit, 128u32 >> l, l)).chain([(room, 256, 0)]) {
+            for (size, level) in (0..7).map(|l| (128u32 >> l, l)) {
                 let region = vk::BufferImageCopy {
                     buffer_offset: offset,
                     image_subresource: layers(level, 6),
                     image_extent: vk::Extent3D { width: size, height: size, depth: 1 },
                     ..Default::default()
                 };
-                gpu.device.cmd_copy_buffer_to_image(cmd, staging.raw, image.raw, to_copy, &[region]);
+                gpu.device.cmd_copy_buffer_to_image(cmd, staging.raw, lit.raw, to_copy, &[region]);
                 offset += size as u64 * size as u64 * 24;
             }
             let region = vk::BufferImageCopy {
@@ -707,7 +734,7 @@ impl Renderer {
                 ..Default::default()
             };
             gpu.device.cmd_copy_buffer_to_image(cmd, staging.raw, letters.raw, to_copy, &[region]);
-            gpu.barrier(cmd, &[(lit, to_copy, ready), (room, to_copy, ready), (letters, to_copy, ready)]);
+            gpu.barrier(cmd, &[(lit, to_copy, ready), (letters, to_copy, ready)]);
 
             gpu.barrier(cmd, &[(wood[0], Layout::UNDEFINED, Layout::GENERAL), (wood[1], Layout::UNDEFINED, Layout::GENERAL)]);
             gpu.device.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, pipelines.layout, 0, &[set], &[]);
@@ -876,12 +903,19 @@ impl Renderer {
                 ao: gpu.image(arena, &target(hw, hh, Format::R16G16_SFLOAT, storage, one))?,
                 half: gpu.image(arena, &target(hw, hh, wide, storage, one))?,
                 bloom: gpu.image(arena, &bloom_info)?,
+                room_depth: gpu.image(arena, &target(hw, hh, DEPTH_FORMAT, Usage::DEPTH_STENCIL_ATTACHMENT | transient, self.samples))?,
+                room_ms: gpu.image(arena, &target(hw, hh, HDR_FORMAT, Usage::COLOR_ATTACHMENT | transient, self.samples))?,
+                room_sharp: gpu.image(arena, &target(hw, hh, HDR_FORMAT, Usage::COLOR_ATTACHMENT | sampled, one))?,
+                room_half: gpu.image(arena, &target(hw, hh, wide, storage, one))?,
+                room: gpu.image(arena, &target(hw, hh, wide, storage, one))?,
+                smoke_raw: gpu.image(arena, &target(hw, hh, wide, storage, one))?,
+                smoke: gpu.image(arena, &target(hw, hh, wide, storage, one))?,
             };
             let ready = Layout::SHADER_READ_ONLY_OPTIMAL;
-            for (slot, image) in [(slot::DEPTH, targets.depth), (slot::HDR, targets.color)] {
+            for (slot, image) in [(slot::DEPTH, targets.depth), (slot::HDR, targets.color), (slot::ROOM_SHARP, targets.room_sharp)] {
                 write_slot(gpu, self.set, 0, slot, image.view, ready);
             }
-            let both = [(slot::AO_RAW, targets.ao_raw), (slot::AO, targets.ao), (slot::HALF, targets.half)];
+            let both = [(slot::AO_RAW, targets.ao_raw), (slot::AO, targets.ao), (slot::HALF, targets.half), (slot::ROOM_HALF, targets.room_half), (slot::ROOM, targets.room), (slot::SMOKE_RAW, targets.smoke_raw), (slot::SMOKE, targets.smoke)];
             for (slot, image) in both {
                 write_slot(gpu, self.set, 0, slot, image.view, ready);
                 write_slot(gpu, self.set, 2, slot, image.view, Layout::GENERAL);
@@ -991,7 +1025,7 @@ impl Renderer {
                 right: right * (tan * aspect),
                 time: time % 60.0,
                 up: up * tan,
-                pad_up: 0.0,
+                drift: time,
                 forward,
                 pad_forward: 0.0,
                 sun_direction: sun,
@@ -1016,7 +1050,10 @@ impl Renderer {
                 chosen: std::array::from_fn(|n| effects.chosen.get(n).copied().unwrap_or_default()),
             };
             (frame.globals.mapped as *mut Globals).write(globals);
-            std::ptr::copy_nonoverlapping(battle.haze.as_ptr(), frame.haze.mapped as *mut f32, battle.haze.len().min(sim::SIGHT_X * sim::SIGHT_Z));
+            for (n, map) in [&battle.haze, &battle.smoke].into_iter().enumerate() {
+                let cells = sim::SIGHT_X * sim::SIGHT_Z;
+                std::ptr::copy_nonoverlapping(map.as_ptr(), (frame.haze.mapped as *mut f32).add(n * cells), map.len().min(cells));
+            }
             if frame.version != battle.version {
                 std::ptr::copy_nonoverlapping(battle.units.as_ptr(), frame.units.mapped as *mut sim::UnitView, battle.units.len().min(MAX_UNITS));
                 frame.version = battle.version;
@@ -1160,17 +1197,57 @@ impl Renderer {
             gpu.barrier(cmd, &[(t.ao, general, ready), (t.color_ms, none, color_out), (t.color, none, color_out)]);
             stamp(4);
 
+            let smoky = battle.based && battle.smoke.iter().any(|s| *s > 0.01);
+            if smoky {
+                gpu.barrier(cmd, &[(t.smoke_raw, none, general), (t.smoke, none, general)]);
+                dispatch(self.pipelines.smoke, 0, slot::SMOKE_RAW, hw, hh);
+                gpu.barrier(cmd, &[(t.smoke_raw, general, ready)]);
+                dispatch(self.pipelines.smoke_blur, 0, slot::SMOKE, hw, hh);
+                gpu.barrier(cmd, &[(t.smoke, general, ready)]);
+            }
+
+            gpu.barrier(cmd, &[(t.room_depth, none, depth_out), (t.room_ms, none, color_out), (t.room_sharp, none, color_out), (t.room_half, none, general), (t.room, none, general)]);
+            let color = attach(t.room_ms.view, color_out, vk::AttachmentLoadOp::CLEAR, vk::AttachmentStoreOp::DONT_CARE)
+                .resolve_mode(vk::ResolveModeFlags::AVERAGE)
+                .resolve_image_view(t.room_sharp.view)
+                .resolve_image_layout(color_out);
+            let depth = attach(t.room_depth.view, depth_out, vk::AttachmentLoadOp::CLEAR, vk::AttachmentStoreOp::DONT_CARE).clear_value(depth_clear(0.0));
+            begin(gpu, cmd, hw, hh, Some(color), Some(depth));
+            area(hw, hh);
+            bind(self.pipelines.room);
+            let near = (1.0 - camera.now.distance / NEARBY).clamp(0.0, 1.0);
+            let soft = hh as f32 * (SOFT + (SOFTEST - SOFT) * near * near) * 0.5;
+            let (mesh, lod) = (&self.meshes[ROOM], &self.meshes[ROOM].lods[0]);
+            send(&Push { vertices: lod.vertices, center: mesh.center, extent: mesh.extent, size: [soft * 14.0 + 4.0; 2], ..base });
+            d.cmd_draw_indexed(cmd, lod.index_count, 1, (lod.index_offset / 2) as u32, 0, 0);
+            d.cmd_end_rendering(cmd);
+            gpu.barrier(cmd, &[(t.room_sharp, color_out, ready)]);
+            let blur = |source: u32, target: u32, center: Vec3, spare: f32| {
+                d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipelines.room_blur);
+                send(&Push { source, target, center, size: [spare; 2], ..base });
+                d.cmd_dispatch(cmd, hw.div_ceil(8), hh.div_ceil(8), 1);
+            };
+            blur(slot::ROOM_SHARP, slot::ROOM_HALF, vec3(soft, 0.0, 0.0), soft * 14.0 + 4.0);
+            gpu.barrier(cmd, &[(t.room_half, general, ready)]);
+            blur(slot::ROOM_HALF, slot::ROOM, vec3(0.0, soft, 0.0), 4.0);
+            gpu.barrier(cmd, &[(t.room, general, ready)]);
+
             let color = attach(t.color_ms.view, color_out, vk::AttachmentLoadOp::DONT_CARE, vk::AttachmentStoreOp::DONT_CARE)
                 .resolve_mode(vk::ResolveModeFlags::AVERAGE)
                 .resolve_image_view(t.color.view)
                 .resolve_image_layout(color_out);
             let depth = attach(t.depth_ms.view, depth_out, vk::AttachmentLoadOp::LOAD, vk::AttachmentStoreOp::DONT_CARE);
             begin(gpu, cmd, t.width, t.height, Some(color), Some(depth));
+            area(t.width, t.height);
             props(0, &self.pipelines.scene);
             units(false, &self.pipelines.scene);
             bind(self.pipelines.sky);
             send(&base);
             d.cmd_draw(cmd, 3, 1, 0, 0);
+            if smoky {
+                bind(self.pipelines.smoke_over);
+                d.cmd_draw(cmd, 3, 1, 0, 0);
+            }
             bind(self.pipelines.ring);
             d.cmd_draw(cmd, 6, globals.unit_count + 1 + RINGS as u32, 0, 0);
             if !effects.sparks.is_empty() {

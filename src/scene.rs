@@ -134,7 +134,8 @@ pub fn brim(stock: f32) -> f32 {
 
 pub const SOLDIERS: usize = 7;
 pub const FIRST_FIGURE: usize = 5;
-pub const MESHES: [&[u8]; 111] = [
+pub const ROOM: usize = FIRST_FIGURE + FIGURES;
+pub const MESHES: [&[u8]; 112] = [
     include_bytes!("../assets/meshes/table.mesh"),
     include_bytes!("../assets/meshes/book.mesh"),
     include_bytes!("../assets/meshes/block.mesh"),
@@ -246,6 +247,7 @@ pub const MESHES: [&[u8]; 111] = [
     include_bytes!("../assets/meshes/mount_mortar.mesh"),
     include_bytes!("../assets/meshes/mount_mast.mesh"),
     include_bytes!("../assets/meshes/mount_aid.mesh"),
+    include_bytes!("../assets/meshes/room.mesh"),
 ];
 
 const WHITE: Vec3 = vec3(1.0, 1.0, 1.0);

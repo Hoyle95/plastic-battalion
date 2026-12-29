@@ -2,6 +2,18 @@
 
 What changed in each version of Plastic Battalion, newest first.
 
+## Unreleased
+
+### Added
+
+- **The battlefield is a real table in a real room.** It has legs and a frame, and stands on a rug in a playroom with a window, bookcase, sofa, toy shelves and lamps. The room is slightly out of focus, so the battle stays the sharpest thing on screen.
+
+### Changed
+
+- **Black smoke covers what you haven't explored.** You can't see anything under it, not even plastic, and the small map doesn't show it either. Send someone and it clears for good. Places you've explored but can't see now are only darkened, as before.
+- **Zoom out much further,** far enough to see the whole table.
+- The camera stops at the walls of the room.
+
 ## 0.10.0-pre-alpha (2026-12-25)
 
 ### Added

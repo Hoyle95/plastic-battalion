@@ -55,6 +55,8 @@ Broken soldiers melt into pools of plastic, which trucks can collect.
 
 ## Fog of war
 
+Thick black smoke covers everywhere your team hasn't been. Explore a place once and its smoke never comes back. After that, it goes dark when nobody is looking, and enemies there are hidden.
+
 You only see what your army and your team can see. Nobody sees through books, mugs or buildings, so send someone round. Soldiers in towers and helicopters look over them. Spectators see everything.
 
 ## Towers, bunkers and anti-air guns

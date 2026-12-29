@@ -151,7 +151,7 @@ impl Screen {
             }
         }
         if piles {
-            let all = || battle.board.piles.iter().filter(|p| p.amount > 0);
+            let all = || battle.board.piles.iter().filter(|p| p.amount > 0 && battle.explored(p.at));
             values.rows("piles", all().count());
             for (row, p) in all().enumerate() {
                 values.put("piles", row, "x", format_args!("{:.1}", real(p.at[0])));

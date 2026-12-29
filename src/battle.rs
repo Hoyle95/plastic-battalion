@@ -2,12 +2,14 @@ use crate::link::Link;
 use crate::colors::{Colors, USUAL, tints};
 use crate::scene::Scene;
 use kit::math::Vec3;
-use sim::{ARMIES, Board, Event, FALLEN, MOUNTED, Memory, ONE, Order, SIGHT_X, SIGHT_Z, Rules, Start, TICKS_PER_SECOND, UnitView, World};
+use sim::{ARMIES, Board, Event, FALLEN, HALF_X, HALF_Z, MOUNTED, Memory, ONE, Order, SIGHT_X, SIGHT_Z, Rules, Start, TICKS_PER_SECOND, UnitView, World};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 const TICK: f32 = 1.0 / TICKS_PER_SECOND as f32;
 pub const SEED: u64 = 20261222;
 const HEALED: f32 = 3.0;
+const DEEP: f32 = 9.0;
+const POCKET: i32 = 4;
 
 #[derive(Clone, Copy)]
 pub struct Setup {
@@ -75,6 +77,8 @@ pub struct Battle {
     pub colors: Colors,
     pub tints: [Vec3; ARMIES],
     pub haze: Vec<f32>,
+    pub smoke: Vec<f32>,
+    explored: Vec<bool>,
     tick: u32,
     planned: u32,
     working: bool,
@@ -164,6 +168,8 @@ impl Battle {
             colors,
             tints: tints(colors),
             haze: vec![0.0; SIGHT_X * SIGHT_Z],
+            smoke: vec![0.0; SIGHT_X * SIGHT_Z],
+            explored: vec![false; SIGHT_X * SIGHT_Z],
             tick: 0,
             planned: 0,
             working: false,
@@ -193,7 +199,57 @@ impl Battle {
         !self.fogged() || self.board.sight[cell] & 1 << self.board.team[self.side as usize] != 0
     }
 
+    pub fn explored(&self, at: [i32; 2]) -> bool {
+        let cell = |v: i32, half: i32, most: usize| ((v + half * ONE).max(0) / (3 * ONE)).min(most as i32 - 1) as usize;
+        !self.fogged() || self.explored[cell(at[0], HALF_X, SIGHT_X) + cell(at[1], HALF_Z, SIGHT_Z) * SIGHT_X]
+    }
+
+    fn lift_smoke(&mut self, part: f32) {
+        let (team, open) = (self.board.team[self.side as usize], !self.fogged());
+        for (known, sight) in self.explored.iter_mut().zip(&self.board.sight) {
+            *known |= sight & 1 << team != 0;
+        }
+        let deep = |x: usize, z: usize| x + z * SIGHT_X;
+        let known = |x: i32, z: i32| (0..SIGHT_X as i32).contains(&x) && (0..SIGHT_Z as i32).contains(&z) && self.explored[deep(x as usize, z as usize)];
+        let pocket = |n: usize| {
+            let (x, z) = ((n % SIGHT_X) as i32, (n / SIGHT_X) as i32);
+            let reach = |dx: i32, dz: i32| (1..=POCKET).any(|k| known(x + dx * k, z + dz * k));
+            reach(-1, 0) && reach(1, 0) || reach(0, -1) && reach(0, 1)
+        };
+        let mut away: Vec<f32> = (0..self.explored.len()).map(|n| if open || self.explored[n] || pocket(n) { 0.0 } else { DEEP }).collect();
+        for z in 0..SIGHT_Z {
+            for x in 0..SIGHT_X {
+                let near = away[deep(x.saturating_sub(1), z)].min(away[deep(x, z.saturating_sub(1))]) + 1.0;
+                away[deep(x, z)] = away[deep(x, z)].min(near);
+            }
+        }
+        for z in (0..SIGHT_Z).rev() {
+            for x in (0..SIGHT_X).rev() {
+                let near = away[deep((x + 1).min(SIGHT_X - 1), z)].min(away[deep(x, (z + 1).min(SIGHT_Z - 1))]) + 1.0;
+                away[deep(x, z)] = away[deep(x, z)].min(near);
+            }
+        }
+        let thick = |x: usize, z: usize| match away[deep(x, z)] {
+            d if d < 0.5 => 0.0,
+            d => 0.5 + 0.5 * (d - 1.0) / (DEEP - 1.0),
+        };
+        for z in 0..SIGHT_Z {
+            let (up, down) = (z.saturating_sub(1), (z + 1).min(SIGHT_Z - 1));
+            for x in 0..SIGHT_X {
+                let (left, right) = (x.saturating_sub(1), (x + 1).min(SIGHT_X - 1));
+                let side = thick(left, z) + thick(right, z) + thick(x, up) + thick(x, down);
+                let edge = thick(left, up) + thick(right, up) + thick(left, down) + thick(right, down);
+                let goal = (thick(x, z) * 4.0 + side * 2.0 + edge) / 16.0;
+                let now = &mut self.smoke[deep(x, z)];
+                *now += (goal - *now) * part;
+            }
+        }
+    }
+
     fn lift_haze(&mut self, part: f32) {
+        if self.board.fog || self.smoke.iter().any(|s| *s > 0.0) {
+            self.lift_smoke(part);
+        }
         let (sight, team, open) = (&self.board.sight, self.board.team[self.side as usize], !self.fogged());
         let seen = |x: usize, z: usize| (open || sight[x + z * SIGHT_X] & 1 << team != 0) as u32 as f32;
         for z in 0..SIGHT_Z {
@@ -586,6 +642,25 @@ mod tests {
                 assert!(first.is_none_or(|m| m >= 7) && worst > 30 && left >= 2 && army <= 100 && !over);
             }
         }
+    }
+
+    #[test]
+    fn smoke_never_comes_back() {
+        let scene = Scene::corners();
+        let mut battle = Battle::new(Setup::new(0, crate::GAME), &scene, 0, None);
+        battle.skip(2);
+        let home = scene.home;
+        let away = [-home[0], -home[1]];
+        let cell = |p: [i32; 2]| ((p[0] + HALF_X * ONE) / (3 * ONE)) as usize + ((p[1] + HALF_Z * ONE) / (3 * ONE)) as usize * SIGHT_X;
+        assert!(battle.explored(home) && !battle.explored(away));
+        assert!(battle.smoke[cell(home)] < 0.01 && battle.smoke[cell(away)] > 0.99);
+        battle.board.sight.iter_mut().for_each(|s| *s = 0);
+        battle.lift_haze(1.0);
+        assert!(battle.explored(home) && battle.smoke[cell(home)] < 0.01, "the smoke came back");
+        assert!(battle.haze[cell(home)] > 0.99, "ground out of sight is dark");
+        battle.spectate();
+        battle.lift_haze(1.0);
+        assert!(battle.smoke.iter().all(|s| *s < 0.01), "spectators see everything");
     }
 
     #[test]

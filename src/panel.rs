@@ -242,7 +242,7 @@ impl Screen {
                 }
             }
         }
-        for p in battle.board.piles.iter().filter(|p| p.amount > 0) {
+        for p in battle.board.piles.iter().filter(|p| p.amount > 0 && battle.explored(p.at)) {
             let [r, g, b, a] = plastic;
             dot(p.at.map(|v| v as f32 / ONE as f32), [if p.scrap { 1.4 } else { 4.0 }; 2], [r, g, b, if p.scrap { a * 0.5 } else { a }]);
         }

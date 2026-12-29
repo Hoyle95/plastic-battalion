@@ -14,6 +14,23 @@ pub const START: Pose = Pose { focus: vec3(-4.0, 1.0, 4.0), distance: 62.0, yaw:
 pub const FOV: f32 = 0.56;
 const WIDE: f32 = HALF_X as f32;
 const DEEP: f32 = HALF_Z as f32;
+const CLEAR: [f32; 2] = [395.0, 345.0];
+const FARTHEST: f32 = 450.0;
+const STEEPEST: f32 = 1.45;
+
+impl Pose {
+    fn forward(&self) -> Vec3 {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        vec3(-sy * cp, -sp, -cy * cp)
+    }
+
+    fn most(&self) -> f32 {
+        let (focus, back) = (self.focus, -self.forward());
+        let room = |at: f32, way: f32, wall: f32| if way.abs() < 1e-4 { f32::INFINITY } else { (wall - at * way.signum()) / way.abs() };
+        room(focus.x, back.x, CLEAR[0]).min(room(focus.z, back.z, CLEAR[1]))
+    }
+}
 
 pub struct Camera {
     goal: Pose,
@@ -73,13 +90,17 @@ impl Camera {
         }
         let zoom = (-input.wheel * 0.14).exp();
         let old = g.distance;
-        g.distance = (g.distance * zoom).clamp(self.nearest, 270.0);
+        g.distance = (g.distance * zoom).clamp(self.nearest, FARTHEST);
         if g.distance != old && input.wheel != 0.0 {
             let far = ((g.distance / old).ln() * 0.16).clamp(-0.2, 0.2);
             g.pitch += far;
+            let most = g.most();
+            if g.distance > old && g.distance > most {
+                g.pitch = (g.pitch.cos() * most / g.distance).acos().min(STEEPEST);
+            }
         }
         g.yaw -= input.drag[0] * 0.005 + input.turn * dt * 1.6;
-        g.pitch = (g.pitch + input.drag[1] * 0.004 + input.tilt * dt).clamp(0.06, 1.45);
+        g.pitch = (g.pitch + input.drag[1] * 0.004 + input.tilt * dt).clamp(0.06, STEEPEST);
         let speed = g.distance * dt * if input.fast { 1.8 } else { 0.8 };
         let (s, c) = g.yaw.sin_cos();
         g.focus += vec3(c, 0.0, -s) * (input.pan[0] * speed) + vec3(-s, 0.0, -c) * (input.pan[1] * speed);
@@ -93,13 +114,11 @@ impl Camera {
     }
 
     pub fn forward(&self) -> Vec3 {
-        let (sy, cy) = self.now.yaw.sin_cos();
-        let (sp, cp) = self.now.pitch.sin_cos();
-        vec3(-sy * cp, -sp, -cy * cp)
+        self.now.forward()
     }
 
     pub fn eye(&self) -> Vec3 {
-        let mut eye = self.now.focus - self.forward() * self.now.distance;
+        let mut eye = self.now.focus - self.forward() * self.now.distance.min(self.now.most());
         eye.y = eye.y.max(0.6);
         eye
     }
@@ -108,6 +127,36 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_camera_stays_in_the_room() {
+        for turn in 0..64 {
+            for pitch in [0.06, 0.4, 0.9, 1.45] {
+                for [x, z] in [[0.0, 0.0], [WIDE, DEEP], [-WIDE, DEEP], [WIDE, -DEEP], [-WIDE, -DEEP]] {
+                    let camera = Camera::new(Pose { focus: vec3(x, 1.0, z), distance: FARTHEST, yaw: turn as f32 * 0.1, pitch });
+                    let eye = camera.eye();
+                    assert!(eye.x.abs() < CLEAR[0] + 0.1 && eye.z.abs() < CLEAR[1] + 0.1, "{eye:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zooming_out_always_reaches_the_farthest() {
+        for [x, z] in [[0.0, 0.0], [WIDE, DEEP], [-WIDE, -DEEP]] {
+            for yaw in [0.0, 1.57, 2.4, 3.14] {
+                let mut camera = Camera::new(Pose { focus: vec3(x, 1.0, z), distance: 60.0, yaw, pitch: 0.3 });
+                for _ in 0..40 {
+                    camera.update(&Input { wheel: -1.0, ..Default::default() }, 0.05);
+                }
+                for _ in 0..40 {
+                    camera.update(&Input::default(), 0.05);
+                }
+                let away = (camera.eye() - camera.now.focus).length();
+                assert!(away > FARTHEST - 2.0, "{away} at {x} {z} {yaw}");
+            }
+        }
+    }
 
     #[test]
     fn nothing_behind_the_camera_is_picked() {

@@ -2,6 +2,7 @@ mod base;
 mod battle;
 mod brick;
 mod font;
+mod house;
 mod mesher;
 mod order;
 mod pixels;
@@ -292,6 +293,12 @@ fn shaders() {
         ("scene_fs", "fragment", "fragment_main"),
         ("screen_vs", "vertex", "vertex_main"),
         ("sky_fs", "fragment", "fragment_main"),
+        ("room_vs", "vertex", "vertex_main"),
+        ("room_fs", "fragment", "fragment_main"),
+        ("room_blur", "compute", "main"),
+        ("smoke", "compute", "main"),
+        ("smoke_blur", "compute", "main"),
+        ("smoke_fs", "fragment", "fragment_main"),
         ("wood", "compute", "main"),
         ("ao", "compute", "main"),
         ("ao_blur", "compute", "main"),
@@ -330,7 +337,7 @@ fn shaders() {
     println!("{} shaders", stages.len());
 }
 
-const JOBS: [&str; 11] = ["shaders", "font", "pixels", "sounds", "battle", "hose", "room", "soldier", "pieces", "base", "bricks"];
+const JOBS: [&str; 12] = ["shaders", "font", "pixels", "sounds", "battle", "hose", "room", "house", "soldier", "pieces", "base", "bricks"];
 
 fn main() {
     let wanted: Vec<String> = std::env::args().skip(1).collect();
@@ -408,6 +415,12 @@ fn main() {
     if want("room") {
         save("room.bin", &room::bake());
         println!("room");
+    }
+    if want("house") {
+        save("meshes/table.mesh", &order::write(Vec3::ZERO, 168.0, &[house::table()]));
+        let (middle, extent, mesh) = house::room();
+        println!("house: {} points, {} triangles", mesh.0.len(), mesh.1.len() / 3);
+        save("meshes/room.mesh", &order::write(middle, extent, &[mesh]));
     }
     if want("soldier") {
         let targets = [24000, 6000, 1800];
@@ -490,7 +503,6 @@ fn main() {
         let block = props::Block { letters: ['A', 'B', 'C'], colors: [[196, 40, 32], [30, 94, 178], [40, 140, 62]] };
         sculpt("block", &block, 0.035, &[7000], None, 0.8);
         sculpt("mug", &props::Mug, 0.1, &[16000], None, 4.0);
-        slab("table", vec3(168.0, 2.0, 114.0), 0.35, [255, 255, 255], 0.4);
         slab("book", vec3(11.0, 1.4, 8.0), 0.18, [255, 255, 255], 0.5);
     }
 }
