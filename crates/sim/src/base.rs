@@ -702,6 +702,12 @@ fn clears(fixed: &[Obstacle], board: &Board, make: Make, turn: u8, at: [i32; 2],
     })
 }
 
+impl World {
+    pub(crate) fn roomy(&self, make: Make, at: [i32; 2]) -> bool {
+        clears(&self.base.fixed, &self.base.board, make, 0, at, AIRY)
+    }
+}
+
 pub fn fits(fixed: &[Obstacle], board: &Board, units: impl Iterator<Item = [i32; 2]>, army: u8, make: Make, turn: u8, at: [i32; 2]) -> bool {
     let half = make.half(turn);
     let near = |s: &Site| s.army == army && s.ready() && (s.at[0] - at[0]).abs() < REACH && (s.at[1] - at[1]).abs() < REACH;
@@ -883,7 +889,7 @@ impl World {
                     return;
                 }
                 let health = make.plan().health / 10;
-                self.base.board.sites.push(Site {
+                let site = Site {
                     make,
                     army,
                     spot: self.base.board.spot[army as usize],
@@ -912,7 +918,8 @@ impl World {
                     crew: [ALONE; CREW],
                     aim: [ways(self.base.board.spot[purse])[0] * ONE, 0],
                     reload: 0,
-                });
+                };
+                let n = self.plot(site);
                 self.rebuild();
                 for i in 0..self.position.len() {
                     let half = make.half(turn);
@@ -924,7 +931,7 @@ impl World {
                     }
                 }
                 self.keep_building(units);
-                self.assign(units, self.base.board.sites.len() - 1);
+                self.assign(units, n);
                 self.appoint(army, [x, z]);
             }
             Act::Work { site } => {
@@ -1101,9 +1108,15 @@ impl World {
             return self.wound(u as usize, harm, by, None);
         }
         site.health -= harm;
+        if self.waves && site.make == Make::Quarters {
+            site.health = site.health.max(site.most() / 5);
+        }
         if site.health <= 0 {
             site.health = 0;
             site.queue = 0;
+            if self.waves {
+                site.asked = self.tick as u32;
+            }
             let guard = site.guard.take();
             let (at, worth, army) = (site.at, site.paid / 2, site.army);
             self.events.push(Event::Crash { site: n as u16, by });
@@ -1612,6 +1625,7 @@ impl World {
             if site.make.shares() && site.queue == 0 && site.working() {
                 self.share(n);
             }
+            let haste = self.haste(self.base.board.sites[n].army);
             let site = &mut self.base.board.sites[n];
             if !site.alive() {
                 continue;
@@ -1625,7 +1639,7 @@ impl World {
                 continue;
             }
             let kind = site.line[0];
-            site.progress += 1;
+            site.progress += haste;
             let army = site.army;
             if site.progress < kind.ticks() || self.base.board.count[army as usize] >= self.base.board.most || !self.vacant(army) {
                 let site = &mut self.base.board.sites[n];
@@ -1693,7 +1707,7 @@ impl World {
         }
         self.covet(army, &others);
         let late = (self.tick as usize / 1200).saturating_sub(12) / 3;
-        let fleet = (level.trucks.0 + (self.tick as usize / 1200 / level.trucks.1).min(level.trucks.2) + late.min(level.trucks.2)).min(self.base.board.most / 3);
+        let fleet = (level.trucks.0 + (self.tick as usize / 1200 / level.trucks.1).min(level.trucks.2) + late.min(level.trucks.2)).min(self.base.board.most / if self.waves { 26 } else { 3 });
         let barracks = mine(Make::Barracks);
         let mut saving = 0;
         for (n, _) in sites.iter().enumerate().filter(|(_, s)| s.army == army && s.needy()) {
@@ -1727,7 +1741,7 @@ impl World {
                     };
                     self.command(&Order { army, units: Vec::new(), act: Act::Train { site, pick } });
                 }
-                Make::Garage if !full && s.queue < 1 && purse(self) >= saving.min(100) => {
+                Make::Garage if !full && !self.motored(army) && s.queue < 1 && purse(self) >= saving.min(100) => {
                     let wheels = self.fighters().filter(|&i| self.army_of[i] == army && self.kind[i].class() != Class::Soldier).count();
                     let fixers = self.menders(army, Kind::Fixer);
                     let top = self.base.board.tier[army as usize] >= 3;
@@ -1772,12 +1786,13 @@ impl World {
             for _ in 0..12 {
                 let x = home.at[0] + (self.chance(81) as i32 - 40) * ONE;
                 let z = home.at[1] + (self.chance(81) as i32 - 40) * ONE;
-                let before = self.base.board.sites.len();
+                let standing = |w: &World| w.base.board.sites.iter().filter(|s| s.alive()).count();
+                let before = standing(self);
                 if !clears(&self.base.fixed, &self.base.board, make, 0, [x, z], AIRY) {
                     continue;
                 }
                 self.command(&Order { army, units: Vec::new(), act: Act::Build { make: make as u8, turn: 0, x, z } });
-                if self.base.board.sites.len() > before {
+                if standing(self) > before {
                     break;
                 }
             }
@@ -1787,6 +1802,9 @@ impl World {
         if let Some(gentle) = level.gentle {
             self.recall(army, gentle, &sites);
         }
+        if self.waves {
+            return self.campaign(army, &sites);
+        }
         self.lead(army, level, &sites);
     }
 
@@ -1794,11 +1812,11 @@ impl World {
         length((self.position[i][0] - to[0]) as i64, (self.position[i][1] - to[1]) as i64)
     }
 
-    fn close(&self, i: usize, sites: &[[i32; 2]], reach: i32) -> bool {
+    pub(crate) fn close(&self, i: usize, sites: &[[i32; 2]], reach: i32) -> bool {
         sites.iter().any(|s| self.away(i, *s) < (reach * ONE) as i64)
     }
 
-    fn charge(&mut self, army: u8, mut units: Vec<usize>, most: usize, to: [i32; 2]) {
+    pub(crate) fn charge(&mut self, army: u8, mut units: Vec<usize>, most: usize, to: [i32; 2]) {
         units.sort_by_cached_key(|&i| (self.away(i, to), i));
         units.truncate(most);
         let units = units.into_iter().map(|i| i as u16).collect();
@@ -1806,15 +1824,15 @@ impl World {
     }
 
     fn take_pity(&mut self) {
-        self.base.spared = std::array::from_fn(|a| self.beaten_enough(a as u8));
+        self.base.spared = std::array::from_fn(|a| if self.waves { self.weak(a as u8) } else { self.beaten_enough(a as u8) });
     }
 
-    fn spares(&self, foe: u8) -> bool {
+    pub(crate) fn spares(&self, foe: u8) -> bool {
         self.base.spared[foe as usize]
     }
 
     pub(crate) fn holds_fire(&self, i: usize, target: u16) -> bool {
-        target != ALONE && target & SITE != 0 && self.base.ai[self.army_of[i] as usize] == Skill::Easy && self.spares(self.base.board.sites[(target & !SITE) as usize].army)
+        target != ALONE && target & SITE != 0 && (self.waves || self.base.ai[self.army_of[i] as usize] == Skill::Easy) && self.spares(self.base.board.sites[(target & !SITE) as usize].army)
     }
 
     fn beaten_enough(&self, foe: u8) -> bool {
@@ -1924,7 +1942,7 @@ impl World {
         self.command(&Order { army, units, act: Act::Call { what, x: at[0], z: at[1] } });
     }
 
-    fn corner(&self, army: u8) -> [i32; 2] {
+    pub(crate) fn corner(&self, army: u8) -> [i32; 2] {
         [0, 1].map(|i| self.base.home[i] * self.ways(army)[i])
     }
 

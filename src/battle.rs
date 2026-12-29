@@ -28,11 +28,11 @@ impl Setup {
     }
 
     pub fn backdrop(seed: u64) -> Setup {
-        Setup { waves: true, seed, ..Setup::new(1, Rules { roam: [true; 2], fight: true }) }
+        Setup { waves: true, watch: true, seed, ..Setup::new(0, Rules { roam: [false; 2], fight: true }) }
     }
 
     pub fn stage(self, scenes: &[Scene; 2]) -> &Scene {
-        &scenes[(self.count == 0 || self.waves) as usize]
+        &scenes[(self.count == 0) as usize]
     }
 }
 
@@ -92,7 +92,7 @@ impl Battle {
         let (send, work) = channel::<Work>();
         let (finish, receive) = channel::<Done>();
         let based = count == 0;
-        let mut world = if waves { World::with_waves(&scene.obstacles, &scene.heaps, &scene.prizes, seed) } else if based { World::with_prizes(&scene.obstacles, &scene.heaps, &scene.prizes, scene.home, seed, start) } else { World::new(count, &scene.obstacles, seed, rules) };
+        let mut world = if waves { World::with_waves(&scene.obstacles, &scene.heaps, &scene.prizes, scene.home, seed) } else if based { World::with_prizes(&scene.obstacles, &scene.heaps, &scene.prizes, scene.home, seed, start) } else { World::new(count, &scene.obstacles, seed, rules) };
         if based && link.is_none() && std::env::args().any(|a| a == "--rich") {
             world.gift(20000);
         }
@@ -444,9 +444,6 @@ impl Battle {
     pub fn winner(&self) -> Option<u8> {
         if self.based {
             return self.board.over;
-        }
-        if self.waves {
-            return None;
         }
         (0..2).find(|&a| self.living(1 - a) == 0)
     }

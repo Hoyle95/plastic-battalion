@@ -20,7 +20,6 @@ const TOUCH: f32 = 1.5;
 const MELT: f32 = 1.7;
 const RUN: f32 = 1.3;
 const SPILLS: usize = 500;
-const DRY: f32 = 0.6;
 const MAX_PUFFS: usize = 700;
 const BUSY: usize = 1400;
 const SMOKE: [f32; 4] = [0.0, 0.0, 7.0, 16.0];
@@ -191,7 +190,6 @@ pub struct Effects {
     pools: Vec<Pool>,
     spills: Vec<Pile>,
     spilt: usize,
-    dry: f32,
     pace: f32,
     trails: Vec<(u16, Vec<Vec3>)>,
     trails_key: Vec<(u16, [i32; 2])>,
@@ -298,7 +296,6 @@ impl Effects {
             pools: Vec::new(),
             spills: Vec::new(),
             spilt: 0,
-            dry: 0.0,
             pace: 0.0,
             trails: Vec::new(),
             trails_key: Vec::new(),
@@ -718,11 +715,6 @@ impl Effects {
     }
 
     fn puddles(&mut self, battle: &Battle, dt: f32) {
-        self.dry += if battle.waves { dt } else { 0.0 };
-        if self.dry > DRY {
-            self.dry -= DRY;
-            self.spills.iter_mut().for_each(|p| p.amount = (p.amount - 1).max(0));
-        }
         let piles = if battle.based { &battle.board.piles } else { &self.spills };
         let real = |p: [i32; 2]| vec3(p[0] as f32 / ONE as f32, 0.0, p[1] as f32 / ONE as f32);
         let wide = |p: &Pile| (0.6 * (p.amount as f32).sqrt()).min(7.5);

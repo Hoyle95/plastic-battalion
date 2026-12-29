@@ -257,7 +257,6 @@ pub struct World {
     kind: Vec<Kind>,
     based: bool,
     waves: bool,
-    coming: [u8; ARMIES],
     share: usize,
     fallen: [VecDeque<(u64, u16)>; ARMIES],
     base: Base,
@@ -335,7 +334,6 @@ impl World {
             kind: vec![Kind::Soldier; count],
             based: false,
             waves: false,
-            coming: [0; ARMIES],
             share: SHARE,
             fallen: Default::default(),
             base: Base::default(),
@@ -756,7 +754,7 @@ impl World {
         if !self.alive[i] || self.covered(i) {
             return;
         }
-        self.health[i] -= harm;
+        self.health[i] -= self.toughened(harm);
         self.kick[i] = KICK;
         self.wary[i] = WARY;
         if self.health[i] <= 0 {
@@ -1445,16 +1443,6 @@ impl World {
                 kind => kind.figure(i) | self.kick[i] << 4,
             },
         }));
-        if self.waves {
-            for (i, v) in out.iter_mut().enumerate() {
-                if let Some((at, low)) = self.climb(i, self.previous[i]) {
-                    (v.from, v.lift[0]) = (place(at), low);
-                }
-                if let Some((at, low)) = self.climb(i, self.position[i]) {
-                    (v.to, v.lift[1]) = (place(at), low);
-                }
-            }
-        }
     }
 
     pub fn checksum(&self) -> u64 {

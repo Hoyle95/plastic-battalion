@@ -2,138 +2,200 @@ use crate::base::{Job, Truck};
 use crate::burner::Menace;
 use crate::*;
 
-const CROWD: usize = 300;
-const RANKS: u8 = 4;
-const SQUADS: i32 = 3;
-const LINE: i32 = 8;
-const WAVE: usize = (RANKS as i32 * SQUADS * LINE) as usize;
-const SPREAD: i32 = 2 * SLOT;
-const TANKS: usize = 3;
-const FLIERS: usize = 2;
+const CROWD: usize = 260;
+const FLEET: usize = 6;
 const AFTER: u64 = 60;
-const IDLE: i64 = 5 * ONE as i64;
-const TEAM: usize = 24;
-const CLIMB: i32 = 5 * ONE;
-const UNDER: i32 = 7 * ONE;
-
-fn inward(army: u8) -> [i32; 2] {
-    [[1, 0], [-1, 0], [0, -1], [0, 1]][army as usize % ARMIES]
-}
+const HASTE: [i32; 2] = [7, 14];
+const THIN: usize = 140;
+const FUND: i32 = 1500;
+const BAND: usize = 18;
+const GUARD: usize = 6;
+const NEARBY: i32 = 55;
+const GROUP: i32 = 26;
+const FADE: u64 = 100;
+const FEW: usize = 4;
+const WHEELS: usize = 9;
+const TOWN: [(Make, i32, i32); 8] = [
+    (Make::Barracks, 4, -24),
+    (Make::Barracks, 4, -42),
+    (Make::Garage, 24, 6),
+    (Make::Depot, -20, 0),
+    (Make::Tower, 44, -30),
+    (Make::Tower, 46, 2),
+    (Make::Bunker, 42, -14),
+    (Make::Flak, 0, 22),
+];
 
 impl World {
-    pub fn with_waves(obstacles: &[Obstacle], piles: &[[i32; 2]], prizes: &[[i32; 2]], seed: u64) -> World {
-        let mut world = World::new(0, obstacles, seed, Rules { roam: [true; 2], fight: true });
-        let ai = [Skill::Empty; ARMIES];
-        world.found(piles, prizes, [0; 2], Start { ai, fog: false, ..Start::default() });
-        world.waves = true;
-        for deep in [80, 72, 64, 56, 28, 20, 12, 4] {
-            for army in 0..ARMIES as u8 {
-                world.send_rank(army, deep);
+    pub fn with_waves(obstacles: &[Obstacle], piles: &[[i32; 2]], prizes: &[[i32; 2]], home: [i32; 2], seed: u64) -> World {
+        let mut world = World::new(0, obstacles, seed, Rules { roam: [false; 2], fight: true });
+        (world.based, world.waves) = (true, true);
+        let start = Start { ai: [Skill::Hard; ARMIES], plastic: 90000, most: CROWD, trucks: FLEET, fog: false, ..Start::default() };
+        world.found(piles, prizes, home, start);
+        for s in &mut world.base.board.sites {
+            s.level = s.make.top();
+            s.health = s.most();
+        }
+        world.base.board.tier = [3; ARMIES];
+        for army in 0..ARMIES as u8 {
+            for (make, x, z) in TOWN {
+                world.raise(army, make, [x, z]);
             }
         }
+        world.rebuild();
+        for army in 0..ARMIES as u8 {
+            world.field_army(army);
+        }
+        world.base.board.plastic = [FUND; ARMIES];
         world
     }
 
-    pub(crate) fn bury(&mut self, i: usize) {
-        self.fallen[self.army_of[i] as usize].push_back((self.tick, i as u16));
-        if self.waves {
-            self.base.board.guns.retain(|g| g.unit as usize != i);
-        }
-    }
-
-    pub(crate) fn surge(&mut self) {
-        if !self.waves || !self.tick.is_multiple_of(10) {
-            return;
-        }
-        for army in 0..ARMIES as u8 {
-            let living = (0..self.len()).filter(|&i| self.alive[i] && self.army_of[i] == army).count();
-            if self.coming[army as usize] == 0 && living + WAVE <= CROWD {
-                self.coming[army as usize] = RANKS;
+    fn raise(&mut self, army: u8, make: Make, [x, z]: [i32; 2]) {
+        let (home, [side, up]) = (self.corner(army), self.ways(army));
+        let count = self.base.board.sites.len();
+        let ring = |r: i32| [(0, 0), (r, 0), (0, -r), (-r, 0), (0, r), (r, -r), (-r, -r), (r, r), (-r, r)];
+        for (dx, dz) in (0..12).flat_map(|r| ring(r * 2)) {
+            let at = [home[0] + side * (x + dx) * ONE, home[1] + up * (z + dz) * ONE];
+            if !self.roomy(make, at) {
+                continue;
             }
-            if self.coming[army as usize] > 0 {
-                self.coming[army as usize] -= 1;
-                self.send_rank(army, 0);
+            self.command(&Order { army, units: Vec::new(), act: Act::Build { make: make as u8, turn: 0, x: at[0], z: at[1] } });
+            if self.base.board.sites.len() > count {
+                break;
             }
-            self.rouse(army);
+        }
+        if let Some(s) = self.base.board.sites.get_mut(count) {
+            s.level = if make == Make::Barracks { 2 } else { 1 };
+            s.built = make.plan().ticks;
+            s.paid = make.plan().cost;
+            s.health = s.most();
         }
     }
 
-    fn onward(&mut self, along: i32) -> [i32; 2] {
-        let near = |world: &mut World, reach: i32| world.chance(2 * reach as u64 + 1) as i32 - reach;
-        [near(self, 38 + along) * ONE, near(self, 38) * ONE]
-    }
-
-    fn rouse(&mut self, army: u8) {
-        let idle = |&i: &usize| self.alive[i] && self.army_of[i] == army && self.target[i] == ALONE && self.gap(i) < IDLE;
-        let Some(first) = (0..self.len()).find(idle) else { return };
-        let here = self.position[first];
-        let near = |i: &usize| length((self.position[*i][0] - here[0]) as i64, (self.position[*i][1] - here[1]) as i64) < 24 * ONE as i64;
-        let units: Vec<u16> = (first..self.len()).filter(idle).filter(near).take(TEAM).map(|i| i as u16).collect();
-        let to = self.onward(20);
-        self.march(units, to, true);
-    }
-
-    fn send_rank(&mut self, army: u8, deep: i32) {
-        let way = inward(army);
-        let half = [HALF_X * ONE, HALF_Z * ONE];
-        let side = (way[0] == 0) as usize;
-        let wide = 2 * (half[side ^ 1] - 16 * ONE);
-        for squad in 0..SQUADS {
-            let own = |world: &World, kinds: &[Kind]| (0..world.len()).filter(|&i| world.alive[i] && world.army_of[i] == army && kinds.contains(&world.kind[i])).count();
-            let heavy = own(self, &[Kind::Tank, Kind::Car]) < TANKS;
-            let flier = own(self, &[Kind::Copter]) < FLIERS;
-            let theme = self.chance(9);
-            let shake = self.chance(12) as i32 - 6;
-            let middle = (squad * 2 + 1 - SQUADS) * wide / (2 * SQUADS) + shake * ONE;
-            let mut units = Vec::with_capacity(LINE as usize);
-            for i in 0..LINE {
-                let odd = self.chance(6);
-                let kind = match (theme, i) {
-                    (6, 0) if heavy => Kind::Tank,
-                    (7, 0) if heavy => Kind::Car,
-                    (8, 0) if flier => Kind::Copter,
-                    (1, _) if odd < 3 => Kind::Grenadier,
-                    (2, _) if odd < 2 => Kind::Bazooka,
-                    (3, _) if odd < 2 => Kind::Gunner,
-                    (4, 0..2) => Kind::Mortar,
-                    (5, 0..2) => Kind::Sniper,
-                    (_, _) if odd == 0 => [Kind::Grenadier, Kind::Bazooka, Kind::Gunner][self.chance(3)],
+    fn field_army(&mut self, army: u8) {
+        let home = self.corner(army);
+        for (part, count) in [(18, 21), (42, 49), (60, 49), (77, 49)] {
+            let at = home.map(|v| v * (100 - part) / 100);
+            let mut units = Vec::with_capacity(count);
+            for i in 0..count as i32 {
+                let kind = match i {
+                    0 if part > 20 => [Kind::Tank, Kind::Car][(part / 10 % 2) as usize],
+                    3 | 11 | 19 => Kind::Grenadier,
+                    5 | 17 => Kind::Bazooka,
+                    8 | 22 => Kind::Gunner,
+                    13 => Kind::Sniper,
+                    26 => Kind::Mortar,
                     _ => Kind::Soldier,
                 };
-                let along = middle + (i * 2 + 1 - LINE) * SPREAD / 2;
-                let mut at = [0, 1].map(|k| -way[k] * (half[k] - deep * ONE - EDGE));
-                at[side ^ 1] += along;
-                if let Some(u) = self.spawn(army, kind, at) {
-                    let facing = way.map(|v| v * ONE);
+                let spot = [at[0] + (i % 7 * 2 - 6) * SLOT / 2, at[1] + (i / 7 * 2 - 6) * SLOT / 2];
+                if let Some(u) = self.spawn(army, kind, spot) {
+                    let facing = unit(-home[0] as i64, -home[1] as i64);
                     (self.facing[u], self.facing_before[u], self.front[u]) = (facing, facing, facing);
-                    if let Some(gun) = self.base.board.guns.iter_mut().find(|g| g.unit as usize == u) {
-                        (gun.from, gun.to) = (facing, facing);
-                    }
                     units.push(u as u16);
                 }
             }
-            if !units.is_empty() {
-                let to = self.onward(0);
+            if part > 20 && !units.is_empty() {
+                let to = self.heart();
                 self.march(units, to, true);
             }
         }
     }
 
-    pub(crate) fn climb(&self, i: usize, at: [i32; 2]) -> Option<([i32; 2], u16)> {
-        if !self.waves || !self.alive[i] {
-            return None;
+    pub(crate) fn bury(&mut self, i: usize) {
+        self.fallen[self.army_of[i] as usize].push_back((self.tick, i as u16));
+    }
+
+    pub(crate) fn plot(&mut self, site: Site) -> usize {
+        let sites = &mut self.base.board.sites;
+        let old = |s: &Site| s.army == site.army && !s.alive() && (s.asked as u64) + AFTER < self.tick;
+        let Some(n) = sites.iter().position(old).filter(|_| self.waves) else {
+            sites.push(site);
+            return sites.len() - 1;
+        };
+        sites[n] = site;
+        n
+    }
+
+    pub(crate) fn haste(&self, army: u8) -> i32 {
+        if self.waves { HASTE[(self.base.board.count[army as usize] < THIN) as usize] } else { 1 }
+    }
+
+    pub(crate) fn surge(&mut self) {
+        if !self.waves || !self.tick.is_multiple_of(FADE) {
+            return;
         }
-        let way = inward(self.army_of[i]);
-        let k = (way[0] == 0) as usize;
-        let edge = [HALF_X, HALF_Z][k] * ONE;
-        let up = at[k] * way[k] + edge - EDGE;
-        if up >= CLIMB {
-            return None;
+        for purse in &mut self.base.board.plastic {
+            *purse = (*purse).max(FUND);
         }
-        let left = CLIMB - up.max(0);
-        let mut out = at;
-        out[k] -= way[k] * left * 4 / 5;
-        Some((out, (0x7fff - UNDER * left / CLIMB) as u16))
+        for p in &mut self.base.board.piles {
+            if p.scrap {
+                p.amount = (p.amount - 1 - p.amount / 16).max(0);
+            } else if p.amount < p.full / 3 {
+                p.amount += p.full / 50;
+            }
+        }
+    }
+
+    pub(crate) fn toughened(&self, harm: i32) -> i32 {
+        if self.waves { (harm * 2 / 5).max(1) } else { harm }
+    }
+
+    pub(crate) fn motored(&self, army: u8) -> bool {
+        self.waves && self.fighters().filter(|&i| self.army_of[i] == army && self.kind[i].class() != Class::Soldier).count() >= WHEELS
+    }
+
+    pub(crate) fn weak(&self, army: u8) -> bool {
+        let left = || self.base.board.sites.iter().filter(|s| s.army == army && s.ready());
+        let sound = left().any(|s| s.make == Make::Quarters && s.health * 2 > s.most());
+        !sound || left().count() <= FEW || !left().any(|s| s.make == Make::Barracks)
+    }
+
+    fn heart(&mut self) -> [i32; 2] {
+        let near = |world: &mut World, reach: i32| (world.chance(2 * reach as u64 + 1) as i32 - reach) * ONE;
+        [near(self, 46), near(self, 34)]
+    }
+
+    fn goal(&mut self, army: u8) -> [i32; 2] {
+        let mut strength = [0; ARMIES];
+        self.fighters().for_each(|i| strength[self.army_of[i] as usize] += 1);
+        let foe = (0..ARMIES as u8).filter(|&a| self.foes(a, army) && !self.spares(a)).max_by_key(|&a| strength[a as usize]);
+        let leading = strength.iter().all(|s| *s <= strength[army as usize]);
+        let Some(foe) = foe.filter(|_| self.chance(10) < if leading { 2 } else { 4 }) else { return self.heart() };
+        let sites: Vec<Site> = self.base.board.sites.iter().filter(|s| s.army == foe && s.alive()).copied().collect();
+        let pick = self.chance(sites.len().max(1) as u64);
+        match sites.get(pick) {
+            Some(s) => s.edge([0, 0], 12 * ONE),
+            None => self.heart(),
+        }
+    }
+
+    pub(crate) fn campaign(&mut self, army: u8, sites: &[Site]) {
+        if !self.tick.is_multiple_of(40) {
+            return;
+        }
+        let own: Vec<[i32; 2]> = sites.iter().filter(|s| s.army == army && s.alive()).map(|s| s.at).collect();
+        let Some(&home) = own.first() else { return };
+        let (mut ready, mut out): (Vec<usize>, Vec<usize>) = self.fighters().filter(|&i| self.army_of[i] == army).partition(|&i| self.close(i, &own, NEARBY));
+        let raid: Vec<usize> = self.fighters().filter(|&i| self.foes(self.army_of[i], army) && self.close(i, &own, 40)).collect();
+        if let Some(&first) = raid.iter().min_by_key(|&&i| (self.away(i, home), i)) {
+            if self.tick.is_multiple_of(80) {
+                let to = self.position[first];
+                self.charge(army, ready, raid.len() * 2 + 8, to);
+            }
+        } else {
+            ready.retain(|&i| self.target[i] == ALONE);
+            if ready.len() >= BAND + GUARD {
+                let to = self.goal(army);
+                self.charge(army, ready.clone(), ready.len() - GUARD, to);
+            }
+        }
+        out.retain(|&i| self.target[i] == ALONE && (self.gap(i) < 5 * ONE as i64 || self.velocity[i] == [0; 2]));
+        if let Some(&first) = out.first() {
+            let here = self.position[first];
+            out.retain(|&i| self.away(i, here) < (GROUP * ONE) as i64);
+            let to = self.goal(army);
+            self.charge(army, out, usize::MAX, to);
+        }
     }
 
     fn spent(&self, army: u8) -> bool {

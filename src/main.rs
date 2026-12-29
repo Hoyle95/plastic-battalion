@@ -418,7 +418,7 @@ fn run(only: only::Only) -> Result<(), String> {
             let near = if menu.playing { &camera } else { &ears(started.elapsed().as_secs_f32()) };
             sound.hear(&mut effects.noises, &battle, near, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
             if !menu.playing {
-                camera.jump(drift(started.elapsed().as_secs_f32()));
+                camera.jump(o.pose.unwrap_or_else(|| drift(started.elapsed().as_secs_f32())));
             }
             if frames > 0 && size.0 > 0 && size.1 > 0 {
                 let _ = renderer.draw(size, scene, &battle, &effects, &camera, command.marker(), &screen, started.elapsed().as_secs_f32(), None);
@@ -858,7 +858,7 @@ fn run(only: only::Only) -> Result<(), String> {
                     command.update(&mut input, &mut screen, &mut camera, size, &mut battle, &scene.obstacles, dt);
                 }
             } else {
-                camera.jump(drift(started.elapsed().as_secs_f32()));
+                camera.jump(o.pose.unwrap_or_else(|| drift(started.elapsed().as_secs_f32())));
             }
         }
         if (finished || stop) && let Some((run, vsync)) = benchmark.take() {
@@ -1055,7 +1055,7 @@ fn run(only: only::Only) -> Result<(), String> {
         }
         if benchmark.is_none() {
             screen.table(size, &camera);
-            if battle.based {
+            if battle.based && !battle.waves {
                 screen.health(size, &battle, &camera);
                 screen.bars(size, &battle, &command, &camera);
                 if !covered {
