@@ -357,15 +357,16 @@ impl Effects {
         self.turrets(battle);
         self.gear(battle, dt);
         self.poke(battle, dt);
+        self.obstacles.clear();
+        self.obstacles.extend_from_slice(&self.scenery);
         if !battle.based {
             self.puddles(battle, dt);
             self.fly();
+            self.heaps(&battle.board);
             self.fixtures.truncate(FIXTURES);
             return;
         }
         let real = |v: i32| v as f32 / ONE as f32;
-        self.obstacles.clear();
-        self.obstacles.extend_from_slice(&self.scenery);
         self.stir = (self.stir + dt) % (std::f32::consts::TAU * 20.0);
         let board = &battle.board;
         for (now, stock) in self.brims.iter_mut().zip(&board.plastic) {
@@ -468,11 +469,7 @@ impl Effects {
                 kind: POOL,
             });
         }
-        for (n, p) in board.piles.iter().enumerate().filter(|(_, p)| !p.scrap && p.amount > 0) {
-            self.obstacles.push(Obstacle::Circle { x: p.at[0], z: p.at[1], radius: p.radius() });
-            let at = vec3(real(p.at[0]), 0.0, real(p.at[1]));
-            self.bricks.draw(n, p.prize, at, p.amount as f32 / p.full as f32, &mut self.fixtures);
-        }
+        self.heaps(board);
         let walkers = battle.units.iter().enumerate().filter(|(_, u)| u.figure != sim::FALLEN);
         self.strays.update(&self.obstacles, walkers.map(|(i, u)| (battle.place(i), if matches!(u.figure & 15, 7..=10) { 3.4 } else { 0.9 })));
         self.strays.draw(&mut self.fixtures);
@@ -712,6 +709,14 @@ impl Effects {
         self.version += 1;
     }
 
+    fn heaps(&mut self, board: &sim::Board) {
+        for (n, p) in board.piles.iter().enumerate().filter(|(_, p)| !p.scrap && p.amount > 0) {
+            self.obstacles.push(Obstacle::Circle { x: p.at[0], z: p.at[1], radius: p.radius() });
+            let at = p.at.map(|v| v as f32 / ONE as f32);
+            self.bricks.draw(n, p.prize, vec3(at[0], 0.0, at[1]), p.amount as f32 / p.full as f32, &mut self.fixtures);
+        }
+    }
+
     fn puddles(&mut self, battle: &Battle, dt: f32) {
         self.dry += if battle.waves { dt } else { 0.0 };
         if self.dry > DRY {
@@ -915,7 +920,7 @@ impl Effects {
             let [x, z] = v.from;
             let (sin, cos) = (v.facing_to[0] as f32, v.facing_to[1] as f32);
             let l = sin.hypot(cos).max(1.0);
-            (vec3(x, (v.lift[1] & !MOUNTED) as f32 / ONE as f32, z), sin / l, cos / l)
+            (vec3(x, v.high()[1], z), sin / l, cos / l)
         };
         let raised = |p: [i32; 2]| {
             let over = |s: &&sim::Site| s.exposed() && (p[0] - s.at[0]).abs().max((p[1] - s.at[1]).abs()) < 3 * ONE;

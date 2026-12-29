@@ -252,6 +252,8 @@ impl World {
                 board.sight[from..=to].iter_mut().for_each(|c| *c |= bit);
             }
         }
+        board.explored.resize(size, 0);
+        board.explored.iter_mut().zip(&board.sight).for_each(|(known, seen)| *known |= seen);
         for n in 0..board.sites.len() {
             let site = &board.sites[n];
             if !site.alive() && site.known == 0 {
@@ -306,7 +308,7 @@ impl World {
             }
             (board.plastic[foe], board.count[foe]) = (memory.plastic[foe], 0);
         }
-        board.sight.iter_mut().for_each(|c| *c &= bit);
+        board.sight.iter_mut().chain(&mut board.explored).for_each(|c| *c &= bit);
         board.blips.retain(|b| b.teams & bit != 0);
         board.fixers.retain(|f| self.spotted(army, f.unit as usize));
         board.planes.retain(|p| !real.foes(p.army, army) || real.sees(army, p.at));

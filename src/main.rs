@@ -209,8 +209,17 @@ fn home(scene: &scene::Scene, spot: u8) -> Pose {
     Pose { focus: vec3(at[0] + ways[0] as f32 * 10.0, 1.0, at[1]), distance: 105.0, yaw: 0.0, pitch: 0.85 }
 }
 
+const LAP: f32 = 150.0;
+
 fn drift(seconds: f32) -> Pose {
-    Pose { focus: vec3(-14.0, 1.0, 4.0), distance: 92.0, yaw: 0.35 * (seconds * 0.05).sin(), pitch: 0.5 }
+    let (yaw, pitch) = (seconds % LAP * std::f32::consts::TAU / LAP, 0.2f32);
+    let (s, c) = yaw.sin_cos();
+    let distance = 1.0 / (s / 300.0).hypot(c / 265.0) / pitch.cos();
+    Pose { focus: vec3(c * -28.0, 82.0 - distance * pitch.sin(), s * 28.0), distance, yaw, pitch }
+}
+
+fn ears(seconds: f32) -> Camera {
+    Camera::new(Pose { focus: vec3(0.0, 1.0, 0.0), distance: 110.0, pitch: 0.5, ..drift(seconds) })
 }
 
 fn rescue(window: &window::Window, font: &ui::font::Font, vsync: bool, quality: u32) -> Result<renderer::Renderer, String> {
@@ -406,7 +415,8 @@ fn run(only: only::Only) -> Result<(), String> {
             }
             effects.update(flow);
             effects.stand(&battle, command.picked_sites(), None, command.flash());
-            sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
+            let near = if menu.playing { &camera } else { &ears(started.elapsed().as_secs_f32()) };
+            sound.hear(&mut effects.noises, &battle, near, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
             if !menu.playing {
                 camera.jump(drift(started.elapsed().as_secs_f32()));
             }
@@ -865,6 +875,7 @@ fn run(only: only::Only) -> Result<(), String> {
             if o.benchmark {
                 break;
             }
+            scene = Setup::backdrop(seed).stage(&scenes);
             effects.clear(&scene.obstacles);
             battle = Battle::new(Setup::backdrop(seed), scene, battle.version + 1, None);
         }
@@ -878,7 +889,8 @@ fn run(only: only::Only) -> Result<(), String> {
         let ghost = command.ghost(&camera, size.0 as f32 / size.1 as f32, &battle, &scene.obstacles);
         effects.stand(&battle, command.picked_sites(), ghost, command.flash());
         sound.watch(&battle, begun, menu.playing && benchmark.is_none());
-        sound.hear(&mut effects.noises, &battle, &camera, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
+        let near = if menu.playing { &camera } else { &ears(started.elapsed().as_secs_f32()) };
+        sound.hear(&mut effects.noises, &battle, near, if menu.playing { 1.0 } else { 0.2 }, flow > 0.0 && battle.winner().is_none());
         sound.stage(menu.playing);
         sound.accompany(covered && benchmark.is_none(), menu.playing && benchmark.is_none() && battle.winner().is_none());
         sound.record(dt);

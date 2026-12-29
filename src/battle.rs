@@ -2,7 +2,7 @@ use crate::link::Link;
 use crate::colors::{Colors, USUAL, tints};
 use crate::scene::Scene;
 use kit::math::Vec3;
-use sim::{ARMIES, Board, Event, FALLEN, HALF_X, HALF_Z, MOUNTED, Memory, ONE, Order, SIGHT_X, SIGHT_Z, Rules, Start, TICKS_PER_SECOND, UnitView, World};
+use sim::{ARMIES, Board, Event, FALLEN, HALF_X, HALF_Z, Memory, ONE, Order, SIGHT_X, SIGHT_Z, Rules, Start, TICKS_PER_SECOND, UnitView, World};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 const TICK: f32 = 1.0 / TICKS_PER_SECOND as f32;
@@ -32,7 +32,7 @@ impl Setup {
     }
 
     pub fn stage(self, scenes: &[Scene; 2]) -> &Scene {
-        &scenes[(self.count == 0) as usize]
+        &scenes[(self.count == 0 || self.waves) as usize]
     }
 }
 
@@ -78,7 +78,6 @@ pub struct Battle {
     pub tints: [Vec3; ARMIES],
     pub haze: Vec<f32>,
     pub smoke: Vec<f32>,
-    explored: Vec<bool>,
     tick: u32,
     planned: u32,
     working: bool,
@@ -93,7 +92,7 @@ impl Battle {
         let (send, work) = channel::<Work>();
         let (finish, receive) = channel::<Done>();
         let based = count == 0;
-        let mut world = if waves { World::with_waves(&scene.obstacles, seed) } else if based { World::with_prizes(&scene.obstacles, &scene.heaps, &scene.prizes, scene.home, seed, start) } else { World::new(count, &scene.obstacles, seed, rules) };
+        let mut world = if waves { World::with_waves(&scene.obstacles, &scene.heaps, &scene.prizes, seed) } else if based { World::with_prizes(&scene.obstacles, &scene.heaps, &scene.prizes, scene.home, seed, start) } else { World::new(count, &scene.obstacles, seed, rules) };
         if based && link.is_none() && std::env::args().any(|a| a == "--rich") {
             world.gift(20000);
         }
@@ -169,7 +168,6 @@ impl Battle {
             tints: tints(colors),
             haze: vec![0.0; SIGHT_X * SIGHT_Z],
             smoke: vec![0.0; SIGHT_X * SIGHT_Z],
-            explored: vec![false; SIGHT_X * SIGHT_Z],
             tick: 0,
             planned: 0,
             working: false,
@@ -201,22 +199,23 @@ impl Battle {
 
     pub fn explored(&self, at: [i32; 2]) -> bool {
         let cell = |v: i32, half: i32, most: usize| ((v + half * ONE).max(0) / (3 * ONE)).min(most as i32 - 1) as usize;
-        !self.fogged() || self.explored[cell(at[0], HALF_X, SIGHT_X) + cell(at[1], HALF_Z, SIGHT_Z) * SIGHT_X]
+        !self.fogged() || self.known(cell(at[0], HALF_X, SIGHT_X) + cell(at[1], HALF_Z, SIGHT_Z) * SIGHT_X)
+    }
+
+    fn known(&self, cell: usize) -> bool {
+        self.board.explored.get(cell).is_some_and(|k| k & 1 << self.board.team[self.side as usize] != 0)
     }
 
     fn lift_smoke(&mut self, part: f32) {
-        let (team, open) = (self.board.team[self.side as usize], !self.fogged());
-        for (known, sight) in self.explored.iter_mut().zip(&self.board.sight) {
-            *known |= sight & 1 << team != 0;
-        }
+        let open = !self.fogged();
         let deep = |x: usize, z: usize| x + z * SIGHT_X;
-        let known = |x: i32, z: i32| (0..SIGHT_X as i32).contains(&x) && (0..SIGHT_Z as i32).contains(&z) && self.explored[deep(x as usize, z as usize)];
+        let known = |x: i32, z: i32| (0..SIGHT_X as i32).contains(&x) && (0..SIGHT_Z as i32).contains(&z) && self.known(deep(x as usize, z as usize));
         let pocket = |n: usize| {
             let (x, z) = ((n % SIGHT_X) as i32, (n / SIGHT_X) as i32);
             let reach = |dx: i32, dz: i32| (1..=POCKET).any(|k| known(x + dx * k, z + dz * k));
             reach(-1, 0) && reach(1, 0) || reach(0, -1) && reach(0, 1)
         };
-        let mut away: Vec<f32> = (0..self.explored.len()).map(|n| if open || self.explored[n] || pocket(n) { 0.0 } else { DEEP }).collect();
+        let mut away: Vec<f32> = (0..self.smoke.len()).map(|n| if open || self.known(n) || pocket(n) { 0.0 } else { DEEP }).collect();
         for z in 0..SIGHT_Z {
             for x in 0..SIGHT_X {
                 let near = away[deep(x.saturating_sub(1), z)].min(away[deep(x, z.saturating_sub(1))]) + 1.0;
@@ -428,7 +427,7 @@ impl Battle {
     }
 
     pub fn lift(&self, i: usize) -> f32 {
-        let [a, b] = self.units[i].lift.map(|l| (l & !MOUNTED) as f32 / ONE as f32);
+        let [a, b] = self.units[i].high();
         a + (b - a) * self.blend()
     }
 
@@ -494,7 +493,7 @@ impl Battle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::Skill;
+    use sim::{Skill, ways};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -641,6 +640,50 @@ mod tests {
             } else {
                 assert!(first.is_none_or(|m| m >= 7) && worst > 30 && left >= 2 && army <= 100 && !over);
             }
+        }
+    }
+
+    #[test]
+    fn a_team_shares_its_view_and_what_it_found() {
+        let scene = Scene::corners();
+        let ai = [Skill::Person, Skill::Normal, Skill::Hard, Skill::Hard];
+        let start = Start { ai, team: [0, 1, 0, 1], ..Start::default() };
+        let mut world = World::with_prizes(&scene.obstacles, &scene.heaps, &scene.prizes, scene.home, 5, start);
+        let view = |world: &World, side: u8, memory: &mut Memory| {
+            let (mut units, mut board) = (Vec::new(), world.board().clone());
+            world.view(&mut units);
+            world.veil(side, memory, &mut units, &mut board, &mut Vec::new());
+            (units.iter().map(|u| u.figure).collect::<Vec<_>>(), board.sight, board.explored)
+        };
+        let mut memories: [Memory; ARMIES] = Default::default();
+        let count = |cells: &[u8]| cells.iter().filter(|c| **c != 0).count();
+        let mut first = 0;
+        for tick in 0..6000 {
+            world.step(&[]);
+            if tick % 500 == 4 {
+                let seen: Vec<_> = (0..ARMIES).map(|a| view(&world, a as u8, &mut memories[a])).collect();
+                assert!(seen[0] == seen[2] && seen[1] == seen[3] && seen[0] != seen[1], "at {tick}");
+                first = if first == 0 { count(&seen[0].2) } else { first };
+                assert!(count(&seen[0].2) >= count(&seen[0].1) && count(&seen[0].2) >= first);
+            }
+        }
+        let last = view(&world, 0, &mut memories[0]).2;
+        assert!(count(&last) > first + 200, "the ally's travels cleared nothing for a player who stayed at home");
+        let ally = [scene.home[0] * ways(2)[0], scene.home[1] * ways(2)[1]];
+        let mut battle = Battle::new(Setup { start, ..Setup::new(0, crate::GAME) }, &scene, 0, None);
+        battle.skip(1);
+        assert!(battle.explored(ally) && !battle.explored([-ally[0], ally[1]]));
+    }
+
+    #[test]
+    fn spectators_see_the_whole_table_from_the_start() {
+        let scene = Scene::corners();
+        let start = Start { ai: [Skill::Normal; ARMIES], ..Start::default() };
+        let mut battle = Battle::new(Setup { start, watch: true, ..Setup::new(0, crate::GAME) }, &scene, 0, None);
+        for _ in 0..3 {
+            assert!(battle.smoke.iter().chain(&battle.haze).all(|s| *s == 0.0));
+            assert!((0..ARMIES as u8).all(|a| battle.explored([0, 1].map(|i| scene.home[i] * ways(a)[i])) && battle.units.iter().any(|u| u.army == a && u.figure != FALLEN)));
+            battle.skip(20);
         }
     }
 

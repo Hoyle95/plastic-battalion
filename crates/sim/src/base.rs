@@ -601,6 +601,7 @@ pub struct Board {
     pub out: [bool; ARMIES],
     pub fog: bool,
     pub sight: Vec<u8>,
+    pub explored: Vec<u8>,
 }
 
 #[derive(Default)]

@@ -66,6 +66,7 @@ const KICK: u8 = 7;
 pub const BULLET: i32 = 13 * ONE;
 pub const FALLEN: u8 = 15;
 pub const MOUNTED: u16 = 1 << 15;
+const SUNK: i32 = 20 * ONE;
 const WAYPOINTS: usize = 24;
 const ROOM: i32 = 9 * ONE;
 const APART: i64 = (25 * ONE) as i64;
@@ -191,6 +192,15 @@ pub struct UnitView {
     pub lift: [u16; 2],
 }
 
+impl UnitView {
+    pub fn high(&self) -> [f32; 2] {
+        self.lift.map(|l| match (l & !MOUNTED) as i32 {
+            l if l >= SUNK => l - 0x7fff,
+            l => l,
+        } as f32 / ONE as f32)
+    }
+}
+
 struct Squad {
     field: usize,
     goal: [i32; 2],
@@ -247,6 +257,7 @@ pub struct World {
     kind: Vec<Kind>,
     based: bool,
     waves: bool,
+    coming: [u8; ARMIES],
     share: usize,
     fallen: [VecDeque<(u64, u16)>; ARMIES],
     base: Base,
@@ -324,6 +335,7 @@ impl World {
             kind: vec![Kind::Soldier; count],
             based: false,
             waves: false,
+            coming: [0; ARMIES],
             share: SHARE,
             fallen: Default::default(),
             base: Base::default(),
@@ -1433,6 +1445,16 @@ impl World {
                 kind => kind.figure(i) | self.kick[i] << 4,
             },
         }));
+        if self.waves {
+            for (i, v) in out.iter_mut().enumerate() {
+                if let Some((at, low)) = self.climb(i, self.previous[i]) {
+                    (v.from, v.lift[0]) = (place(at), low);
+                }
+                if let Some((at, low)) = self.climb(i, self.position[i]) {
+                    (v.to, v.lift[1]) = (place(at), low);
+                }
+            }
+        }
     }
 
     pub fn checksum(&self) -> u64 {

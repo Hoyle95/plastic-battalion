@@ -303,6 +303,11 @@ void joint(uint id, uint figure, Unit u, float t, float gait, float kick)
     }
 }
 
+float height(uint lift)
+{
+    return (lift >= 20480 ? float(lift) - 32767.0 : float(lift)) / 1024.0;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void main(uint id : SV_DispatchThreadID)
@@ -343,7 +348,7 @@ void main(uint id : SV_DispatchThreadID)
         swing = sin(stride * 14.0 * PI + float(id)) * 0.08;
     }
     float lean = swing * 0.17 * gait;
-    float3 position = float3(at.x, hop * 0.3 * gait + abs(sin(lean)) * 0.9 + lerp(float(u.lift & 0x7fff), float(u.lift >> 16 & 0x7fff), t) / 1024.0, at.y);
+    float3 position = float3(at.x, hop * 0.3 * gait + abs(sin(lean)) * 0.9 + lerp(height(u.lift & 0x7fff), height(u.lift >> 16 & 0x7fff), t), at.y);
     float4 turn = spin(float3(0, 1, 0), atan2(facing.x, facing.y) + (truck ? 0.0 : cos(stride * 2.0 * PI) * 0.1 * gait));
     if (truck && (u.lift >> 15 & 1) != 0)
     {
