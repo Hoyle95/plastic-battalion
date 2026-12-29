@@ -11,9 +11,13 @@ What changed in each version of Plastic Battalion, newest first.
 ### Changed
 
 - **Black smoke covers what you haven't explored.** You can't see anything under it, not even plastic, and the small map doesn't show it either. Send someone and it clears for good. Places you've explored but can't see now lie in deep shadow. Your whole team shares what it sees and what it has explored. Spectators always see everything.
-- **A new battle behind the main menu.** Four armies climb onto all four sides of the table and rush the middle, wave after wave, while the camera slowly circles just above the table with the room behind it.
+- **A new battle behind the main menu.** Four armies fight a war that never ends, each from its own base in a corner of the table. Soldiers come out of barracks, tanks out of garages, trucks fetch plastic and rebuild what falls, while the camera slowly circles just above the table with the room behind it.
 - **Zoom out much further,** far enough to see the whole table.
 - The camera stops at the walls of the room.
+
+### Fixed
+
+- Tanks and other vehicles no longer look torn and black from further away.
 
 ## 0.10.0-pre-alpha (2026-12-25)
 

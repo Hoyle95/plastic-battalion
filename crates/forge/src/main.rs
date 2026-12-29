@@ -125,6 +125,35 @@ const POSTS: [(&str, f32, [usize; 3]); 56] = [
 
 const FLAT: [&str; 7] = ["quarters", "annex_top", "barracks_top", "barracks", "depot", "garage", "bunker"];
 
+const HARD: [&str; 7] = ["tank", "turret", "car", "truck", "fixer", "copter", "car_gun"];
+
+fn harden(name: &str, folder: &str) {
+    let (_, cell, targets) = POSTS.into_iter().find(|p| p.0 == name).unwrap_or_else(|| stop(&format!("forge doesn't know {name}")));
+    let model = solid::Figure::load(&format!("{folder}/{name}.obj")).solid(None, None);
+    let far = distant(&model, cell, targets);
+    order::redo(&format!("assets/meshes/{name}.mesh"), |lods| {
+        lods.truncate(1);
+        lods.extend(far);
+        println!("{name}: {:?}", lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>());
+    });
+}
+
+fn distant(model: &solid::Solid, cell: f32, targets: [usize; 3]) -> Vec<Shape> {
+    let frame = mesher::frame_of(model);
+    std::thread::scope(|s| {
+        let work = [(targets[1], 1.4, 0.015), (targets[2], 2.4, 0.045), (targets[2] / 3, 4.2, 0.1)].map(|(target, coarse, limit)| {
+            s.spawn(move || {
+                let bold = mesher::Bold { model, grow: cell * coarse * 0.45 };
+                let raw = mesher::outside(mesher::surface_nets(&bold, cell * coarse));
+                assert!(mesher::loose(&raw).is_empty(), "a distant model has loose edges");
+                let lod = &mesher::simplify_within(&bold, &raw, &[target], limit)[0];
+                mesher::relight(model, mesher::finish_in(&bold, lod, cell * coarse, 0.9, frame, &|_| None), frame, 0.9)
+            })
+        });
+        work.map(|w| w.join().unwrap()).into()
+    })
+}
+
 fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
     let start = Instant::now();
     let model = solid::Figure::load(&format!("{folder}/{name}.obj")).solid(None, None);
@@ -146,6 +175,10 @@ fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
         lods = lods.into_iter().map(mesher::crisp).collect();
     }
     let (center, extent) = mesher::frame_of(&model);
+    if HARD.contains(&name) {
+        lods.truncate(1);
+        lods.extend(distant(&model, cell, targets));
+    }
     save(&format!("meshes/{name}.mesh"), &order::write(center, extent, &lods));
     if let Some(p) = open.iter().flatten().next() {
         println!("{name} has an open edge at {:.2} {:.2} {:.2}", p.x, p.y, p.z);
@@ -342,7 +375,7 @@ const JOBS: [&str; 12] = ["shaders", "font", "pixels", "sounds", "battle", "hose
 fn main() {
     let wanted: Vec<String> = std::env::args().skip(1).collect();
     let known = |w: &String| JOBS.contains(&w.as_str()) || w == "props";
-    let special = wanted.first().is_some_and(|w| w == "army" || w == "post") || wanted == ["order"];
+    let special = wanted.first().is_some_and(|w| w == "army" || w == "post" || w == "distant") || wanted == ["order"];
     if special && wanted[0] != "order" && !wanted.get(1).is_some_and(|f| Path::new(f).is_dir()) {
         stop(&format!("forge {} needs the folder with the models", wanted[0]));
     }
@@ -378,6 +411,10 @@ fn main() {
                 }
             }
         });
+        return;
+    }
+    if wanted.first().is_some_and(|w| w == "distant") {
+        wanted[2..].iter().for_each(|name| harden(name, &wanted[1]));
         return;
     }
     if wanted == ["order"] {

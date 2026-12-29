@@ -225,6 +225,34 @@ impl Ord for Candidate {
 }
 
 pub fn simplify(m: &dyn Model, raw: &Raw, targets: &[usize]) -> Vec<Raw> {
+    simplify_within(m, raw, targets, f32::MAX)
+}
+
+pub fn outside(raw: Raw) -> Raw {
+    let mut root: Vec<u32> = (0..raw.positions.len() as u32).collect();
+    fn top(root: &mut [u32], mut v: u32) -> u32 {
+        while root[v as usize] != v {
+            root[v as usize] = root[root[v as usize] as usize];
+            v = root[v as usize];
+        }
+        v
+    }
+    for t in &raw.triangles {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2])] {
+            let (a, b) = (top(&mut root, a), top(&mut root, b));
+            root[a as usize] = b;
+        }
+    }
+    let mut room = vec![0f32; root.len()];
+    for t in &raw.triangles {
+        let [a, b, c] = t.map(|v| raw.positions[v as usize]);
+        room[top(&mut root, t[0]) as usize] += a.dot(b.cross(c));
+    }
+    let triangles = raw.triangles.iter().copied().filter(|t| room[top(&mut root, t[0]) as usize] > 0.0).collect();
+    Raw { positions: raw.positions, triangles }
+}
+
+pub fn simplify_within(m: &dyn Model, raw: &Raw, targets: &[usize], limit: f32) -> Vec<Raw> {
     let mut pos = raw.positions.clone();
     let mut tris = raw.triangles.clone();
     let n = pos.len();
@@ -328,6 +356,16 @@ pub fn simplify(m: &dyn Model, raw: &Raw, targets: &[usize]) -> Vec<Raw> {
                 })
             });
             if flips {
+                continue;
+            }
+            let strays = limit < f32::MAX && [(a, b), (b, a)].iter().any(|&(v, w)| {
+                around[v].iter().filter(|&&t| alive[t as usize] && !tris[t as usize].contains(&(w as u32))).any(|&t| {
+                    let p = tris[t as usize].map(|i| if i as usize == v { target } else { pos[i as usize] });
+                    let spots = [target, (p[0] + p[1]) * 0.5, (p[1] + p[2]) * 0.5, (p[2] + p[0]) * 0.5, (p[0] + p[1] + p[2]) * (1.0 / 3.0)];
+                    spots.iter().any(|s| m.distance(*s).abs() > limit)
+                })
+            });
+            if strays {
                 continue;
             }
             pos[a] = target;
@@ -537,6 +575,48 @@ pub fn crisp((vertices, indices): (Vec<Vertex>, Vec<u16>)) -> (Vec<Vertex>, Vec<
     }).collect();
     assert!(out.len() < 65536);
     (out, turned.into_iter().map(|i| i as u16).collect())
+}
+
+const INSET: f32 = 0.4;
+const RISE: f32 = 0.02;
+
+pub fn relight(m: &dyn Model, shape: (Vec<Vertex>, Vec<u16>), (center, extent): (Vec3, f32), reach: f32) -> (Vec<Vertex>, Vec<u16>) {
+    let (mut vertices, indices) = crisp(shape);
+    let at = |v: &Vertex| {
+        let [x, y, z] = v.position.map(|c| c as f32);
+        center + vec3(x, y, z) * (extent / 32767.0)
+    };
+    let mut open: Vec<Vec<(Vec3, Vec3, f32)>> = vec![Vec::new(); vertices.len()];
+    for t in indices.chunks(3) {
+        let p = [0, 1, 2].map(|k| at(&vertices[t[k] as usize]));
+        let cross = (p[1] - p[0]).cross(p[2] - p[0]);
+        if cross.length() > 0.0 {
+            let middle = (p[0] + p[1] + p[2]) * (1.0 / 3.0);
+            (0..3).for_each(|k| open[t[k] as usize].push((p[k].lerp(middle, INSET), cross.normalize(), cross.length())));
+        }
+    }
+    let threads = std::thread::available_parallelism().map_or(4, |v| v.get());
+    let step = vertices.len().div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        for (out, spots) in vertices.chunks_mut(step).zip(open.chunks(step)) {
+            s.spawn(move || {
+                for (v, spots) in out.iter_mut().zip(spots) {
+                    let (mut light, mut total) = (0.0, 0.0);
+                    for &(mut p, n, area) in spots {
+                        for _ in 0..6 {
+                            p += n * (RISE * reach - m.distance(p)).max(0.0);
+                        }
+                        light += occlusion(m, p, n, reach) * area;
+                        total += area;
+                    }
+                    if total > 0.0 {
+                        v.color[3] = (light / total * 255.0) as u8;
+                    }
+                }
+            });
+        }
+    });
+    (vertices, indices)
 }
 
 pub fn bevel_box(half: Vec3, bevel: f32, color: [u8; 3], rough: f32) -> (Vec<Vertex>, Vec<u16>) {

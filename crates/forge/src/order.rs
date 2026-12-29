@@ -74,7 +74,7 @@ fn unpack(b: &[u8]) -> Vertex {
 
 type Shape = (Vec<Vertex>, Vec<u16>);
 
-fn redo(path: &str, change: impl FnOnce(&mut Vec<Shape>)) {
+pub fn redo(path: &str, change: impl FnOnce(&mut Vec<Shape>)) {
     let data = std::fs::read(path).unwrap_or_else(|e| crate::stop(&format!("Can't read {path}: {e}")));
     let old = kit::mesh::read(&data);
     let mut lods = old.lods.iter().map(|l| (l.vertices.chunks(VERTEX_SIZE).map(unpack).collect(), l.indices.chunks(2).map(|i| u16::from_le_bytes([i[0], i[1]])).collect())).collect();
