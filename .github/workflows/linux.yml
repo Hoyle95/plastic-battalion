@@ -21,14 +21,14 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install what SDL needs
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy ninja-build pkg-config libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev libwayland-dev libdecor-0-dev
       - name: Keep SDL
         id: sdl
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: sdl
           key: sdl-${{ env.SDL }}-ubuntu-22.04
@@ -60,7 +60,7 @@ jobs:
           grep -q "plastic-battalion/libSDL3" linked.txt
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           tar czf "plastic-battalion-$version-linux.tar.gz" plastic-battalion
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: plastic-battalion-*-linux.tar.gz
