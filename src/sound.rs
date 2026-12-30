@@ -461,10 +461,10 @@ impl Sound {
         let mut goal = [[0.0f32; 2]; LOOPS];
         for h in battle.board.hoses.iter().filter(|_| moving) {
             let (n, gain) = match h.flow {
-                Some(Flow::Pile(_)) => (0, 0.55),
-                Some(Flow::Fill(_)) => (0, 0.4),
-                Some(Flow::Build(_) | Flow::Empty(_)) => (1, 0.6),
-                Some(Flow::Burn(_)) => (2, 0.6),
+                Some(Flow::Pile(_)) => (0, 0.2),
+                Some(Flow::Fill(_)) => (0, 0.15),
+                Some(Flow::Build(_) | Flow::Empty(_)) => (1, 0.21),
+                Some(Flow::Burn(_)) => (2, 0.2),
                 None => continue,
             };
             let [x, z] = battle.place(h.unit as usize);
@@ -472,7 +472,7 @@ impl Sound {
             for side in 0..2 {
                 goal[n][side] = goal[n][side].hypot(sides[side] * gain * near);
                 if matches!(h.flow, Some(Flow::Pile(n)) if !battle.board.piles[n as usize].scrap) {
-                    goal[2][side] = goal[2][side].hypot(sides[side] * 0.4 * near);
+                    goal[2][side] = goal[2][side].hypot(sides[side] * 0.14 * near);
                 }
             }
         }

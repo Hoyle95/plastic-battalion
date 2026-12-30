@@ -182,6 +182,7 @@ float4 unorm8(uint v)
 static const uint TABLE = 1;
 static const uint PROP = 2;
 static const uint SOLDIER = 3;
+static const uint GEAR = 4;
 
 static const uint POSED = 32;
 static const uint BONES = 10;
@@ -338,6 +339,87 @@ Bent bent(uint index, Instance a, Vertex v)
     return o;
 }
 
+static const uint ROLLS = 512;
+static const uint TURNS = 128;
+static const uint LINKS = 144;
+static const float ARC = 1.727876;
+static const float SLOPE = 0.534135;
+static const float FLOOR = 4.1;
+static const float RISE = 0.558032;
+static const float ROOF = 4.985;
+static const float BELT = 2.0 * ARC + SLOPE + FLOOR + RISE + ROOF;
+static const float PITCH = BELT / 56.0;
+
+uint moving(Instance i, Vertex v)
+{
+    uint tag = v.words[4] >> 24;
+    return FAMILY == GEAR && (i.kind & ROLLS) != 0 && tag >= TURNS && tag < 255 ? tag : 0;
+}
+
+float2 belt(float s)
+{
+    s -= floor(s / BELT) * BELT;
+    if (s < ARC)
+        return float2(2.42 + 0.55 * sin(s / 0.55), 0.98 + 0.55 * cos(s / 0.55));
+    s -= ARC;
+    if (s < SLOPE)
+        return lerp(float2(2.42, 0.43), float2(2.0, 0.1), s / SLOPE);
+    s -= SLOPE;
+    if (s < FLOOR)
+        return float2(2.0 - s, 0.075 + 0.025 * saturate((abs(s - 2.05) - 1.55) * 2.0));
+    s -= FLOOR;
+    if (s < RISE)
+        return lerp(float2(-2.1, 0.1), float2(-2.55, 0.43), s / RISE);
+    s -= RISE;
+    if (s < ARC)
+        return float2(-2.55 - 0.55 * sin(s / 0.55), 0.98 - 0.55 * cos(s / 0.55));
+    float along = (s - ARC) / ROOF;
+    float sag = sin(along * PI);
+    return float2(-2.55 + 4.97 * along, 1.53 - 0.07 * sag * sag - 0.03 * abs(sin(along * PI * 3.0)));
+}
+
+float3 axle(uint make, uint which)
+{
+    float n = float(which);
+    if (make == 0)
+        return float3(0.62, which == 0 ? 1.85 : which == 1 ? -0.75 : -2.05, 0.62);
+    if (make == 2)
+        return float3(0.84, which == 0 ? -1.75 : 1.72, 0.84);
+    if (make == 3)
+        return float3(0.66, which == 0 ? 1.95 : which == 1 ? -1.05 : -2.2, 0.66);
+    if (which < 2)
+        return float3(0.98, which == 0 ? 2.42 : -2.55, 0.55);
+    return which < 8 ? float3(0.52, -1.93 + (n - 2.0) * 0.77, 0.445) : float3(1.3, -1.3 + (n - 8.0) * 1.25, 0.2);
+}
+
+float3 roll(uint index, uint tag, float side, float3 p, bool way)
+{
+    uint own = (index - push.globals.prop_count) * BONES;
+    Bone state = push.globals.bones[own];
+    precise float gone = side > 0.0 ? state.turn.x : state.turn.y;
+    if (tag < LINKS)
+    {
+        float3 hub = axle(uint(state.size), tag - TURNS);
+        precise float2 q = way ? p.yz : p.yz - hub.xy;
+        precise float turn = gone / hub.z;
+        precise float s = sin(turn);
+        precise float c = cos(turn);
+        precise float2 o = float2(q.x * c - q.y * s, q.x * s + q.y * c);
+        return float3(p.x, way ? o : o + hub.xy);
+    }
+    precise float home = float(tag - LINKS) * PITCH;
+    precise float now = home + gone;
+    precise float2 a = normalize(belt(home + PITCH) - belt(home - PITCH));
+    precise float2 b = normalize(belt(now + PITCH) - belt(now - PITCH));
+    precise float2 r = way ? p.zy : p.zy - belt(home);
+    precise float along = dot(r, a);
+    precise float out_by = r.y * a.x - r.x * a.y;
+    precise float2 o = b * along + float2(-b.y, b.x) * out_by;
+    if (!way)
+        o += belt(now);
+    return float3(p.x, o.y, o.x);
+}
+
 float3 stand(uint index, Instance i, Vertex v)
 {
     if (piped(i))
@@ -345,6 +427,9 @@ float3 stand(uint index, Instance i, Vertex v)
     precise float3 local = vertex_local(v);
     if (posed(i))
         local = pull(index, v, local, false);
+    uint tag = moving(i, v);
+    if (tag != 0)
+        local = roll(index, tag, local.x, local, false);
     precise float3 world = place(i, local);
     return world;
 }

@@ -243,6 +243,59 @@ struct State {
     passes: VecDeque<(u64, Ipv4Addr)>,
 }
 
+#[cfg(windows)]
+mod wait {
+    use std::{net::UdpSocket, os::windows::io::AsRawSocket};
+
+    #[repr(C)]
+    struct Watch {
+        socket: usize,
+        wanted: i16,
+        found: i16,
+    }
+
+    #[link(name = "ws2_32")]
+    unsafe extern "system" {
+        fn WSAPoll(list: *mut Watch, count: u32, wait: i32) -> i32;
+    }
+
+    pub fn arrival(socket: &UdpSocket, wait: i32) {
+        let mut watch = Watch { socket: socket.as_raw_socket() as usize, wanted: 0x100, found: 0 };
+        unsafe { WSAPoll(&mut watch, 1, wait) };
+    }
+}
+
+#[cfg(unix)]
+mod wait {
+    use std::{ffi::c_ulong, net::UdpSocket, os::fd::AsRawFd};
+
+    #[repr(C)]
+    struct Watch {
+        socket: i32,
+        wanted: i16,
+        found: i16,
+    }
+
+    unsafe extern "C" {
+        fn poll(list: *mut Watch, count: c_ulong, wait: i32) -> i32;
+    }
+
+    pub fn arrival(socket: &UdpSocket, wait: i32) {
+        let mut watch = Watch { socket: socket.as_raw_fd(), wanted: 1, found: 0 };
+        unsafe { poll(&mut watch, 1, wait) };
+    }
+}
+
+fn listen(socket: &UdpSocket, data: &mut [u8], wait: Duration) -> std::io::Result<(usize, SocketAddr)> {
+    match socket.recv_from(data) {
+        Err(e) if e.kind() == ErrorKind::WouldBlock => {
+            wait::arrival(socket, wait.as_millis() as i32);
+            socket.recv_from(data)
+        }
+        done => done,
+    }
+}
+
 struct Hub {
     socket: UdpSocket,
     state: Mutex<State>,
@@ -250,8 +303,7 @@ struct Hub {
 
 impl Hub {
     fn start(socket: UdpSocket, state: State) -> std::io::Result<Arc<Hub>> {
-        socket.set_nonblocking(false)?;
-        socket.set_read_timeout(Some(Duration::from_millis(5)))?;
+        socket.set_nonblocking(true)?;
         let hub = Arc::new(Hub { socket, state: Mutex::new(state) });
         let own = hub.clone();
         crate::log::side("network", move || own.run());
@@ -266,7 +318,7 @@ impl Hub {
         let mut data = vec![0; 1 << 16];
         let mut ticked = Instant::now();
         loop {
-            match self.socket.recv_from(&mut data) {
+            match listen(&self.socket, &mut data, Duration::from_millis(5)) {
                 Ok((size, SocketAddr::V4(from))) => self.state().hear(&self.socket, from, &data[..size]),
                 Err(e) if !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::ConnectionReset | ErrorKind::Interrupted) => std::thread::sleep(Duration::from_millis(5)),
                 _ => {}
@@ -638,11 +690,11 @@ pub fn newest(server: &str) -> Receiver<Option<String>> {
 fn ask_newest(address: &str) -> Option<Option<String>> {
     let (server, key) = find_server(address)?;
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    socket.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    socket.set_nonblocking(true).ok()?;
     let (mut desk, mut data) = (Desk::new(key), [0; 256]);
     for _ in 0..5 {
         socket.send_to(&desk.ask(&Ask::Newest), server).ok()?;
-        match socket.recv_from(&mut data) {
+        match listen(&socket, &mut data, Duration::from_secs(2)) {
             Ok((size, from)) if from == SocketAddr::V4(server) => match desk.hear(&data[..size]) {
                 Some(Tell::Newest(version)) => return Some(Some(version)),
                 Some(Tell::Outdated) => return Some(None),
@@ -965,7 +1017,7 @@ impl Visit {
     }
 
     fn hear(&self, data: &mut [u8]) -> Option<(usize, SocketAddrV4)> {
-        match self.socket.recv_from(data) {
+        match listen(&self.socket, data, Duration::from_millis(20)) {
             Ok((size, SocketAddr::V4(from))) => Some((size, from)),
             _ => None,
         }
@@ -1086,7 +1138,7 @@ fn typed_address(text: &str) -> Option<SocketAddrV4> {
 pub fn enter(call: &Call, version: &str, name: &str) -> Joined {
     let to = call.to.trim();
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|_| LOST)?;
-    socket.set_read_timeout(Some(Duration::from_millis(20))).map_err(|_| LOST)?;
+    socket.set_nonblocking(true).map_err(|_| LOST)?;
     let mut visit = Visit { socket, server: None, desk: None, knock: None, to: Vec::new(), pass: None, door: None };
     match typed_address(to).filter(|_| !call.far) {
         Some(at) => visit.to.push(at),
@@ -1150,7 +1202,7 @@ pub mod tests {
 
     pub fn middle() -> Middle {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        socket.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        socket.set_nonblocking(true).unwrap();
         let (stop, wall) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let key = Key::fresh();
         let at = format!("{} {}", socket.local_addr().unwrap(), seal::hex(&key.public));
@@ -1160,7 +1212,7 @@ pub mod tests {
             server.newest = "1.0".into();
             let (mut data, mut out) = ([0; 2048], Vec::new());
             while !end.load(Ordering::Relaxed) {
-                let Ok((size, SocketAddr::V4(from))) = socket.recv_from(&mut data) else { continue };
+                let Ok((size, SocketAddr::V4(from))) = listen(&socket, &mut data, Duration::from_millis(20)) else { continue };
                 server.limits.direct = !behind.load(Ordering::Relaxed);
                 server.hear(Instant::now(), from, &data[..size], &mut out);
                 for (to, message) in out.drain(..) {

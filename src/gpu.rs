@@ -211,7 +211,8 @@ impl Gpu {
             arena.buffers.push(raw);
             let need = self.device.get_buffer_memory_requirements(raw);
             let visible = M::HOST_VISIBLE | M::HOST_COHERENT;
-            let kinds = if host { [visible | M::DEVICE_LOCAL, visible] } else { [M::DEVICE_LOCAL, M::empty()] };
+            let read = usage == vk::BufferUsageFlags::TRANSFER_DST;
+            let kinds = if host { [visible | if read { M::HOST_CACHED } else { M::DEVICE_LOCAL }, visible] } else { [M::DEVICE_LOCAL, M::empty()] };
             let kind = self.memory_kind(need.memory_type_bits, &kinds)?;
             let (memory, offset, mapped) = arena.take(self, need, kind, host)?;
             self.device.bind_buffer_memory(raw, memory, offset).map_err(vk_error)?;

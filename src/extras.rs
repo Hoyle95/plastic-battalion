@@ -22,6 +22,7 @@ const ACTIONS: [&str; 34] = [
     "headquarters 2", "headquarters 3", "barracks 2", "tower 2", "tower 3", "cancel", "melt down", "leave",
     "collect", "build",
 ];
+pub const ONLY: &str = "army:only ";
 pub const TIMES: usize = 120;
 pub const SIZE: usize = 500;
 
@@ -38,6 +39,15 @@ pub fn icon(values: &mut Values, list: &str, row: usize, name: &str) {
 pub fn face(values: &mut Values, list: &str, row: usize, name: &str) {
     let n = ACTIONS.iter().position(|n| n.eq_ignore_ascii_case(name)).unwrap_or(ACTIONS.len());
     values.put(list, row, "face", format_args!("{n}"));
+}
+
+pub fn kind(battle: &Battle, i: usize) -> Option<usize> {
+    let u = &battle.units[i];
+    KINDS.iter().position(|k| u.figure != FALLEN && k.figure(i) == u.figure & 15)
+}
+
+pub fn label(kind: usize) -> &'static str {
+    KINDS[kind].name()
 }
 
 fn mine(name: &str) -> bool {
@@ -108,17 +118,27 @@ impl Screen {
         let values = &mut self.ui.values;
         let side = battle.side;
         if chosen {
-            let mut counts = [0usize; KINDS.len()];
-            for (i, u) in battle.units.iter().enumerate().filter(|(i, u)| u.figure != FALLEN && battle.chosen(*i as u16)) {
-                if let Some(n) = KINDS.iter().position(|k| k.figure(i) == u.figure & 15) {
-                    counts[n] += 1;
+            let mut counts = [(0usize, 0usize); KINDS.len()];
+            for u in battle.picked() {
+                if let Some(n) = kind(battle, u as usize) {
+                    counts[n].0 += 1;
+                    counts[n].1 += battle.vigor(u as usize) as usize;
                 }
             }
-            values.rows("chosen", counts.iter().filter(|c| **c > 0).count());
-            for (row, (kind, count)) in KINDS.iter().zip(counts).filter(|k| k.1 > 0).enumerate() {
-                values.put("chosen", row, "name", format_args!("{}", kind.name()));
+            let kinds = counts.iter().filter(|c| c.0 > 0).count();
+            values.rows("chosen", kinds);
+            values.set("chosen.size", format_args!("{}", if kinds > 8 { "small-ones" } else { "" }));
+            for (row, (n, (count, health))) in counts.into_iter().enumerate().filter(|k| k.1.0 > 0).enumerate() {
+                let part = (health * 100).div_ceil(count * 255);
+                let across = if kinds > 8 { 7 } else { 4 };
+                values.put("chosen", row, "name", format_args!("{}", label(n)));
                 values.put("chosen", row, "count", format_args!("{count}"));
-                icon(values, "chosen", row, kind.name());
+                values.put("chosen", row, "health", format_args!("{part}"));
+                values.put("chosen", row, "state", format_args!("{}", if part > 35 { "" } else { "low" }));
+                values.put("chosen", row, "action", format_args!("{ONLY}{n}"));
+                values.put("chosen", row, "spot", format_args!("{}{} r{}", if kinds > 8 { "s" } else { "c" }, row % across, row / across));
+                icon(values, "chosen", row, label(n));
+                face(values, "chosen", row, label(n));
             }
         }
         let real = |v: i32| v as f32 / ONE as f32;

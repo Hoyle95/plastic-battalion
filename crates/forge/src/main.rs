@@ -76,7 +76,7 @@ const POSTS: [(&str, f32, [usize; 3]); 56] = [
     ("mount_mortar", 0.018, [9000, 3000, 900]),
     ("mount_mast", 0.018, [9000, 3000, 900]),
     ("mount_aid", 0.018, [9000, 3000, 900]),
-    ("tank", 0.024, [34000, 9000, 2600]),
+    ("tank", 0.024, [50000, 9000, 2600]),
     ("turret", 0.022, [16000, 4500, 1300]),
     ("track", 0.024, [9000, 2400, 700]),
     ("truck", 0.022, [34000, 9000, 2600]),
@@ -125,38 +125,117 @@ const POSTS: [(&str, f32, [usize; 3]); 56] = [
 
 const FLAT: [&str; 7] = ["quarters", "annex_top", "barracks_top", "barracks", "depot", "garage", "bunker"];
 
-const HARD: [&str; 7] = ["tank", "turret", "car", "truck", "fixer", "copter", "car_gun"];
+const HARD: [(&str, usize, f32); 20] = [
+    ("tank", 3, 4.2),
+    ("turret", 1, 4.2),
+    ("car", 3, 4.2),
+    ("truck", 3, 4.2),
+    ("fixer", 3, 4.2),
+    ("copter", 1, 4.2),
+    ("car_gun", 1, 4.2),
+    ("barracks", 1, 4.2),
+    ("depot", 2, 4.2),
+    ("garage", 2, 4.2),
+    ("annex", 2, 4.2),
+    ("quarters", 3, 4.2),
+    ("tower", 3, 4.2),
+    ("tower_roof", 3, 4.2),
+    ("tower_gun", 3, 2.4),
+    ("bunker", 4, 4.2),
+    ("flak", 4, 4.2),
+    ("flak_gun", 4, 4.2),
+    ("barracks_top", 4, 4.2),
+    ("annex_top", 4, 4.2),
+];
 
 fn harden(name: &str, folder: &str) {
     let (_, cell, targets) = POSTS.into_iter().find(|p| p.0 == name).unwrap_or_else(|| stop(&format!("forge doesn't know {name}")));
-    let model = solid::Figure::load(&format!("{folder}/{name}.obj")).solid(None, None);
-    let far = distant(&model, cell, targets);
-    order::redo(&format!("assets/meshes/{name}.mesh"), |lods| {
-        lods.truncate(1);
-        lods.extend(far);
+    let figure = solid::Figure::load(&format!("{folder}/{name}.obj"));
+    let model = figure.solid(None, None);
+    let path = format!("assets/meshes/{name}.mesh");
+    let (center, extent) = mesher::frame_of(&model);
+    let old = std::fs::read(&path).unwrap_or_else(|e| stop(&format!("Can't read {path}: {e}")));
+    let old = kit::mesh::read(&old);
+    if (center - old.center).length() > 0.001 || (extent - old.extent).abs() > 0.001 {
+        stop(&format!("{name} has changed size, so all of it must be made again: use post"));
+    }
+    let Some(hard) = HARD.iter().find(|h| h.0 == name) else { stop(&format!("{name} isn't in the list of models that need this")) };
+    order::redo(&path, |lods| {
+        distant(&model, cell, targets, hard, lods);
+        if figure.groups().len() > 1 {
+            rolling(&figure, cell, targets, lods);
+        }
         println!("{name}: {:?}", lods.iter().map(|l| l.1.len() / 3).collect::<Vec<_>>());
     });
 }
 
-fn distant(model: &solid::Solid, cell: f32, targets: [usize; 3]) -> Vec<Shape> {
+fn distant(model: &solid::Solid, cell: f32, targets: [usize; 3], &(_, first, last): &(&str, usize, f32), lods: &mut [Shape]) {
     let frame = mesher::frame_of(model);
     std::thread::scope(|s| {
-        let work = [(targets[1], 1.4, 0.015), (targets[2], 2.4, 0.045), (targets[2] / 3, 4.2, 0.1)].map(|(target, coarse, limit)| {
+        let plans = [(targets[1], 1.4, 0.015), (targets[2], 2.4, 0.045), (targets[2] / 3, last, 0.1)];
+        for (level, (lod, (target, coarse, limit))) in lods.iter_mut().skip(1).zip(plans).enumerate() {
             s.spawn(move || {
+                if level + 1 < first {
+                    *lod = mesher::relight(model, std::mem::take(lod), frame, 0.9);
+                    return;
+                }
                 let bold = mesher::Bold { model, grow: cell * coarse * 0.45 };
                 let raw = mesher::outside(mesher::surface_nets(&bold, cell * coarse));
                 assert!(mesher::loose(&raw).is_empty(), "a distant model has loose edges");
-                let lod = &mesher::simplify_within(&bold, &raw, &[target], limit)[0];
-                mesher::relight(model, mesher::finish_in(&bold, lod, cell * coarse, 0.9, frame, &|_| None), frame, 0.9)
+                let new = &mesher::simplify_within(&bold, &raw, &[target], limit)[0];
+                *lod = mesher::relight(model, mesher::finish_in(&bold, new, cell * coarse, 0.9, frame, &|_| None), frame, 0.9);
+            });
+        }
+    });
+}
+
+const TURNS: u8 = 128;
+
+fn rolling(figure: &solid::Figure, cell: f32, targets: [usize; 3], lods: &mut [Shape]) {
+    let whole = figure.solid(None, None);
+    let frame = mesher::frame_of(&whole);
+    let solids: Vec<_> = figure.groups().into_iter().map(|g| (g == "body", figure.solid(Some(&g), None))).collect();
+    let raws: Vec<_> = solids.iter().map(|(_, s)| mesher::surface_nets(s, cell)).collect();
+    let weights: Vec<usize> = solids.iter().zip(&raws).map(|((body, _), r)| r.triangles.len() * if *body { 2 } else { 3 }).collect();
+    let total: usize = weights.iter().sum();
+    let parts: Vec<Vec<Shape>> = std::thread::scope(|s| {
+        let jobs: Vec<_> = solids.iter().zip(&raws).zip(&weights).map(|(((body, solid), raw), weight)| {
+            let whole = &whole;
+            s.spawn(move || {
+                let share = targets.map(|t| t * weight / total);
+                let light: &dyn mesher::Model = if *body { whole } else { solid };
+                let mut near = mesher::finish_in(solid, &mesher::simplify(solid, raw, &share[..1])[0], cell * 0.35, 0.9, frame, &|_| None);
+                if *body {
+                    mesher::shade(light, &mut near.0, frame, 0.9);
+                }
+                let mut out = vec![near];
+                for (target, coarse, limit) in [(share[1], 1.4, 0.015), (share[2], 2.4, 0.045)] {
+                    let bold = mesher::Bold { model: solid, grow: cell * coarse * 0.45 };
+                    let raw = mesher::outside(mesher::surface_nets(&bold, cell * coarse));
+                    let new = &mesher::simplify_within(&bold, &raw, &[target], limit)[0];
+                    out.push(mesher::relight(light, mesher::finish_in(&bold, new, cell * coarse, 0.9, frame, &|_| None), frame, 0.9));
+                }
+                if !*body {
+                    for v in out.iter_mut().flat_map(|l| &mut l.0) {
+                        let [x, y, z] = v.position.map(|c| c as f32);
+                        v.surface[3] = TURNS + solid.tag(frame.0 + vec3(x, y, z) * (frame.1 / 32767.0));
+                    }
+                }
+                out
             })
-        });
-        work.map(|w| w.join().unwrap()).into()
-    })
+        }).collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    for (level, lod) in lods.iter_mut().take(3).enumerate() {
+        *lod = Shape::default();
+        parts.iter().for_each(|p| join(lod, p[level].clone()));
+    }
 }
 
 fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
     let start = Instant::now();
-    let model = solid::Figure::load(&format!("{folder}/{name}.obj")).solid(None, None);
+    let figure = solid::Figure::load(&format!("{folder}/{name}.obj"));
+    let model = figure.solid(None, None);
     let raw = mesher::surface_nets(&model, cell);
     let mut open = vec![mesher::loose(&raw)];
     let mut lods: Vec<_> = mesher::simplify(&model, &raw, &targets[..2]).iter().map(|l| mesher::finish(&model, l, cell * 0.35, 0.9)).collect();
@@ -175,9 +254,11 @@ fn cast(name: &str, folder: &str, cell: f32, targets: [usize; 3]) {
         lods = lods.into_iter().map(mesher::crisp).collect();
     }
     let (center, extent) = mesher::frame_of(&model);
-    if HARD.contains(&name) {
-        lods.truncate(1);
-        lods.extend(distant(&model, cell, targets));
+    if let Some(hard) = HARD.iter().find(|h| h.0 == name) {
+        distant(&model, cell, targets, hard, &mut lods);
+        if figure.groups().len() > 1 {
+            rolling(&figure, cell, targets, &mut lods);
+        }
     }
     save(&format!("meshes/{name}.mesh"), &order::write(center, extent, &lods));
     if let Some(p) = open.iter().flatten().next() {

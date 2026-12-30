@@ -41,9 +41,11 @@ Everything has something that beats it. This is for equal plastic on each side, 
 | Helicopter | Flies over everything. Tanks, mortars, snipers, grenadiers | Machine gunners, bazookas, anti-air guns | Garage, headquarters 3 |
 | Wind-up bomb | Walks up to a building and goes off | Everything | Garage, headquarters 3 |
 
-The buttons show what each thing costs and how long it takes, cheapest first. Building times are for one truck: more trucks are quicker.
+The screen keeps **Buildings**, **Train units** and **Orders** in separate boxes. The buttons show what each thing costs and how long it takes, cheapest first. A red price means you need more plastic. Building times are for one truck: more trucks are quicker.
 
 **Your soldiers think for themselves a little.** If somebody out of reach shoots them, idle ones go after them and then come back. Mortars, snipers, medics and radio men step back from enemies who get too close. An order from you always comes first.
+
+When you have units selected, there is a tile for each kind, with how many and their health. Point at a tile to see a health bar for each one, worst first. Click it to keep only that kind, or Shift+click to leave that kind out.
 
 Choose units or a building to see how far they can shoot (orange ring) and see (dashed blue ring).
 

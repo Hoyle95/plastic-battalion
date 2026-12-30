@@ -1037,6 +1037,7 @@ fn run(only: only::Only) -> Result<(), String> {
         }
         screen.lists(&battle, &command);
         let (w, h) = (size.0 as f32, size.1 as f32);
+        screen.gather(&battle, pointer.map(|p: [f32; 2]| [p[0] * w, p[1] * h]));
         let scale = (h / 1080.0).min(w / 1700.0).max(0.8f32.min(h / 850.0).max(0.4));
         let lines = if let Lobby::Open(link) = &lobby { link.heard } else { 0 };
         if lines != std::mem::replace(&mut read, lines) && lines > 0 {
@@ -1060,6 +1061,7 @@ fn run(only: only::Only) -> Result<(), String> {
                 screen.bars(size, &battle, &command, &camera);
                 if !covered {
                     screen.map(&battle, &camera);
+                    screen.squad();
                 }
             }
             if let Some((low, high)) = command.area(w / h) {

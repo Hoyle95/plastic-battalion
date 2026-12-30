@@ -214,7 +214,14 @@ impl Command {
                         input.press = None;
                     }
                 }
-                Press::Panel => input.press = None,
+                Press::Panel => {
+                    if let Some(kind) = screen.kind([at[0] * size.0 as f32, at[1] * size.1 as f32]) {
+                        let same = |u: &u16| crate::extras::kind(battle, *u as usize) == Some(kind);
+                        let kept: Vec<u16> = battle.picked().into_iter().filter(|u| same(u) != input.shift).collect();
+                        battle.choose(&kept, false);
+                    }
+                    input.press = None;
+                }
                 Press::Map(at) => {
                     camera.look(at);
                     self.mapping = true;
@@ -489,7 +496,7 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::Start;
+    use sim::{Kind, Start};
     use crate::battle::Setup;
     use crate::scene::Scene;
 
@@ -537,6 +544,35 @@ mod tests {
         battle.skip(3);
         let rally = battle.board.sites[own[0] as usize].rally;
         assert!(rally.is_some() && picked.iter().all(|&n| battle.board.sites[n as usize].rally == rally));
+    }
+
+    #[test]
+    fn a_tile_chooses_one_kind_of_unit() {
+        let scene = Scene::corners();
+        let mut battle = Battle::new(Setup { start: Start { soldiers: 3, trucks: 2, ..Start::default() }, ..Setup::new(0, sim::Rules { roam: [false; 2], fight: true }) }, &scene, 0, None);
+        battle.skip(1);
+        let all: Vec<u16> = (0..battle.units.len()).filter(|&i| battle.units[i].army & 127 == battle.side).map(|i| i as u16).collect();
+        let (mut screen, mut camera, mut command) = (Screen::new().unwrap(), Camera::new(crate::camera::START), Command::default());
+        for (shift, trucks) in [(false, 2), (true, 0)] {
+            battle.choose(&all, false);
+            let keys = crate::keys::Keys::usual();
+            screen.ui.values.flag("playing", true);
+            crate::panel::show(&mut screen.ui.values, &battle, &command, &keys, [0; 2]);
+            screen.lists(&battle, &command);
+            screen.ui.update([1280.0, 720.0], 0.8, None, false);
+            let [x, _, wide, _] = screen.ui.place("deck").unwrap();
+            assert!(x + wide < 1280.0, "{wide}");
+            let truck = (0..1280 * 720 / 16).map(|n| [(n % 320 * 4) as f32, (n / 320 * 4) as f32]).find(|at| screen.kind(*at).is_some_and(|k| crate::extras::label(k) == Kind::Truck.name())).unwrap();
+            screen.gather(&battle, Some(truck));
+            screen.ui.update([1280.0, 720.0], 0.8, Some(truck), false);
+            assert_eq!(screen.ui.values.list("squad.lines").unwrap().1, 1);
+            assert!(screen.ui.place("grid").is_some());
+            let mut input = Input { press: Some(([truck[0] / 1280.0, truck[1] / 720.0], 1)), shift, ..Default::default() };
+            command.update(&mut input, &mut screen, &mut camera, (1280, 720), &mut battle, &scene.obstacles, 0.02);
+            let left = battle.picked();
+            assert_eq!(left.iter().filter(|&&u| battle.truck(u as usize)).count(), trucks);
+            assert_eq!(left.len(), if shift { all.len() - 2 } else { 2 });
+        }
     }
 
     #[test]

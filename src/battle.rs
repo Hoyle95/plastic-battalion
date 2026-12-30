@@ -422,6 +422,10 @@ impl Battle {
         self.vigor.get(i).is_some_and(|v| *v < 255) && self.units[i].figure != FALLEN
     }
 
+    pub fn vigor(&self, i: usize) -> u8 {
+        self.vigor.get(i).copied().unwrap_or(255)
+    }
+
     pub fn posted(&self, i: usize) -> bool {
         self.board.sites.iter().any(|s| s.guard == Some(i as u16) || s.crew.contains(&(i as u16)))
     }

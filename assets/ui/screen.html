@@ -37,45 +37,69 @@
 </div>
 
 <div id="bottom" show="playing">
-  <div id="frame" show="match"><map/></div>
-  <div id="work">
+  <div id="squad" class="panel" show="squad">
+    <div class="head"><span class="does">{squad.name}: {squad.count}</span><span class="small">{squad.hurt}</span></div>
+    <div id="grid"><div repeat="squad.lines" class="line"></div></div>
+    <div class="small" show="squad.more">{squad.more}</div>
+  </div>
+  <div id="deck">
     <div id="line">
-    <div id="chosen" class="panel" show="site">
-      <div class="stamp">{site.name}</div>
-      <div class="meter"><div class="health {site.state}" width="{site.part}"></div></div>
-      <span class="small">{site.health} of {site.most}</span>
+      <div id="chosen" class="panel" show="site">
+        <div class="stamp">{site.name}</div>
+        <div class="meter"><div class="health {site.state}" width="{site.part}"></div></div>
+        <span class="small">{site.health} of {site.most}</span>
+      </div>
+      <div id="says" class="panel {message.state}">{message}</div>
     </div>
-    <div id="says" class="panel {message.state}">{message}</div>
-    </div>
-    <div id="builds" show="match">
-      <button repeat="builds" class="crate {state}" action="{action}" enabled="able">
-        <img class="face" src="actions.png" frame="{face}"/>
-        <span class="key" show="key">{key}</span>
-        <div>
-          <div class="stamp">{name}</div>
-          <div class="small">{detail}</div>
+    <div id="parts">
+      <div id="frame" show="match"><map/></div>
+      <div id="builds" class="part-box" show="building">
+        <div class="head stamp">Buildings</div>
+        <div class="tiles four">
+        <button repeat="builds" class="tile {spot} {state}" action="{action}" enabled="able">
+          <img class="face" src="actions.png" frame="{face}"/>
+          <span class="key" show="key">{key}</span>
+          <div class="called">{name}</div>
+          <div class="cost" show="price"><b class="{poor}">{price} plastic</b> {time}</div>
+          <div class="cost" show="note">{note}</div>
+        </button>
         </div>
-      </button>
-    </div>
-    <div id="commands" show="match">
-      <button repeat="commands" class="crate {state}" action="{action}" enabled="able">
-        <img class="face" src="actions.png" frame="{face}"/>
-        <span class="key" show="key">{key}</span>
-        <div>
-          <div class="stamp">{name}</div>
-          <div class="small">{detail}</div>
+      </div>
+      <div id="trains" class="part-box" show="training">
+        <div class="head stamp">Train units</div>
+        <div class="tiles four">
+        <button repeat="trains" class="tile {spot} {state}" action="{action}" enabled="able">
+          <img class="face" src="actions.png" frame="{face}"/>
+          <span class="key" show="key">{key}</span>
+          <div class="called">{name}</div>
+          <div class="cost" show="price"><b class="{poor}">{price} plastic</b> {time}</div>
+          <div class="cost" show="note">{note}</div>
+        </button>
         </div>
-      </button>
-    </div>
-    <div id="manage" show="managed">
-      <button repeat="manage" class="crate {state}" action="{action}" enabled="able">
-        <img class="face" src="actions.png" frame="{face}"/>
-        <span class="key" show="key">{key}</span>
-        <div>
-          <div class="stamp">{name}</div>
-          <div class="small">{detail}</div>
+      </div>
+      <div id="picks" class="part-box" show="gathered">
+        <div class="head stamp">Selected units: {picked}</div>
+        <div class="tiles four {chosen.size}">
+          <button repeat="chosen" class="tile {spot}" action="{action}">
+            <img class="face" src="actions.png" frame="{face}"/>
+            <b class="many stamp">{count}</b>
+            <div class="called">{name}</div>
+            <div class="meter"><div class="health {state}" width="{health}"></div></div>
+          </button>
         </div>
-      </button>
+      </div>
+      <div id="orders" class="part-box" show="ordering">
+        <div class="head stamp">Orders</div>
+        <div class="tiles {orders.wide}">
+        <button repeat="orders" class="tile {spot} {state}" action="{action}" enabled="able">
+          <img class="face" src="actions.png" frame="{face}"/>
+          <span class="key" show="key">{key}</span>
+          <div class="called">{name}</div>
+          <div class="cost" show="price"><b class="{poor}">{price} plastic</b> {time}</div>
+          <div class="cost" show="note">{note}</div>
+        </button>
+        </div>
+      </div>
     </div>
   </div>
 </div>

@@ -40,11 +40,11 @@ impl Dice {
         let near = if homes.is_empty() { [0; 2] } else { homes[self.roll(homes.len())] };
         let (x, z) = (self.place(HALF_X, near[0]), self.place(HALF_Z, near[1]));
         let site = self.number(world.board().sites.len());
-        let act = match self.roll(19) {
+        let act = match self.roll(21) {
             0 => Act::Halt,
             1 => Act::March { x, z },
             2 => Act::Hunt { x, z },
-            3..=5 => Act::Build { make: self.roll(9) as u8, turn: 0, x, z },
+            3..=5 => Act::Build { make: self.roll(9) as u8, turn: self.roll(5) as u8, x, z },
             6..=8 => Act::Train { site, pick: self.roll(9) as u8 },
             9 => Act::Cancel { site },
             10 => Act::Rally { site, x, z },
@@ -55,6 +55,8 @@ impl Dice {
             15 => Act::Burn { target: self.target(world) },
             16 => [Act::Enter { site }, Act::Out { site }][self.roll(2)],
             17 => Act::Call { what: self.roll(3) as u8, x, z },
+            18 => Act::Aid { unit: self.number(world.len()) },
+            19 => Act::Aim { site, target: self.target(world) },
             _ => Act::Strike { target: self.target(world) },
         };
         let act = if self.roll(4000) == 0 { Act::Leave } else { act };

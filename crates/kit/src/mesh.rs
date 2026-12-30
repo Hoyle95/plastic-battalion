@@ -26,6 +26,13 @@ pub fn encode_normal(n: Vec3) -> [i16; 2] {
     [(x * 32767.0).round() as i16, (y * 32767.0).round() as i16]
 }
 
+pub fn decode_normal(n: [i16; 2]) -> Vec3 {
+    let [x, z] = n.map(|v| v as f32 / 32767.0);
+    let y = 1.0 - x.abs() - z.abs();
+    let t = (-y).max(0.0);
+    Vec3 { x: x - t.copysign(x), y, z: z - t.copysign(z) }.normalize()
+}
+
 pub struct Lod<'a> {
     pub vertex_count: u32,
     pub index_count: u32,

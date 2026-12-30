@@ -13,6 +13,7 @@ const AROUND: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 
 
 pub struct Ground {
     state: Vec<u8>,
+    ways: Vec<u8>,
     pub walls: Vec<bool>,
 }
 
@@ -89,7 +90,17 @@ impl Ground {
                 }
             }
         }
-        Ground { state, walls }
+        let shut = |x: i32, z: i32| x < 0 || z < 0 || x >= WIDTH || z >= DEPTH || state[(x + z * WIDTH) as usize] == 2;
+        let ways = (0..WIDTH * DEPTH).map(|at| {
+            let (x, z) = (at % WIDTH, at / WIDTH);
+            let open = |n: &usize| {
+                let (dx, dz) = AROUND[*n];
+                !shut(x + dx, z + dz) && !shut(x + dx, z) && !shut(x, z + dz)
+            };
+            let straight = |n: &usize| !shut(x + AROUND[*n].0, z + AROUND[*n].1);
+            (0..4).filter(straight).chain((4..8).filter(open)).fold(0, |all, n| all | 1 << n)
+        }).collect();
+        Ground { state, ways, walls }
     }
 
     pub fn open(&self, p: [i32; 2]) -> bool {
@@ -122,18 +133,12 @@ impl Field {
             if c > cost[at as usize] {
                 continue;
             }
-            let (x, z) = (at as i32 % WIDTH, at as i32 / WIDTH);
-            for (dx, dz) in AROUND {
-                let (nx, nz) = (x + dx, z + dz);
-                if nx < 0 || nz < 0 || nx >= WIDTH || nz >= DEPTH {
-                    continue;
-                }
-                let next = (nx + nz * WIDTH) as usize;
-                let corner = dx != 0 && dz != 0;
-                if state[next] == 2 || (corner && (state[(nx + z * WIDTH) as usize] == 2 || state[(x + nz * WIDTH) as usize] == 2)) {
-                    continue;
-                }
-                let total = c + if corner { 14 } else { 10 } + state[next] as u32 * 4;
+            let mut ways = ground.ways[at as usize];
+            while ways != 0 {
+                let n = ways.trailing_zeros() as usize;
+                ways &= ways - 1;
+                let next = (at as i32 + AROUND[n].0 + AROUND[n].1 * WIDTH) as usize;
+                let total = c + if n < 4 { 10 } else { 14 } + state[next] as u32 * 4;
                 if total < cost[next] {
                     cost[next] = total;
                     rings[total as usize % RINGS].push(next as u32);

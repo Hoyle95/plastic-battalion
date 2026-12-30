@@ -13,6 +13,9 @@ Varying vertex_main(uint id : SV_VulkanVertexID, uint index : SV_VulkanInstanceI
     o.world = world;
     o.clip = mul(push.globals.view_projection, float4(world, 1.0));
     float3 way = vertex_normal(v);
+    uint tag = moving(i, v);
+    if (tag != 0)
+        way = roll(index, tag, vertex_local(v).x, way, true);
     o.normal = rotate(i.rotation, posed(i) ? normalize(pull(index, v, way, true)) : way);
     o.color = unorm8(v.words[3]);
     o.color.rgb = pow(o.color.rgb, 2.2);

@@ -135,6 +135,7 @@ struct Frame {
     version: u64,
     pieces: Buffer,
     pieces_version: u64,
+    fixtures: usize,
     sparks: Buffer,
     quads: Buffer,
 }
@@ -645,7 +646,8 @@ impl Renderer {
                     counts: gpu.buffer(&mut fixed, (BUCKETS * 20) as u64, vk::BufferUsageFlags::TRANSFER_DST, true)?,
                     version: u64::MAX,
                     pieces: gpu.buffer(&mut fixed, ((FIXTURES + MAX_PIECES) * size_of::<Instance>()) as u64, storage, true)?,
-                    pieces_version: 0,
+                    pieces_version: u64::MAX,
+                    fixtures: FIXTURES,
                     sparks: gpu.buffer(&mut fixed, (MAX_SPARKS * size_of::<Spark>()) as u64, storage, true)?,
                     quads: gpu.buffer(&mut fixed, (MAX_QUADS * size_of::<Quad>()) as u64, storage, true)?,
                 });
@@ -1062,10 +1064,11 @@ impl Renderer {
                 std::ptr::copy_nonoverlapping(effects.pieces.as_ptr(), (frame.pieces.mapped as *mut Instance).add(FIXTURES), effects.pieces.len().min(MAX_PIECES));
                 frame.pieces_version = effects.version;
             }
-            let fixtures = std::slice::from_raw_parts_mut(frame.pieces.mapped as *mut Instance, FIXTURES);
-            for (i, slot) in fixtures.iter_mut().enumerate() {
-                *slot = effects.fixtures.get(i).copied().unwrap_or(std::mem::zeroed());
-            }
+            let fixtures = frame.pieces.mapped as *mut Instance;
+            let used = effects.fixtures.len().min(FIXTURES);
+            std::ptr::copy_nonoverlapping(effects.fixtures.as_ptr(), fixtures, used);
+            std::ptr::write_bytes(fixtures.add(used), 0, frame.fixtures.saturating_sub(used));
+            frame.fixtures = used;
             std::ptr::copy_nonoverlapping(effects.sparks.as_ptr(), frame.sparks.mapped as *mut Spark, effects.sparks.len().min(MAX_SPARKS));
             if frame.timed {
                 let counts = std::slice::from_raw_parts(frame.counts.mapped as *const vk::DrawIndexedIndirectCommand, BUCKETS);

@@ -538,6 +538,21 @@ pub fn finish_in(m: &dyn Model, lod: &Raw, detail: f32, reach: f32, (center, ext
     (vertices, indices)
 }
 
+pub fn shade(m: &dyn Model, vertices: &mut [Vertex], (center, extent): (Vec3, f32), reach: f32) {
+    let step = vertices.len().div_ceil(std::thread::available_parallelism().map_or(4, |v| v.get())).max(1);
+    std::thread::scope(|s| {
+        for part in vertices.chunks_mut(step) {
+            s.spawn(move || {
+                for v in part {
+                    let [x, y, z] = v.position.map(|c| c as f32);
+                    let light = occlusion(m, center + vec3(x, y, z) * (extent / 32767.0), kit::mesh::decode_normal(v.normal), reach);
+                    v.color[3] = (light * 255.0) as u8;
+                }
+            });
+        }
+    });
+}
+
 const CREASE: f32 = 0.64;
 const ALIKE: f32 = 0.99;
 const SMALL: f32 = 0.2;

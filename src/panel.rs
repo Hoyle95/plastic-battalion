@@ -11,7 +11,6 @@ use ui::picture::Store;
 use ui::{Hit, Quad, Ui, Values};
 
 pub const MENU: [(Make, &str); 7] = [(Make::Barracks, "build:barracks"), (Make::Depot, "build:depot"), (Make::Tower, "build:tower"), (Make::Quarters, "build:headquarters"), (Make::Garage, "build:garage"), (Make::Bunker, "build:bunker"), (Make::Flak, "build:flak")];
-const LONG: usize = 5;
 const TRAIN: [&str; 8] = ["train", "train:grenadier", "train:bazooka", "train:gunner", "train:sniper", "train:mortar", "train:radio", "train:medic"];
 const CALLS: [&str; 2] = ["radio:paratroops", "radio:bombs"];
 pub const MAX_QUADS: usize = 8192;
@@ -54,12 +53,13 @@ pub struct Screen {
     pub over: Vec<Quad>,
     pub cost: f32,
     pub asked: Vec<(String, String)>,
+    squad: Vec<u8>,
 }
 
 impl Screen {
     pub fn new() -> Result<Screen, String> {
         let ui = Ui::new(Font::read(include_bytes!("../assets/ui/font.bin")));
-        let mut screen = Screen { ui, under: Vec::with_capacity(256), over: Vec::with_capacity(2048), cost: 0.0, asked: Vec::new() };
+        let mut screen = Screen { ui, under: Vec::with_capacity(256), over: Vec::with_capacity(2048), cost: 0.0, asked: Vec::new(), squad: Vec::new() };
         match screen.wear(None, None, &[]).first() {
             Some(problem) => Err(problem.clone()),
             None => Ok(screen),
@@ -265,10 +265,61 @@ impl Screen {
         }
     }
 
+    pub fn kind(&mut self, at: [f32; 2]) -> Option<usize> {
+        match self.ui.hit(at) {
+            Hit::Action(name) => name.strip_prefix(crate::extras::ONLY)?.parse().ok(),
+            _ => None,
+        }
+    }
+
+    pub fn gather(&mut self, battle: &Battle, pointer: Option<[f32; 2]>) {
+        self.squad.clear();
+        let kind = pointer.and_then(|at| self.kind(at));
+        if let Some(kind) = kind {
+            self.squad.extend(battle.picked().into_iter().filter(|&u| crate::extras::kind(battle, u as usize) == Some(kind)).map(|u| battle.vigor(u as usize)));
+            self.squad.sort_unstable();
+        }
+        let (count, across) = (self.squad.len(), across(self.squad.len()));
+        let hurt = self.squad.iter().filter(|v| **v < 255).count();
+        let values = &mut self.ui.values;
+        values.flag("squad", count > 0);
+        values.set("squad.name", format_args!("{}", kind.map_or("", crate::extras::label)));
+        values.set("squad.count", format_args!("{count}"));
+        values.set("squad.hurt", format_args!("{}", if hurt > 0 { format!("{hurt} hurt") } else { "none hurt".into() }));
+        values.rows("squad.lines", count.div_ceil(across).min(LINES));
+        let more = count.saturating_sub(across * LINES);
+        values.set("squad.more", format_args!("{}", if more > 0 { format!("and {more} more in better health") } else { String::new() }));
+    }
+
+    pub fn squad(&mut self) {
+        let Some([x, y, wide, _]) = self.ui.place("grid").filter(|_| !self.squad.is_empty()) else { return };
+        let s = self.ui.scale();
+        let [dark, good, bad] = ["--shade", "--good", "--bad"].map(|n| self.ui.color(n));
+        let across = across(self.squad.len());
+        let (step, down, gap) = (wide / across as f32, 13.0 * s, (3.0 * s).round());
+        for (n, v) in self.squad.iter().take(across * LINES).enumerate() {
+            let low = [(x + (n % across) as f32 * step).round(), (y + (n / across) as f32 * down).round()];
+            let size = [(step - gap).floor(), (down - gap).floor()];
+            let part = *v as f32 / 255.0;
+            self.over.push(Quad::fill(low, size, 0.0, dark));
+            self.over.push(Quad::fill(low, [(size[0] * part).max(1.0), size[1]], 0.0, if part > 0.35 { good } else { bad }));
+        }
+    }
+
     pub fn drag(&mut self, low: [f32; 2], high: [f32; 2]) {
         let (low, high) = (low.map(f32::round), high.map(f32::round));
         let line = (2.0 * self.ui.scale()).round();
         self.over.push(Quad::frame(low, [high[0] - low[0], high[1] - low[1]], line, self.ui.color("--drag"), self.ui.color("--drag-edge")));
+    }
+}
+
+const LINES: usize = 20;
+
+fn across(count: usize) -> usize {
+    match count {
+        0..=40 => 8,
+        41..=160 => 12,
+        _ => 20,
     }
 }
 
@@ -362,19 +413,24 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
     let undo = site.is_some_and(|s| !s.doomed && (waiting > 0 || s.rising));
     let melts = command.picked_site().is_some_and(|n| board.meltable(n as usize, battle.side));
     let all = site.map_or(if trucks > 0 { 2 } else { 0 } + (fighters > 0) as usize + calls, |_| trains.len() + rises as usize + calls + guard.is_some() as usize + undo as usize + melts as usize);
-    let split = if trains.len() > LONG { trains.len() } else { all };
-    values.rows("commands", split);
-    values.rows("manage", all - split);
-    values.flag("managed", all > split);
+    let others = all - trains.len();
+    values.rows("trains", trains.len());
+    values.rows("orders", others);
+    values.set("orders.wide", format_args!("{}", if others > 4 { "three" } else { "two" }));
+    values.flag("building", battle.based && !battle.watching);
+    values.flag("training", !trains.is_empty());
+    values.flag("ordering", others > 0);
+    values.flag("gathered", site.is_none() && battle.count() > 0);
+    values.set("picked", format_args!("{}", battle.count()));
     let mut count = 0;
     let ring = |n: usize, cost: i32| {
         let wait = radios.iter().min().map_or(0, |w| (*w as usize).div_ceil(sim::TICKS_PER_SECOND as usize));
         let on = command.calling() == Some(n);
         let detail = if on { "click the table".to_string() } else if wait > 0 { format!("ready in {wait}") } else { format!("{cost} plastic") };
-        (detail, wait == 0 && board.plastic[side] >= cost, on)
+        (detail, if on || wait > 0 { 0 } else { cost }, wait == 0 && board.plastic[side] >= cost, on)
     };
-    let mut put = |action: &str, key: &str, name: &str, [picture, face]: [&str; 2], detail: std::fmt::Arguments, able: bool, on: bool| {
-        let (list, row) = if count < split { ("commands", count) } else { ("manage", count - split) };
+    let mut put = |action: &str, key: &str, name: &str, [picture, face]: [&str; 2], detail: std::fmt::Arguments, (price, time): (i32, i32), able: bool, on: bool| {
+        let (list, row, wide) = if count < trains.len() { ("trains", count, 4) } else { ("orders", count - trains.len(), if others > 4 { 3 } else { 2 }) };
         values.put(list, row, "action", format_args!("{action}"));
         values.put(list, row, "key", format_args!("{key}"));
         values.put(list, row, "name", format_args!("{name}"));
@@ -382,8 +438,8 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
         crate::extras::icon(values, list, row, picture);
         crate::extras::face(values, list, row, face);
         values.put(list, row, "able", format_args!("{}", if able { "yes" } else { "" }));
-        let slim = if all > split && count < split { "slim" } else { "" };
-        values.put(list, row, "state", format_args!("{slim}{}", if on { " on" } else { "" }));
+        values.put(list, row, "state", format_args!("{}", if on { "on" } else { "" }));
+        bill(values, list, row, wide, detail, (price, time), board.plastic[side]);
         count += 1;
     };
     let plastic = board.plastic[side];
@@ -394,7 +450,7 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
                 let raw = !line.iter().any(|&n| board.sites[n].level >= kind.level());
                 let open = board.tier[side] >= kind.tier() && !raw;
                 let able = open && plastic >= kind.cost() && least < sim::QUEUE;
-                put(TRAIN[n], keys.first(Deed::Train(n)), kind.name(), [kind.name(); 2], format_args!("{}", Price(open, kind.cost(), kind.tier(), raw, (kind.ticks() + 10) / 20)), able, false);
+                put(TRAIN[n], keys.first(Deed::Train(n)), kind.name(), [kind.name(); 2], format_args!("{}", Price(open, kind.cost(), kind.tier(), raw, (kind.ticks() + 10) / 20)), if open { (kind.cost(), (kind.ticks() + 10) / 20) } else { (0, 0) }, able, false);
             }
             if rises {
                 let able = if site.make == Make::Quarters { stands(if site.level == 1 { Make::Barracks } else { Make::Garage }) } else { site.rises(board.tier[side]) };
@@ -413,43 +469,43 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
                     _ => format_args!("needs HQ 2"),
                 };
                 let name = if site.make == Make::Tower && site.level == 2 && guard.is_some() { perk(site.who)[1] } else { "Upgrade" };
-                put("upgrade", keys.first(Deed::Upgrade), name, ["upgrade", next], detail, able, false);
+                put("upgrade", keys.first(Deed::Upgrade), name, ["upgrade", next], detail, if able { (site.price(), Make::wait(site.price())) } else { (0, 0) }, able, false);
             }
             for (n, (name, cost)) in sim::CALLS.into_iter().enumerate().take(calls) {
-                let (detail, able, on) = ring(n, cost);
-                put(CALLS[n], keys.first(Deed::Call(n)), name, [name; 2], format_args!("{detail}"), able, on);
+                let (detail, bare, able, on) = ring(n, cost);
+                put(CALLS[n], keys.first(Deed::Call(n)), name, [name; 2], format_args!("{detail}"), (bare, 0), able, on);
             }
             if site.crewed() > 0 {
-                put("tower:leave", keys.first(Deed::Out), "Everyone out", ["rifleman", "leave"], format_args!("{} / {} riflemen", site.crewed(), sim::CREW), true, false);
+                put("tower:leave", keys.first(Deed::Out), "Everyone out", ["rifleman", "leave"], format_args!("{} / {} riflemen", site.crewed(), sim::CREW), (0, 0), true, false);
             } else if guard.is_some() {
                 let kind = site.who;
                 let sure = command.sure(battle);
                 let detail = if site.leaving { "climbing down" } else if sure { "press again" } else { kind.name() };
-                put("tower:leave", keys.first(Deed::Out), if sure { "Are you sure?" } else { "Leave tower" }, [kind.name(), "leave"], format_args!("{detail}"), !site.leaving, site.leaving || sure);
+                put("tower:leave", keys.first(Deed::Out), if sure { "Are you sure?" } else { "Leave tower" }, [kind.name(), "leave"], format_args!("{detail}"), (0, 0), !site.leaving, site.leaving || sure);
             }
             if undo {
                 let detail = if waiting > 0 { format_args!("{waiting} waiting") } else { format_args!("stop upgrade") };
-                put("cancel", keys.first(Deed::Undo), "Cancel", ["cancel"; 2], detail, true, false);
+                put("cancel", keys.first(Deed::Undo), "Cancel", ["cancel"; 2], detail, (0, 0), true, false);
             }
             if melts {
                 let on = site.doomed;
                 let detail = if on { "marked".to_string() } else { format!("{} plastic back", picked.iter().map(|&n| &board.sites[n as usize]).filter(|s| !s.doomed).map(|s| s.paid / 2).sum::<i32>()) };
-                put("melt", keys.first(Deed::Melt), "Melt down", ["melt down"; 2], format_args!("{detail}"), true, on);
+                put("melt", keys.first(Deed::Melt), "Melt down", ["melt down"; 2], format_args!("{detail}"), (0, 0), true, on);
             }
         }
         None => {
             if fighters > 0 {
                 let on = command.assault();
-                put("army:attack-move", keys.first(Deed::Assault), "Attack move", ["", "attack move"], format_args!("{}", if on { "right click" } else { "off" }), true, on);
+                put("army:attack-move", keys.first(Deed::Assault), "Attack move", ["", "attack move"], format_args!("{}", if on { "right click" } else { "off" }), (0, 0), true, on);
             }
             for (n, (name, cost)) in sim::CALLS.into_iter().enumerate().take(calls) {
-                let (detail, able, on) = ring(n, cost);
-                put(CALLS[n], keys.first(Deed::Call(n)), name, [name; 2], format_args!("{detail}"), able, on);
+                let (detail, bare, able, on) = ring(n, cost);
+                put(CALLS[n], keys.first(Deed::Call(n)), name, [name; 2], format_args!("{detail}"), (bare, 0), able, on);
             }
             let duty = Command::duty(battle);
             for (what, action, name) in [(Duty::Collect, "truck:collect", "Collect"), (Duty::Build, "truck:build", "Build")].into_iter().filter(|_| trucks > 0) {
                 let on = duty == Some(what);
-                put(action, keys.first(Deed::Duty(what as usize)), name, [name; 2], format_args!("{}", if on { "on" } else { "off" }), true, on);
+                put(action, keys.first(Deed::Duty(what as usize)), name, [name; 2], format_args!("{}", if on { "on" } else { "off" }), (0, 0), true, on);
             }
         }
     }
@@ -463,9 +519,20 @@ pub fn show(values: &mut Values, battle: &Battle, command: &Command, keys: &Keys
         values.put("builds", n, "detail", format_args!("{}", Price(open, plan.cost, make.tier(), false, Make::wait(plan.cost))));
         crate::extras::icon(values, "builds", n, plan.name);
         crate::extras::face(values, "builds", n, plan.name);
+        let detail = Price(open, plan.cost, make.tier(), false, Make::wait(plan.cost));
+        bill(values, "builds", n, 4, format_args!("{detail}"), if open { (plan.cost, Make::wait(plan.cost)) } else { (0, 0) }, board.plastic[side]);
         values.put("builds", n, "able", format_args!("{}", if open { "yes" } else { "" }));
         values.put("builds", n, "state", format_args!("{}", if command.placing() == Some(make) { "on" } else { "" }));
     }
+}
+
+fn bill(values: &mut Values, list: &str, row: usize, wide: usize, detail: std::fmt::Arguments, (price, time): (i32, i32), plastic: i32) {
+    values.put(list, row, "spot", format_args!("c{} r{}", row % wide, row / wide));
+    let paid = |v: i32, says: &str| if v > 0 { format!("{v}{says}") } else { String::new() };
+    values.put(list, row, "price", format_args!("{}", paid(price, "")));
+    values.put(list, row, "time", format_args!("{}", paid(time, " s")));
+    values.put(list, row, "poor", format_args!("{}", if price > plastic { "poor" } else { "" }));
+    values.put(list, row, "note", format_args!("{}", if price > 0 { String::new() } else { detail.to_string() }));
 }
 
 fn stopped(site: &Site, trucks: usize, battle: &Battle, crew: usize) -> String {

@@ -319,7 +319,22 @@ impl Figure {
     }
 }
 
+impl Figure {
+    pub fn groups(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.parts.iter().map(|p| p.group.clone()).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
 impl Solid {
+    pub fn tag(&self, p: Vec3) -> u8 {
+        let mut best = (f32::MAX, [(0u8, 0.0f32); 9]);
+        self.shells.iter().for_each(|s| s.nearest(p, &mut best));
+        best.1.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0
+    }
+
     pub fn pull(&self, p: Vec3) -> [u8; 2] {
         let mut best = (f32::MAX, [(0u8, 0.0f32); 9]);
         for s in &self.shells {

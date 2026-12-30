@@ -12,12 +12,21 @@ What changed in each version of Plastic Battalion, newest first.
 
 - **Black smoke covers what you haven't explored.** You can't see anything under it, not even plastic, and the small map doesn't show it either. Send someone and it clears for good. Places you've explored but can't see now lie in deep shadow. Your whole team shares what it sees and what it has explored. Spectators always see everything.
 - **A new battle behind the main menu.** Four armies fight a war that never ends, each from its own base in a corner of the table. Soldiers come out of barracks, tanks out of garages, trucks fetch plastic and rebuild what falls, while the camera slowly circles just above the table with the room behind it.
+- **A clearer battle screen.** Buildings, units and orders each have their own box, heading and colour. Prices are blue, or red when you can't afford them.
+- **See who you have selected.** Each kind of unit gets a tile with how many there are and their health. Point at a tile to see a health bar for every one of them, worst first. Click it to keep only that kind, or Shift+click to leave that kind out.
+- **Wheels turn and tank tracks run** as vehicles drive, at the right speed. In a turn, each of a tank's tracks runs at its own speed.
 - **Zoom out much further,** far enough to see the whole table.
 - The camera stops at the walls of the room.
 
 ### Fixed
 
-- Tanks and other vehicles no longer look torn and black from further away.
+- Tanks and other vehicles no longer look torn and black from further away, and buildings no longer lose corners, pillars or roofs.
+- Trucks are much quieter when they build and collect plastic, so shooting and explosions stand out.
+- Fixed a fault in the network code that could make the game close without warning in an online battle.
+- The game runs faster when the processor is what holds it back, most of all in battles with a lot of melted plastic.
+- The chat box no longer covers the map list in the lobby.
+- Two holes are gone from the depot: one in its pipe and one in the melted plastic.
+- Mods with their own `screen.html` need the new battle screen from the `examples` folder: `commands` and `manage` are now `trains` and `orders`.
 
 ## 0.10.0-pre-alpha (2026-12-25)
 

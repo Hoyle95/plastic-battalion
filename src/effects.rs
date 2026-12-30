@@ -720,13 +720,17 @@ impl Effects {
         let wide = |p: &Pile| (0.6 * (p.amount as f32).sqrt()).min(7.5);
         self.pools.resize_with(piles.len(), Pool::default);
         for (n, (pool, pile)) in self.pools.iter_mut().zip(piles).enumerate().filter(|(_, (_, p))| p.scrap) {
-            if pool.at != pile.at || pile.amount == 0 {
-                let melted = battle.board.sites.iter().rev().find(|s| s.at == pile.at && !s.alive() && s.melted > 0 && pile.amount > 0);
+            if pile.amount == 0 {
+                *pool = Pool { at: pile.at, size: 0.0, wait: 1.8 };
+                continue;
+            }
+            if pool.at != pile.at {
+                let melted = battle.board.sites.iter().rev().find(|s| s.at == pile.at && !s.alive() && s.melted > 0);
                 let size = melted.map_or(0.0, |s| real(s.half()).length() * 1.1);
                 *pool = Pool { at: pile.at, size, wait: if melted.is_some() { 0.0 } else { 1.8 } };
             }
             pool.wait -= dt;
-            if pool.wait > 0.0 || pile.amount == 0 {
+            if pool.wait > 0.0 {
                 continue;
             }
             let goal = wide(pile);
@@ -739,12 +743,14 @@ impl Effects {
                 kind: POOL,
             });
         }
+        let heaps: Vec<(Vec3, f32)> = piles.iter().filter(|p| p.scrap && p.amount > 0).map(|p| (real(p.at), wide(p))).collect();
         for m in self.melts.iter().filter(|m| m.age > 0.0) {
-            let gap = |p: &Pile| (real(p.at) - m.heart).length() - wide(p);
-            let near = piles.iter().filter(|p| p.scrap && p.amount > 0 && gap(p) < TOUCH).min_by(|a, b| gap(a).total_cmp(&gap(b)));
-            let goal = near.map_or(m.heart, |p| real(p.at));
             let run = ((m.age - MELT) / RUN).clamp(0.0, 1.0);
             let run = run * run * (3.0 - 2.0 * run);
+            let close = |h: &&(Vec3, f32)| (h.0.x - m.heart.x).abs().max((h.0.z - m.heart.z).abs()) < h.1 + TOUCH;
+            let gaps = heaps.iter().filter(|_| run > 0.0).filter(close).map(|(at, wide)| ((*at - m.heart).length() - wide, *at));
+            let near = gaps.filter(|g| g.0 < TOUCH).min_by(|a, b| a.0.total_cmp(&b.0));
+            let goal = near.map_or(m.heart, |g| g.1);
             let grown = (m.age / MELT).min(1.0).sqrt();
             let at = m.heart.lerp(goal, run);
             self.fixtures.push(Instance {

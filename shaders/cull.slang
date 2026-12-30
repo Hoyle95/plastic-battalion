@@ -8,6 +8,7 @@ static const uint PLANE = 80;
 static const uint TOYS = 82;
 static const uint DINO = 87;
 static const uint TRUCK = 7;
+static const uint CAR = 64;
 static const uint SHARD = 32;
 static const uint HOSE = 40;
 static const uint POOL = 43;
@@ -303,6 +304,29 @@ void joint(uint id, uint figure, Unit u, float t, float gait, float kick)
     }
 }
 
+void drive(uint id, uint figure, float2 at, float2 facing)
+{
+    Bone* bones = push.globals.bones;
+    uint own = id * BONES;
+    Bone last = bones[own];
+    uint make = figure > 8 ? figure - 62 : figure - TRUCK;
+    float half_way = make == 0 ? 1.05 : make == 1 ? 1.72 : make == 2 ? 1.52 : 1.12;
+    float yaw = atan2(facing.x, facing.y);
+    float2 moved = at - last.turn.zw;
+    float swing = yaw - last.shift.y;
+    swing -= round(swing / (2.0 * PI)) * 2.0 * PI;
+    bool known = last.size == float(make) && last.shift.x == 1.0 && dot(moved, moved) < 9.0 && abs(swing) < 1.0;
+    float2 far = 0.0;
+    if (known)
+        far = last.turn.xy + dot(moved, facing) + float2(-swing, swing) * half_way;
+    float circle = make == 1 ? 4096.0 : 2.0 * PI * (make == 0 ? 0.62 : make == 2 ? 0.84 : 0.66);
+    Bone next;
+    next.turn = float4(far - floor(far / circle) * circle, at);
+    next.shift = float3(1.0, yaw, 0.0);
+    next.size = float(make);
+    bones[own] = next;
+}
+
 float height(uint lift)
 {
     return (lift >= 20480 ? float(lift) - 32767.0 : float(lift)) / 1024.0;
@@ -371,6 +395,11 @@ void main(uint id : SV_DispatchThreadID)
     float shade = 0.92 + 0.16 * hash(float2(id, 3.0));
     item.tint = g.tints[army & 3].rgb * shade;
     item.kind = (u.info >> 23 & 1) * 2 | (truck ? 12 : 8 | POSED);
+    if (figure == TRUCK || figure == TRUCK + 1 || figure == CAR || figure == CAR + 1)
+    {
+        drive(id, figure, at, facing);
+        item.kind |= ROLLS;
+    }
     push.instances[slot] = item;
     if (!truck)
         joint(id, figure, u, t, gait, kick);
